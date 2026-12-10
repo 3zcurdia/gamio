@@ -21,7 +21,7 @@ program that an AI coding agent points at any Mix project. One command,
 `gamio collect`, gathers facts about the project's code and history into a
 SQLite store, and every collection is a new snapshot that overwrites nothing.
 The agent then answers architecture questions with read-only commands, each
-replying in a versioned JSON envelope. Gamio exists because architecture
+replying in a JSON document with `ok` and `data` or `error`. Gamio exists because architecture
 erosion (dependency cycles, hub modules, boundary leaks) goes unnoticed while
 the checks are expensive to run; Gamio makes those checks one command, and as
 a side effect an agent spends less of its context re-reading source.
@@ -39,9 +39,9 @@ Current state (what is built):
 
 | Area | Status |
 | --- | --- |
-| Package scaffold from `mix new` (`mix.exs`, application module, one demo function) | built |
-| Command-line entry (the `gamio` escript) | not started |
-| JSON envelope and error codes | not started |
+| Package scaffold from `mix new` (`mix.exs`, application module) | built |
+| Command-line entry (the `gamio` escript) | built |
+| JSON output (the `ok`/`error` map) | built |
 | Facts store and runs (`collect`, `runs`) | not started |
 | Source, BEAM and app collectors | not started |
 | Read-only exploration commands (`describe`, `query`, `find`, `module`, `graph`) | not started |
@@ -63,6 +63,8 @@ disagree, this file wins.
 | D-5 | JSON is encoded with the `jason` package, not with Elixir's built-in `JSON` module, which exists only from Elixir 1.18. | 2026-12-09 | `AUDIT.md` finding F-602 ("standard library only") |
 | D-6 | `describe` ships with the read-only commands (feature 003), not with the scaffold. | 2026-12-09 | `AUDIT.md` section 8, phase P0 |
 | D-7 | Mix tasks are not built in v0.1. The command line is the only interface. | 2026-12-09 | `AUDIT.md` section 6.1 (`interface/mix_tasks/`) and the last row of its section 7 |
+| D-8 | Failures are plain strings: `Gamio.API.run/3` returns `{:error, String.t()}` and the envelope's `error` field holds that message. There is no `Gamio.Error` module, no error codes and no hint/details structure. | 2026-12-10 | `AUDIT.md` section 6.4 (the error-code list) and feature 000's §2.2/§2.4 (the `Gamio.Error` struct), both superseded before any command shipped |
+| D-9 | The wire output is a minimal map: `%{"ok" => true, "data" => ...}` or `%{"ok" => false, "error" => ...}` — nothing else. There is no `Gamio.Envelope` and no `Gamio.Render.JSON`; the command line encodes the result map with `Jason.encode!/1` itself. | 2026-12-10 | `AUDIT.md` section 5 principle 2 (the versioned envelope with `schema_version` and `page`), feature 000's §2.2/§2.4 (the `Gamio.Envelope` struct and `Gamio.Render.JSON`), and the envelope wording of D-8 |
 
 ### 1.1 Monetization
 
@@ -76,9 +78,8 @@ disagree, this file wins.
 
 ## 2. Stack
 
-- Elixir, pinned with `elixir: "~> 1.20"` in `mix.exs` today. Feature 000
-  changes the pin to `"~> 1.17"` (decision D-4). Change the pin and this line
-  together or neither.
+- Elixir, pinned with `elixir: "~> 1.17"` in `mix.exs` (decision D-4). Change
+  the pin and this line together or neither.
 - Toolchain used for this revision: Elixir 1.20.3 on Erlang/OTP 29, with Hex
   2.3.2. Version pinning exists only in `mix.exs`; the repository has no
   `.tool-versions` file.
@@ -87,13 +88,14 @@ disagree, this file wins.
 - Database: none today. The target is one SQLite file holding facts about the
   analysed project, reached only through the `exqlite` package inside
   `lib/gamio/store/sqlite/` (feature 001). Gamio keeps no data of its own.
-- Interface: the command line only. Agents read the JSON envelope on stdout;
+- Interface: the command line only. Agents read the JSON document on stdout;
   people read Markdown and Mermaid text. There is no HTML and no image output.
-- JSON: the `jason` package, from feature 000 (decision D-5).
+- JSON: the `jason` package, installed (decision D-5).
 - Authentication, background work, caching and file storage: none. No
   accounts, no jobs, no hosted storage, no network calls.
-- Testing: ExUnit through `mix test`. Today the suite has 2 tests (one doctest
-  and one unit test) in `test/gamio_test.exs`.
+- Testing: ExUnit through `mix test`. Today the suite has 6 tests in
+  `test/gamio/`, mirroring `lib/`, plus the golden file
+  `test/golden/cli_unknown_command.json`.
 - Lint and formatting: `mix format` with `.formatter.exs`, working today.
   `mix credo --strict` is wired up by feature 000 with Credo's default
   configuration. The only custom Credo check allowed is the one acceptance
@@ -122,19 +124,19 @@ Which commands work today, and which feature wires up the rest:
 
 | Command | Works on 2026-12-09 | Wired up by |
 | --- | --- | --- |
-| `mix deps.get` | Yes, as a no-op: `mix.exs` declares no dependencies | Feature 000 (it also creates `mix.lock`) |
+| `mix deps.get` | Yes: fetches the four dependencies and writes `mix.lock` | Feature 000 |
 | `mix compile --warnings-as-errors` | Yes | Already present |
 | `mix format --check-formatted` | Yes, and the project is formatted | Already present |
-| `mix credo --strict` | No: Credo is not a dependency | Feature 000 |
-| `mix test` | Yes: 2 tests | Already present |
-| `mix escript.build` | No: `mix.exs` has no `:escript` setting | Feature 000 |
-| `mix docs` | No: ExDoc is not a dependency | Feature 000 |
+| `mix credo --strict` | Yes | Feature 000 |
+| `mix test` | Yes: 6 tests | Already present |
+| `mix escript.build` | Yes: writes the `gamio` escript | Feature 000 |
+| `mix docs` | Yes | Feature 000 |
 
 Notes on the commands:
 
 - `mix compile --warnings-as-errors --force` recompiles everything;
   `AGENTS.md` names it the preferred compile check.
-- `mix test test/gamio_test.exs:5` runs a single test by file and line.
+- `mix test test/gamio/api_test.exs:9` runs a single test by file and line.
 - Every command must pass on each CI row (Elixir 1.17.3, 1.18.6, 1.19.7 and
   1.20.5), except the format check, which runs on the newest row only because
   the formatter's output is not guaranteed to be identical across versions.
@@ -151,23 +153,21 @@ where a thing lives.
 
 ### Package scaffold (exists today)
 
-- `Gamio` — the package's entry module.
+- `Gamio` — the package's entry module; documentation only, it holds no
+  functions.
 - `Gamio.Application` — the OTP application callback. It starts
   `Gamio.Supervisor` with strategy `:one_for_one` and an empty child list.
   File: `lib/gamio/application.ex`.
 
-### Output contract (target; feature 000 builds it)
+### Output contract (built by feature 000)
 
-- `Gamio.Error` — a structured error: a `code` from the documented list, a
-  `message`, an optional `hint` and a `details` map. Every failure an
-  interface returns is one of these. File: `lib/gamio/error.ex`.
-- `Gamio.Envelope` — the versioned JSON envelope every command prints, with
-  exactly seven keys: `schema_version`, `run`, `ok`, `data`, `page`,
-  `warnings`, `error`. File: `lib/gamio/envelope.ex`.
 - `Gamio.API` — the only entry point that interfaces use. Every call returns
-  `{:ok, result}` or `{:error, %Gamio.Error{}}`. File: `lib/gamio/api.ex`.
-- `Gamio.Render.JSON` — the one place that turns terms into JSON text. File:
-  `lib/gamio/render/json.ex`.
+  `{:ok, result}` or `{:error, String.t()}` (decision D-8). File:
+  `lib/gamio/api.ex`.
+
+The printed document itself has no module: the command line builds the
+result map (`ok` plus `data` or `error`, decision D-9) and encodes it with
+`Jason.encode!/1` directly.
 
 ### Target domain (to be built, name things this way)
 
@@ -198,9 +198,9 @@ Ports (behaviours only, under `lib/gamio/ports/`):
 
 - `Gamio.FactSource` — one implementation per collector.
 - `Gamio.FactStore` — implemented by the SQLite store.
-- `Gamio.Renderer` — implemented by each text renderer. Feature 000 creates
-  only `Gamio.Render.JSON`; the behaviour is introduced with the second
-  renderer (feature 005).
+- `Gamio.Renderer` — implemented by each text renderer (feature 005). The
+  JSON output is not a renderer: the command line encodes with `Jason`
+  directly (decision D-9).
 - `Gamio.Analysis` — the behaviour every catalog analysis implements:
   `id/0`, `describe/0` and `run/2` (`AUDIT.md` section 6.5). File under
   `lib/gamio/analysis/` (feature 004).
@@ -253,10 +253,11 @@ analysis is a module under `lib/gamio/analysis/` implementing
 
 Renderers (target; `AUDIT.md` section 6.1):
 
-- `lib/gamio/render/json.ex` — the canonical JSON output.
 - `lib/gamio/render/markdown.ex` and `lib/gamio/render/mermaid.ex` — text
   for people (feature 005).
 - `lib/gamio/render/dot.ex` — DOT text. No Graphviz binary is ever run.
+  JSON needs no renderer: the command line encodes with `Jason` directly
+  (decision D-9).
 
 Later (no v0.1 feature builds these):
 
@@ -272,7 +273,7 @@ Later (no v0.1 feature builds these):
 | Kind of code | Location | Rule |
 | --- | --- | --- |
 | Package entry and application | `lib/gamio.ex`, `lib/gamio/application.ex` | `Gamio` is documentation only; new processes go into the child list of `Gamio.Supervisor`, never into a second supervision tree |
-| Output contract and API | `lib/gamio/error.ex`, `lib/gamio/envelope.ex`, `lib/gamio/api.ex`, `lib/gamio/context.ex` | Top-level `Gamio.*` modules that every layer may reference |
+| Output contract and API | `lib/gamio/api.ex`, `lib/gamio/context.ex` | Top-level `Gamio.*` modules that every layer may reference |
 | Pure domain | `lib/gamio/domain/` | Functions over data only. No file, database or process access, and no reference to `Mix`, `Exqlite` or `File` |
 | Ports | `lib/gamio/ports/` | Behaviour definitions only; no implementations |
 | Collectors | `lib/gamio/collect/` | Adapters that read a project and produce facts. They may read files and use public Mix APIs; they never write to the store directly |
@@ -280,7 +281,7 @@ Later (no v0.1 feature builds these):
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL and builds SQL with parameters from a structured query. No database access of its own |
 | Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`. Returns data; never renders, never touches a database or a file |
 | Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
-| Command-line interface | `lib/gamio/interface/cli.ex` | Parses arguments, calls `Gamio.API`, prints the envelope, sets the exit status. No business logic |
+| Command-line interface | `lib/gamio/interface/cli.ex` | Parses arguments, calls `Gamio.API`, prints the JSON document, sets the exit status. No business logic |
 | Mix tasks | `lib/gamio/interface/mix_tasks/` | Reserved by the layout. Empty in v0.1 (decision D-7) |
 | Tests | `test/` | Mirrors `lib/`: `lib/gamio/x/y.ex` is tested in `test/gamio/x/y_test.exs` |
 | Test helpers | `test/support/` | None today; shared helpers go here |
@@ -312,14 +313,17 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
    A reference that cannot be resolved is recorded in the `unresolved`
    table, never dropped silently. Source: `AUDIT.md` findings F-201 and
    F-106.
-4. **Every response is the JSON envelope.** Each command prints one
-   `Gamio.Envelope` with its `schema_version`, exits with status 0 when
-   `ok` is true and 1 when it is false, and bounds every list it returns with
-   a default limit, `page.truncated` and `page.next`. Source: `AUDIT.md`
-   section 5 principle 2, section 6.4 and finding F-501.
+4. **Every response is one JSON document with `ok`.** Each command prints
+   exactly one map — `%{"ok" => true, "data" => ...}` or
+   `%{"ok" => false, "error" => ...}` (decision D-9) — and exits with status
+   0 when `ok` is true and 1 when it is false. A feature that needs more
+   keys (a run id, a page bound, a warning) adds them to the map in the same
+   change. Source: `AUDIT.md` section 5 principle 2 and finding F-501,
+   narrowed by decision D-9.
 5. **Read-only by default.** Only `collect` writes, and only a new run. Every
    other command opens the store read-only, rejects any statement other than
-   `SELECT` or `WITH` with `SQL_NOT_READ_ONLY`, and passes values as
+   `SELECT` or `WITH` with an error message saying the statement is not
+   read-only, and passes values as
    statement parameters, never as interpolated text. Source: `AUDIT.md`
    section 5 principle 3 and finding F-301.
 6. **No code evaluation and no shell in analysis paths.** `lib/gamio/domain/`,
@@ -344,8 +348,16 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
    `AUDIT.md` section 5 principle 8 and finding F-603.
 10. **One definition per command.** A command, its parameters and its result
     shape are defined once, behind `Gamio.API`. The command line only parses
-    arguments, calls the API and prints the envelope. Source: `AUDIT.md`
+    arguments, calls the API and prints the JSON document. Source: `AUDIT.md`
     section 6.3, with the MCP half removed by decision D-2.
+11. **Atoms are downcase and defined only in code.** Every atom literal is
+    written in lower case (`:one_for_one`, never `:ONE_FOR_ONE`).
+    Never turn a string into an atom — no `String.to_atom/1`,
+    `String.to_existing_atom/1`, no `List.to_atom/1` — so user input, file
+    content and database values always stay strings. An atom exists only
+    because a literal in the source defines it; nothing creates one at
+    runtime, and the atom table never grows from input. Source: decision of
+    2026-12-09.
 
 ### Elixir specifics that follow from the rules
 
@@ -354,9 +366,11 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
   `lib/gamio/collect/` (`Mix`, `File`), `lib/gamio/store/sqlite/`
   (`Exqlite`, `File`) and `lib/gamio/interface/`, which builds the context at
   the edge.
-- JSON goes through `Gamio.Render.JSON`, which uses `Jason`. Do not call
-  `Jason` anywhere else, and do not use Elixir's built-in `JSON` module: it
-  does not exist on Elixir 1.17 (decision D-5).
+- JSON is encoded at the interface edge with `Jason.encode!/1`; there is no
+  wrapper module (decision D-9), and no other module calls `Jason`. Do not
+  use Elixir's built-in `JSON` module: it does not exist on Elixir 1.17
+  (decision D-5). Test code may decode with `Jason.decode!/1`, because golden
+  outputs are compared after decoding (section 7).
 - Code must compile without warnings and pass `mix credo --strict` on Elixir
   1.17.3, 1.18.6, 1.19.7 and 1.20.5. No function or option introduced after
   Elixir 1.17 may be used (decision D-4).
@@ -366,7 +380,8 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 - `mix format` with `.formatter.exs` is the only formatter. Its inputs cover
   `config/` although that directory does not exist yet; that is intentional.
 - An `iex>` example in a `@doc` runs as a test when a test module calls
-  `doctest`. Today `test/gamio_test.exs` does this for `Gamio`.
+  `doctest`. Today no `@doc` contains an `iex>` example, so no test module
+  calls `doctest`.
 - Each collection phase is one transaction, and foreign keys are enforced
   (`PRAGMA foreign_keys=ON`) — `AUDIT.md` findings F-202 and F-203.
 
@@ -374,28 +389,26 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 
 ## 6. Interface conventions
 
-- **Default output:** one compact JSON envelope on stdout, written for
-  agents. `--format` selects `json` (the default when stdout is not a
-  terminal), `md` or `table` for people. The one exception is `report`,
-  which produces a Markdown document by design. Source: `AUDIT.md` section
-  6.1 and finding F-501.
+- **Default output:** one compact JSON document on stdout, written for
+  agents: `ok` plus `data` or `error` (decision D-9). `--format` selects
+  `json` (the default when stdout is not a terminal), `md` or `table` for
+  people. The one exception is `report`, which produces a Markdown document
+  by design. Source: `AUDIT.md` section 6.1 and finding F-501.
 - **Component library:** not applicable, because there is no graphical
-  interface. The reusable output parts are `Gamio.Envelope`, `Gamio.Error`
-  and the renderers under `lib/gamio/render/`. An interface builds output
-  from them and never formats JSON by hand.
-- **Color and theme:** none. The envelope carries no terminal escape
+  interface. The command line builds its result map and encodes it with
+  `Jason.encode!/1`; it never concatenates JSON text by hand. Text renderers
+  under `lib/gamio/render/` arrive with feature 005 (decision D-9).
+- **Color and theme:** none. The JSON output carries no terminal escape
   sequences, and Markdown output uses no color and no images. Diagrams are
   Mermaid code blocks.
-- **State handling:** a failure is always `ok: false` with an `error` of four
-  fields (`code`, `message`, `hint`, `details`); never a bare atom, a prose
-  string or a stack trace. A non-fatal gap, such as missing coverage, is an
-  entry in `warnings` and leaves `ok` true. An empty result is `ok: true`
-  with an empty list in `data` and `page.total` of 0.
-- **Error codes** (`AUDIT.md` section 6.4): `DB_NOT_FOUND`, `NO_RUNS`,
-  `RUN_STALE`, `PHASE_FAILED`, `UNKNOWN_MODULE`, `UNKNOWN_ANALYSIS`,
-  `INVALID_PARAMS`, `SQL_NOT_READ_ONLY`, `SQL_ERROR`, `COMPILE_REQUIRED`,
-  `TARGET_NOT_MIX_PROJECT`. A feature that needs a new code adds it to
-  `Gamio.Error.codes/0`, to this list and to its tests in the same change.
+- **State handling:** a failure is always `ok: false` with a plain message
+  string in `error` (decisions D-8 and D-9); never a bare atom, a nested
+  object or a stack trace. An empty result is `ok: true` with an empty list
+  in `data`. A feature that needs warnings or pagination adds those keys
+  itself (decision D-9).
+- **Error codes:** none. Decision D-8 removed the code list that
+  `AUDIT.md` section 6.4 specifies: a failure carries its message string
+  directly, and a feature that needs more context puts it in the message.
 - **Accessibility floor:** every human-readable output is plain Markdown
   (headings, tables, fenced code blocks) that reads without color, images or
   scripts.
@@ -424,7 +437,8 @@ command is the only interface:
   mirror `lib/`. Assertions use `assert`, `refute` and `assert_raise`; no
   third-party assertion library.
 - **What every new surface is tested for:** the shape of a successful
-  envelope; every documented error the surface can return; determinism (the
+  response (`ok: true` with `data`); every error message the surface can
+  return; determinism (the
   same input gives the same output, checked against a golden file when the
   output is large or ordered); and, for every command except `collect`, that
   it writes nothing.
@@ -436,15 +450,16 @@ command is the only interface:
 - **Done means:** the seven commands in section 2 all exit with status 0
   locally, and CI is green on its four rows.
 
-Today's suite: `test/gamio_test.exs` runs `doctest Gamio` and without unit test.
-Feature 000 replaces both with the tests it specifies.
+Today's suite: 6 tests in `test/gamio/` — `api` and `interface/cli` — plus
+the golden file `test/golden/cli_unknown_command.json`, compared after
+decoding.
 
 ---
 
 ## 8. Security and data
 
 - **What must never be returned:** nothing is secret today, because the tool
-  only prints an error envelope. In the target, the facts about an analysed
+  only prints an error document. In the target, the facts about an analysed
   project (file paths, module and function names) and the author names
   recorded in its git history are stored and returned. They are the user's
   own data and never leave the machine.
@@ -455,8 +470,9 @@ Feature 000 replaces both with the tests it specifies.
 - **Ownership and the write boundary:** Gamio is a single-user local tool
   with no accounts. The only write is `collect`, which adds one run to the
   SQLite file chosen by `--db` or by the default path. Every other command
-  opens that file read-only and rejects any other kind of statement with
-  `SQL_NOT_READ_ONLY`. Breaking this rule is the most severe kind of defect.
+  opens that file read-only and rejects any other kind of statement with an
+  error saying the statement is not read-only. Breaking this rule is the most
+  severe kind of defect.
 - **No code execution from data:** `lib/gamio/domain/`, `lib/gamio/query/`,
   `lib/gamio/analysis/` and `lib/gamio/render/` contain no `Code.eval_string`,
   `System.cmd` or `Mix.Shell.cmd` call (acceptance criterion AC-5).

@@ -21,6 +21,15 @@ mix test                                  # 2 tests: 1 doctest + 1 unit test
 mix test test/gamio_test.exs:5            # single test by line
 ```
 
+## Code rules
+
+- Atoms are written in lower case (`:one_for_one`, never `:ONE_FOR_ONE`).
+- Never turn a string into an atom: no `String.to_atom/1`, no
+  `String.to_existing_atom/1`, no `List.to_atom/1` — on any input, ever.
+  User input, file content and database values stay strings.
+- Atoms exist only because a literal in the source defines them. Nothing
+  creates one at runtime, so the atom table never grows from input.
+
 ## Gotchas
 
 - `test/gamio_test.exs` runs `doctest Gamio`, so every `iex>` example in `Gamio`'s

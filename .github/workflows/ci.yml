@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    name: Elixir ${{ matrix.elixir }} on Erlang ${{ matrix.erlang }}
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: "1.17.3"
+            erlang: "27.3.4.21"
+            image: hexpm/elixir:1.17.3-erlang-27.3.4.21-debian-bookworm-20261123
+          - elixir: "1.18.6"
+            erlang: "27.3.4.21"
+            image: hexpm/elixir:1.18.6-erlang-27.3.4.21-debian-bookworm-20261123
+          - elixir: "1.19.7"
+            erlang: "28.5.0.10"
+            image: hexpm/elixir:1.19.7-erlang-28.5.0.10-debian-bookworm-20261123
+          - elixir: "1.20.5"
+            erlang: "29.2"
+            image: hexpm/elixir:1.20.5-erlang-29.2-debian-bookworm-20261123
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the C toolchain that exqlite needs
+        run: |
+          make --version | head -n 1
+          cc --version | head -n 1
+      - name: Install Hex and Rebar
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+      - name: Fetch dependencies
+        run: mix deps.get
+      - name: Compile
+        run: mix compile --warnings-as-errors
+      - name: Format check (newest Elixir row only)
+        if: matrix.elixir == '1.20.5'
+        run: mix format --check-formatted
+      - name: Lint
+        run: mix credo --strict
+      - name: Test
+        run: mix test
+      - name: Build the escript
+        run: mix escript.build
+      - name: The escript answers in the JSON envelope
+        run: |
+          set +e
+          ./gamio __no_such_command__ > gamio-output.json
+          status=$?
+          set -e
+          test "$status" -eq 1
+          grep -q '"ok":false' gamio-output.json
+          grep -q '"error"' gamio-output.json
+      - name: Build the documentation
+        run: mix docs

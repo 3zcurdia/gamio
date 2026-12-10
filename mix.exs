@@ -5,9 +5,13 @@ defmodule Gamio.MixProject do
     [
       app: :gamio,
       version: "0.1.0",
-      elixir: "~> 1.20",
+      elixir: "~> 1.17",
+      description: "A software archaeology tool for Elixir projects",
       start_permanent: Mix.env() == :prod,
-      deps: deps()
+      deps: deps(),
+      escript: [main_module: Gamio.Interface.CLI],
+      package: [licenses: ["MIT"]],
+      docs: [main: "readme", extras: ["README.md"]]
     ]
   end
 
@@ -22,8 +26,10 @@ defmodule Gamio.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      # {:dep_from_hexpm, "~> 0.3.0"},
-      # {:dep_from_git, git: "https://github.com/elixir-lang/my_dep.git", tag: "0.1.0"}
+      {:exqlite, "~> 0.44"},
+      {:jason, "~> 1.4"},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
     ]
   end
 end

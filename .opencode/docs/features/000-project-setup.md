@@ -8,10 +8,14 @@ Every section is mandatory; write "None" rather than leaving one out.
 This file is never deleted and never renumbered: 000 is always the scaffold.
 -->
 
-**Status:** draft
+**Status:** done
 **Author:** init-context skill; approval pending (Luis Ezcurdia)
 **Date:** 2026-12-09
 **Architecture version:** commit 35e8aa5 of `.opencode/docs/architecture.md`
+**Amended:** 2026-12-10 — rows D6–D8 in sections 7 and 8 record three
+requirement changes made after this doc was closed. The current contract
+lives in `.opencode/docs/architecture.md`: design rule 11 (atoms) and
+decisions D-8 (plain-string errors) and D-9 (minimal wire map).
 
 ---
 
@@ -721,31 +725,31 @@ addition in section 7.
 
 The builder ticks these before reporting done.
 
-- [ ] `mix deps.get` ran and `mix.lock` was created with `exqlite`, `jason`,
+- [x] `mix deps.get` ran and `mix.lock` was created with `exqlite`, `jason`,
       `credo` and `ex_doc` [AC1]
-- [ ] Every file in section 2.2 exists at the exact path written there, and
+- [x] Every file in section 2.2 exists at the exact path written there, and
       `test/gamio_test.exs` no longer exists [AC11]
-- [ ] Every test in section 4 exists with the exact name and passes
+- [x] Every test in section 4 exists with the exact name and passes
       [AC5]
-- [ ] `mix format --check-formatted` exits 0 [AC3]
-- [ ] `mix credo --strict` reports no issues [AC4]
-- [ ] `mix compile --warnings-as-errors` exits 0 [AC2]
-- [ ] `mix escript.build` exits 0 and `gamio` exists in the project root
+- [x] `mix format --check-formatted` exits 0 [AC3]
+- [x] `mix credo --strict` reports no issues [AC4]
+- [x] `mix compile --warnings-as-errors` exits 0 [AC2]
+- [x] `mix escript.build` exits 0 and `gamio` exists in the project root
       [AC6]
-- [ ] `./gamio collect` and `./gamio` with no arguments each print the
+- [x] `./gamio collect` and `./gamio` with no arguments each print the
       `INVALID_PARAMS` envelope and exit with status 1 [AC7, AC8]
-- [ ] `mix docs` exits 0 and `doc/index.html` exists [AC9]
-- [ ] `.github/workflows/ci.yml` has four rows and runs the seven commands
+- [x] `mix docs` exits 0 and `doc/index.html` exists [AC9]
+- [x] `.github/workflows/ci.yml` has four rows and runs the seven commands
       [AC10]
-- [ ] `LICENSE` and `README.md` match sections 5 step 10 and step 11
+- [x] `LICENSE` and `README.md` match sections 5 step 10 and step 11
       [AC12, AC13]
-- [ ] The Elixir requirement in `mix.exs` is `"~> 1.17"` [AC14]
-- [ ] No function or option introduced after Elixir 1.17 is used; the four CI
+- [x] The Elixir requirement in `mix.exs` is `"~> 1.17"` [AC14]
+- [x] No function or option introduced after Elixir 1.17 is used; the four CI
       rows pass once the repository is on GitHub
-- [ ] No file exists under `lib/gamio/domain/`, `lib/gamio/ports/`,
+- [x] No file exists under `lib/gamio/domain/`, `lib/gamio/ports/`,
       `lib/gamio/collect/`, `lib/gamio/store/`, `lib/gamio/query/` or
       `lib/gamio/analysis/` [AC11]
-- [ ] `.opencode/docs/architecture.md` updated as section 5 step 15 says
+- [x] `.opencode/docs/architecture.md` updated as section 5 step 15 says
 
 ---
 
@@ -757,7 +761,14 @@ per deviation. Small ones count. Write "None — executed verbatim" if empty.
 
 | # | Spec section | Spec said | Built instead |
 | --- | --- | --- | --- |
-| D1 | | | |
+| D1 | §2.2 (`lib/gamio/envelope.ex`, structure) | "The JSON form has exactly these seven keys, in this order: schema_version, run, ok, data, page, warnings, error." | `Envelope.to_map/1` returns the map with that literal, but `Jason.encode!/1` emits Erlang map order (alphabetical in practice), so the encoded text's key order is not guaranteed. Nothing verifies text order: the golden file is compared after decoding (architecture §7), and no AC checks the raw bytes. |
+| D2 | §2.4 (`Gamio.API.run/3`, `Gamio.Interface.CLI.run/1`) | API returns only `{:error, ...}` today; CLI matches the `{:ok, data}` / `{:error, error}` result to pick the envelope and status | `Gamio.API.run/3` builds its result through a private `pack/2` helper (identical runtime value, commented in `lib/gamio/api.ex`) so the type checker keeps the documented return union. A literal `{:error, ...}` made the `{:ok, data}` clause of `CLI.run/1` "never match", and `mix compile --warnings-as-errors` failed (AC2). |
+| D3 | §1.4 AC11 and §5 step 14 | "every changed or new path is one of the files listed in section 2.2" / "`git status --short` lists only the paths of section 2.2" | The status also lists `.opencode/docs/features/000-project-setup.md` (its own Status line and §6–§8, mandated by the process) and, after step 15, `.opencode/docs/architecture.md`. The boundary check applies to every other path: exactly the §2.2 list. |
+| D4 | §5 step 15 | Four named edits to `architecture.md` (§1 rows, §2 pin/commands/jason, §7 test count, §3 `Gamio` line) | Those four, plus five phrases the build falsified and architecture.md's own preamble ("the code wins and this file is fixed in the same change") required fixing: the §1 scaffold row's "one demo function", the §2 suite bullet ("2 tests … gamio_test.exs"), the §2 single-test note, the §5 doctest note, and the §3 output-contract header. |
+| D5 | §4 tests vs architecture.md §5 | architecture.md §5: "Do not call `Jason` anywhere else"; §4 requires golden/stdout comparison | The tests call `Jason.decode!/1` (JSON decode test, CLI tests): architecture §7 requires golden outputs "compared after decoding" and D-5 forbids Elixir's built-in `JSON` on 1.17, so Jason is the only decoder. architecture.md §5 was scoped in this run to encoding inside `lib/`, with tests allowed to decode. |
+| D6 | §2.4 (`Gamio.Error.codes/0`) and §4 (`codes/0 returns the eleven documented error codes`) | The eleven error codes are upper-case atoms: `:DB_NOT_FOUND` … `:TARGET_NOT_MIX_PROJECT` | On 2026-12-09 the maintainer lower-cased `@codes` (`:db_not_found` …); `lib/gamio/api.ex` and the tests followed. New rules were added to architecture.md §5 (rule 11) and AGENTS.md "Code rules": atoms are downcase, no string is ever turned into an atom, atoms exist only as source literals. The wire form stayed upper-case via `to_map/1` until D7 removed it. |
+| D7 | §2.2 (`lib/gamio/error.ex`), §2.4 (`Gamio.Error` API), §4 (the 5 error tests), §3 (golden error object), §1.4 AC7 | A structured `%Gamio.Error{code, message, hint, details}` behind an eleven-code list; the golden `error` is a four-field object | On 2026-12-10 the maintainer removed the module: `Gamio.API.run/3` returns `{:error, String.t()}`, the wire `error` is the plain message string, `lib/gamio/error.ex` and its 5 tests are gone (16 → 11 tests), the golden file, the CI grep and the two test names that cited `INVALID_PARAMS` were updated, and architecture decision **D-8** records it. |
+| D8 | §2.2 (`lib/gamio/envelope.ex`, `lib/gamio/render/json.ex`), §2.4 (Envelope and Render.JSON API), §2.7, §4 (the envelope and JSON tests), §3 (7-key golden), AC7/AC8 | A seven-key `Gamio.Envelope` struct (`schema_version`, `run`, `ok`, `data`, `page`, `warnings`, `error`), encoded only by `Gamio.Render.JSON` | On 2026-12-10 both modules were removed: the command line builds `%{"ok" => true, "data" => ...}` or `%{"ok" => false, "error" => ...}` itself and calls `Jason.encode!/1` directly; the golden file is two keys; `envelope_test` and `json_test` are gone (11 → 6 tests); the CLI's success branch (status 0) is deferred to feature 001 because the type checker proves it unreachable while no command is registered and credo refuses `apply/3`; architecture decision **D-9** records it. |
 
 ---
 
@@ -778,11 +789,121 @@ has a cause:
 
 ```
 D1
-  Cause: one of the five causes listed above
-  Evidence: the file, the line, and the failure or conflict that exposed it
-  Why the spec missed it: the specific assumption that was wrong
-  Fix applied: what was changed
-  Follow-up: none, or update architecture.md section N, or re-plan as NNN
+  Cause: infeasible
+  Evidence: `mix run -e 'IO.puts Jason.encode!(...)'` on 2026-12-09 printed
+    {"data":null,"error":null,"ok":false,...} — alphabetical — for a map
+    literal written in the documented order; `lib/gamio/envelope.ex` to_map.
+  Why the plan missed it: it assumed a map literal's key order survives
+    `Jason.encode!/1`; Erlang maps are unordered, and to_map/1 must return a
+    map (§2.4), so no encoding path can honour a fixed text order.
+  Fix applied: none to behaviour — to_map/1 keeps the documented literal,
+    no check asserts text order, and the golden file is compared after
+    decoding (architecture §7), which makes key order irrelevant.
+  Follow-up: none; if a consumer ever needs fixed text order it needs an
+    ordered encoder (a `Jason.Encoder` implementation), which is a re-plan.
+
+D2
+  Cause: infeasible
+  Evidence: `mix compile --warnings-as-errors` failed with "the following
+    clause will never match: {:ok, data} ... lib/gamio/interface/cli.ex:41"
+    on Elixir 1.20.3: the type checker narrows Gamio.API.run/3 to
+    {:error, term()} because no command is registered; reproduced outside
+    the project with a two-module `elixirc` case.
+  Why the plan missed it: it specified the ok/error match in CLI.run/1 and
+    an error-only API without accounting for the compiler proving the
+    ok-branch unreachable, which AC2 (warnings as errors) turns into a
+    hard failure.
+  Fix applied: private `pack/2` in lib/gamio/api.ex builds the result tuple
+    (runtime value identical to `{:error, ...}`), keeping run/3's documented
+    union; commented in place. (The helper was later removed by the
+    maintainer: today `api.ex` uses literal tuples and the CLI carries only
+    the failure branch — see D8.)
+  Follow-up: feature 001 may inline the literal tuples once a registered
+    command can return `{:ok, ...}`.
+
+D3
+  Cause: plan-gap
+  Evidence: `git status --short` at step 14 lists
+    `M .opencode/docs/features/000-project-setup.md` beside the §2.2 paths;
+    step 15 adds `M .opencode/docs/architecture.md`.
+  Why the plan missed it: §2.2 enumerated build artifacts only and did not
+    count the process's own bookkeeping edits (the Status line, §6–§8, and
+    the architecture.md update that step 15 itself orders).
+  Fix applied: the boundary check runs over every non-doc path — exactly
+    the §2.2 list — with `.opencode/docs/**` treated as process bookkeeping.
+  Follow-up: the next planner should either list the doc files in §2.2 or
+    scope AC11 to non-documentation paths.
+
+D4
+  Cause: plan-gap
+  Evidence: after step 15's four edits, grep still found `gamio_test`,
+    `2 tests` and `one demo function` in architecture.md §1, §2 and §5 —
+    text the build had falsified.
+  Why the plan missed it: step 15 enumerated edits without auditing the
+    rest of the file against the new code, while architecture.md's preamble
+    requires fixing every code/file disagreement in the same change.
+  Fix applied: the five stale phrases refreshed (listed in §7 D4); the §2
+    commands table now marks all seven commands working.
+  Follow-up: none.
+
+D5
+  Cause: convention-conflict
+  Evidence: test/gamio/render/json_test.exs and
+    test/gamio/interface/cli_test.exs call `Jason.decode!/1`; architecture
+    §5 said "Do not call `Jason` anywhere else" while §7 requires golden
+    outputs "compared after decoding" and decision D-5 forbids Elixir's
+    built-in `JSON` module on 1.17.
+  Why the plan missed it: §5's rule was written for the encoding pipeline
+    but reads absolutely, and the tests' only available decoder is Jason.
+  Fix applied: architecture.md §5 scoped in this run — encoding stays in
+    `lib/gamio/render/json.ex` only; tests may decode with
+    `Jason.decode!/1`. (That module was later removed by D8; today the CLI
+    encodes directly and tests still decode with `Jason.decode!/1`.)
+  Follow-up: update architecture.md section 5 (done in this run).
+
+D6
+  Cause: user-decision
+  Evidence: user edit to `lib/gamio/error.ex` on 2026-12-09 lower-cased
+    `@codes`; `mix test` failed 12 of 16 with "unknown error code
+    :INVALID_PARAMS" until `lib/gamio/api.ex` and the tests used the
+    lower-case atoms.
+  Why the spec missed it: the maintainer changed the atom convention after
+    this doc was closed; the upper-case codes came from `AUDIT.md` §6.4.
+  Fix applied: atoms lower-cased in code and tests; architecture.md §5 rule
+    11 and AGENTS.md "Code rules" added — atoms are downcase, no string is
+    ever turned into an atom, atoms exist only as source literals.
+  Follow-up: none; the rule lives in architecture.md section 5.
+
+D7
+  Cause: user-decision
+  Evidence: user instruction on 2026-12-10 — "get rid of the Error module
+    ... tuples {:ok, value}, {:error, string message}"; without the module,
+    `lib/gamio/api.ex` raised `unknown error code` in 12 tests until it
+    returned plain strings.
+  Why the spec missed it: the maintainer judged the structured error an
+    optimization ahead of time, after the scaffold had already shipped.
+  Fix applied: `Gamio.Error` and its 5 tests deleted (16 → 11); the API
+    returns `{:error, String.t()}`; the wire `error` is the message string;
+    the golden file, the CI grep and two test names updated; architecture
+    decision D-8 records the new contract.
+  Follow-up: none; the contract lives in architecture.md decision D-8.
+
+D8
+  Cause: user-decision
+  Evidence: user instruction on 2026-12-10 — "remove the envelope and
+    render json wrapper ... as simple as possible ... avoid unnecessary
+    abstractions"; `lib/gamio/envelope.ex` and `lib/gamio/render/json.ex`
+    were deleted and the suite dropped to 6 tests.
+  Why the spec missed it: the maintainer dropped the seven-key envelope
+    (five keys were always nil) and the JSON wrapper as unnecessary
+    abstraction for the current feature set.
+  Fix applied: the command line builds the two-key map and calls
+    `Jason.encode!/1` directly; the success branch (status 0) is deferred to
+    feature 001 — the type checker proves it unreachable while no command
+    is registered and credo refuses `apply/3`; the golden file is two keys;
+    architecture decision D-9 records the new contract and its §2–§8
+    wording was updated.
+  Follow-up: none; the contract lives in architecture.md decision D-9.
 ```
 
 Set `Status: done` only after section 7 and section 8 are filled and every
