@@ -44,8 +44,8 @@ layering rules are enforced by the tool itself (AC-5 and AC-6).
 1. Given exported coverage data, when the coverage phase runs, then covered
    and relevant lines are stored per function and per module.
 2. Given no coverage data, when `collect` finishes, then coverage is stored
-   as absent, the answer carries a warning such as `COVERAGE_MISSING`, and no
-   coverage of 100% is invented.
+   as absent, the answer carries a warning message in a key this feature
+   adds to the map (decision D-9), and no coverage of 100% is invented.
 3. Given the JSON output of `mix credo --format json`, when the Credo phase
    runs, then each issue is stored with its check, severity, module, file,
    line and message.
@@ -101,6 +101,11 @@ layering rules are enforced by the tool itself (AC-5 and AC-6).
   says to keep the through-association resolution when porting the Ecto
   collector, and to keep the list of questions from the old report
   definitions.
+- The three importers are Elixir-specific, so they become phases of the
+  Elixir extractor (decision D-14) that write `coverage` and `issue` records.
+  Those record types are reserved in `../facts-format.md`; this feature
+  defines them and bumps or extends the schema in the same change, checked
+  against Go as the reference second language (design rule 15).
 - Open question: the exact file formats the coverage importer reads, for
   example the cover data exported by `mix test --cover --export-coverage`,
   and whether LCOV files are read as well.

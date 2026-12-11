@@ -6,16 +6,22 @@ project's patterns and connections.
 
 ## Installation
 
-Gamio is a command-line tool. You do not add it to a project's dependencies:
-you build it once and point it at any Mix project.
+Gamio is a command-line tool. You do not add it to the project you analyse:
+you install it once and point it at a project's directory.
 
-Gamio is not released yet. To build it from source, run these commands in a
-clone of the repository:
+    mix escript.install hex gamio
+
+Gamio is not released yet. To install it from source, run this in a clone of
+the repository:
 
     mix deps.get
-    mix escript.build
+    mix escript.install
 
-They create a `gamio` executable in the repository root. It needs Erlang/OTP
-on the machine and nothing else.
+Either way the `gamio` executable lands in `~/.mix/escripts`; add that
+directory to your `PATH`. It needs Erlang/OTP, and analysing an Elixir
+project also needs that project's own `mix`.
+
+Gamio is built for Elixir projects first. Other languages plug in through
+extractors that write a facts file (see `.opencode/docs/facts-format.md`).
 
 Gamio is inspired by archeometer (MIT), which is no longer maintained.

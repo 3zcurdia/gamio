@@ -46,26 +46,29 @@ as data).
 
 ## Candidate acceptance criteria
 1. Given a store, when `gamio query "DELETE FROM modules"` runs, then the
-   answer is the error `SQL_NOT_READ_ONLY` and the store is unchanged (AC-3
+   answer is `ok: false` with a message saying the statement is not
+   read-only, and the store is unchanged (AC-3
    of `AUDIT.md` section 6.6).
 2. Given a store, when `gamio query "select ? as x" --params '["a'\''b"]'`
    runs, then the answer contains `a'b` (AC-3 of `AUDIT.md` section 6.6).
 3. Given a store, when `gamio describe` runs, then the answer lists every
    table with its columns (type, unit, meaning, and whether the value can be
-   null), every edge kind, and every available analysis with an example
-   question.
+   null), every edge kind declared by the run's facts files with its
+   language and meaning, and every analysis available for the run's
+   languages with an example question.
 4. Given a query with more results than the limit, when it runs, then the
-   envelope's `page` says that the result is truncated, gives the total
-   number of results and a cursor for the next page.
+   answer says that the result is truncated, gives the total number of
+   results and a cursor for the next page, in keys this feature adds to the
+   map (decision D-9).
 5. Given a module name that the run does not hold, when `gamio module` runs,
-   then the answer is the error `UNKNOWN_MODULE`.
+   then the answer is `ok: false` with a message naming that module.
 6. Given a module that the run holds, when `gamio module` runs, then one
    answer holds its metrics, its functions, the edges in and out, its issues
    and its coverage.
 7. Given a scope, when `gamio graph` runs, then the answer holds nodes and
    edges and, when asked for, the same graph as Mermaid text.
 8. Given any of these five commands, when it answers, then the output matches
-   its published shape (AC-4 of `AUDIT.md` section 6.6).
+   its golden file under `test/golden/`, compared after decoding (AC-4).
 9. Given any of these five commands, when it runs, then nothing in the store
    changes.
 
@@ -79,11 +82,14 @@ as data).
 ## Depends on
 - `001-facts-store-and-runs.md`: the store, opened read-only for these
   commands, and the choice of the run to read.
-- `002-source-beam-and-app-collectors.md`: the tables and columns that
-  `describe` reports.
-- `000-project-setup.md` section 2.4: the envelope's `page` field and the
-  error codes `SQL_NOT_READ_ONLY`, `SQL_ERROR`, `UNKNOWN_MODULE` and
-  `INVALID_PARAMS`.
+- `002-source-beam-and-app-collectors.md`: the first facts that fill the
+  tables `describe` reports. The tables are language-neutral (decision D-13),
+  so these commands never name an Elixir-only column.
+- Decisions D-8 and D-9 in `../architecture.md`: a failure is
+  `{:error, message}` from `Gamio.API.run/3` and `{"ok": false, "error":
+  message}` on stdout; success is `{"ok": true, "data": ...}`. There are no
+  error codes and no envelope module: where this outline names a failure, the
+  plan writes the exact message and its test.
 
 ## Notes for the planner
 - `AUDIT.md` section 6.3 gives the parameters of each command. Findings

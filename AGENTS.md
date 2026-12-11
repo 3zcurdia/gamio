@@ -2,23 +2,37 @@
 
 ## What this is
 
-`gamio` is an Elixir/Mix library (`:gamio`, v0.1.0) — per `README.md`, a software archaeology
-tool for Elixir projects. It is still the `mix new` scaffold: `Gamio.hello/0` and an empty
-supervision tree are the only code. No `config/`, no `mix.lock`, no CI, no linter
-(Credo/Dialyzer) — do not reference tooling that isn't wired up.
+`gamio` is an Elixir/Mix library plus the escript `gamio` (`:gamio`, v0.1.0) — a software
+archaeology tool built for Elixir projects first and open to other languages. It runs as a
+standalone CLI, outside the analysed project, which never depends on it (decision D-12).
+Facts enter its store only through a facts file written by a language extractor
+(`.opencode/docs/facts-format.md`, decision D-13); the Elixir extractor is built in and runs
+inside the target with `mix run --no-start` (decision D-14). Today it has the output contract
+(`Gamio.API`), the escript entry (`Gamio.Interface.CLI`) and an empty supervision tree.
+Dependencies: `exqlite`, `jason`, `credo` (dev/test) and `ex_doc` (dev). There is no `config/` and no Dialyzer or Sobelow — do not reference tooling
+that isn't wired up.
 
-Toolchain: Elixir `~> 1.20` (locally 1.20.3 on OTP 29). No `.tool-versions`, so version
-pinning is only in `mix.exs`.
+The full contract (layers, design rules, testing contract, decisions D-1…D-14) is in
+`.opencode/docs/architecture.md`. Read it before planning a change; this file is the short
+version.
+
+Toolchain: `elixir: "~> 1.17"` in `mix.exs` (locally 1.20.3 on OTP 29). CI
+(`.github/workflows/ci.yml`) runs Elixir 1.17.3, 1.18.6, 1.19.7 and 1.20.5, so no function
+or option newer than Elixir 1.17 may be used. No `.tool-versions`.
 
 ## Commands
 
 ```
-mix deps.get                              # no-op until deps are added
-mix compile --warnings-as-errors --force  # preferred compile check
-mix format                                # .formatter.exs covers mix.exs, lib/, test/, config/
-mix format --check-formatted              # currently clean
-mix test                                  # 2 tests: 1 doctest + 1 unit test
-mix test test/gamio_test.exs:5            # single test by line
+mix deps.get
+mix compile --warnings-as-errors          # add --force to recompile everything
+mix format --check-formatted
+mix credo --strict
+mix test                                  # 6 tests in test/gamio/
+mix test test/gamio/api_test.exs:6        # single test by line
+mix test --cover                          # read the "Total" line; it exits 1 below the default 90% threshold
+mix escript.build                         # writes ./gamio
+mix docs
+./gamio __no_such_command__               # one JSON document, exit status 1
 ```
 
 ## Code rules
@@ -29,14 +43,69 @@ mix test test/gamio_test.exs:5            # single test by line
   User input, file content and database values stay strings.
 - Atoms exist only because a literal in the source defines them. Nothing
   creates one at runtime, so the atom table never grows from input.
+- A function that can fail returns `{:ok, value}` or `{:error, reason}`. Branch on results
+  with pattern matching, multi-clause functions and `with`, not with `try`/`rescue`.
+  At the `Gamio.API` boundary `reason` is a plain string (decision D-8). `raise` is only
+  for programmer errors, and its message names the input that caused it.
+- Use a process (GenServer, Agent, Task) only for state or concurrency, never to organise
+  code. Start it under `Gamio.Supervisor`; use `Registry` for process discovery and ETS for
+  data that many processes read.
+- Reach outside systems (SQLite, files, git) through a behaviour in `lib/gamio/ports/`.
+  Each implementation declares `@behaviour` and marks callbacks with `@impl true`.
+- Every module has `@moduledoc` (or `@moduledoc false` if internal); every public function
+  has `@doc` and `@spec`.
+- Prefer the standard library and the installed dependencies. A new dependency needs a
+  decision recorded in `architecture.md` first.
+
+## Quality gates (before a change is done)
+
+- `mix compile --warnings-as-errors`: zero warnings, new or old.
+- `mix format --check-formatted`: zero violations.
+- `mix credo --strict`: zero violations (the project is clean today).
+- `mix test`: passes. Run the tests of the files you changed while working, the full
+  suite before you finish.
+- Every new public function or module has tests. Test coverage (the `Total` line of
+  `mix test --cover`, 78.57% today) does not go down, except in a change that only
+  removes code.
+
+## Git and pull requests
+
+- Stage files by name. Never `git add .`, `git add -A` or `git add *`. Run `git status`
+  before every commit.
+- Never commit build artifacts or local files: `_build/`, `deps/`, `doc/`, `cover/`,
+  `tmp/`, `erl_crash.dump`.
+- A change holds only what its feature needs. No unrelated refactors or clean-ups; small
+  fixes on the path you are already changing are fine.
+- Keep a pull request at or under 300 lines of net new code. Exceptions: mechanical
+  renames, mass deletions, scaffolding, agent Markdown files, and code whose size is
+  mostly test branches.
+- Commit messages are meaningful: a title under 50 characters, details in the body.
+
+## Changing these rules
+
+When the user asks for a style or standard change, decide its scope first:
+
+- **This session only** (a debugging aid, a one-off preference): apply it; change no file.
+- **Project rule** (it improves quality for every future change): add it here and, if it
+  is a design rule, to `.opencode/docs/architecture.md` section 5 — with an example and
+  the reason.
 
 ## Gotchas
 
-- `test/gamio_test.exs` runs `doctest Gamio`, so every `iex>` example in `Gamio`'s
-  `@moduledoc`/`@doc` is executed as a test.
-- `mix.exs` already declares `mod: {Gamio.Application, []}` with
-  `extra_applications: [:logger]`. `Gamio.Application` starts `Gamio.Supervisor`
-  (`:one_for_one`) with an empty child list — add processes there rather than starting a
-  second supervision tree.
+- No test module calls `doctest` today, so `iex>` examples in `@doc` are not run. A module
+  that adds them also adds the `doctest` line to its test.
+- `mix.exs` declares `mod: {Gamio.Application, []}` with `extra_applications: [:logger]`.
+  `Gamio.Application` starts `Gamio.Supervisor` (`:one_for_one`) with an empty child list —
+  add processes there rather than starting a second supervision tree.
 - `.formatter.exs` includes `config/**/*.{ex,exs}` in its inputs even though `config/` does
   not exist yet; that is intentional, not a stale path.
+- Stdout belongs to the one JSON document the escript prints. Nothing else writes to it;
+  extractor output is captured. `System.halt/1` appears only in the escript's `main/1`.
+- The core is language-neutral (design rule 15): only `lib/gamio/extract/` and
+  `priv/extractors/` may know a language. Anything language-specific in the store is data
+  (kinds, `attributes`), never a column.
+- The Elixir extractor (`priv/extractors/elixir/`) runs in the *target's* VM, compiled by the
+  target's Elixir: no dependencies (it carries its own JSON encoder), Elixir 1.17-compatible,
+  public Mix APIs only — never the private `Mix.Dep.*` functions archeometer relied on.
+- The escript cannot load exqlite's native library from inside its archive; feature 001
+  extracts it to the user cache directory first (decision D-12).

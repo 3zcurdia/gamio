@@ -12,6 +12,11 @@ This file is never deleted and never renumbered: 000 is always the scaffold.
 **Author:** init-context skill; approval pending (Luis Ezcurdia)
 **Date:** 2026-12-09
 **Architecture version:** commit 35e8aa5 of `.opencode/docs/architecture.md`
+
+> **Later change (2026-12-10):** decision D-10 briefly replaced the escript
+> built here with a `mix gamio` task; decision D-12 restored the escript the
+> same day. The escript stays, and feature 001 adds exqlite's native-library
+> loading to it. The record below is kept as built.
 **Amended:** 2026-12-10 — rows D6–D8 in sections 7 and 8 record three
 requirement changes made after this doc was closed. The current contract
 lives in `.opencode/docs/architecture.md`: design rule 11 (atoms) and

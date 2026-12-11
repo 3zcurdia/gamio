@@ -1,6 +1,6 @@
 defmodule Gamio.Interface.CLI do
   @moduledoc """
-  The escript entry point.
+  The `gamio` escript entry point.
 
   It parses arguments, calls `Gamio.API` and prints one compact JSON document
   on stdout: `%{"ok" => false, "error" => message}` with exit status 1. No
@@ -16,7 +16,8 @@ defmodule Gamio.Interface.CLI do
   Runs the command line and exits the VM.
 
   Writes the JSON document to stdout with `IO.puts/1`, then halts with the
-  status that `run/1` returned.
+  status that `run/1` returned. This is the only `System.halt/1` call in
+  Gamio: it runs only as the escript's `main/1`.
   """
   @spec main([String.t()]) :: no_return()
   def main(argv) do

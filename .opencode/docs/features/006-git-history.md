@@ -113,6 +113,10 @@ feature to v0.1 on 2026-12-09 (decision D-3).
   factor and momentum are noisy for windows shorter than three months, the
   bug-fix signal depends on how carefully commit messages are written, and a
   zero in firefighting can mean either stability or poor commit messages.
+- Git history is language-neutral, so the core collects it, not an
+  extractor (decision D-13): it runs once per `collect`, whatever languages
+  the project has, and its file paths join the `file` of unit and symbol
+  records because both are relative to the root.
 - `AUDIT.md` does not cover this feature (decision D-3). Its section 6.2 has
   no history tables, so the plan adds them with `run_id` on every row and
   natural keys, like the other tables.
@@ -121,9 +125,9 @@ feature to v0.1 on 2026-12-09 (decision D-3).
   string), or it reads the repository's files directly.
 - Open question: whether the time window and the path filter are chosen when
   collecting or when analysing.
-- Open question: which error code or phase status reports a directory without
-  git history. A new code is added to `Gamio.Error.codes/0` and to
-  `architecture.md` section 6 in the same change.
+- Open question: which phase status message reports a directory without git
+  history. There are no error codes (decision D-8); the message is the
+  contract and has its own test.
 - Open question: how author identities are counted, by the name git records or
   after applying git's mailmap, and how automated commits are treated.
 - Open question: which noise exclusions apply to Elixir projects, in addition

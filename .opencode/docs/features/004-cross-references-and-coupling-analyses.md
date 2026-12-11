@@ -50,7 +50,8 @@ complete: `gamio collect`, then `gamio analyze coupling.cycles --format json`.
    output matches the golden file (the exit check of phase P3 in `AUDIT.md`
    section 8).
 4. Given an analysis id that is not in the catalog, when `gamio analyze`
-   runs, then the answer is the error `UNKNOWN_ANALYSIS`.
+   runs, then the answer is `ok: false` with a message naming the unknown
+   id.
 5. Given any of the nine analyses, when it runs, then each finding has the
    fields `id`, `severity`, `title`, `subject`, `metrics`, `evidence` and
    `rationale` (`AUDIT.md` section 6.5).
@@ -66,6 +67,9 @@ complete: `gamio collect`, then `gamio analyze coupling.cycles --format json`.
    doctests that act as golden cases.
 9. Given this feature built, when `gamio describe` runs, then the catalog
    lists the nine analyses, the question each answers and its parameters.
+10. Given an analysis whose `languages/0` does not include the run's
+    language, when `gamio analyze` runs it, then the answer is `ok: false`
+    with a message naming the languages it supports.
 
 ## Out of scope
 - `risk.untested_complexity` and `data.ecto_graph`, which need imported data
@@ -79,8 +83,12 @@ complete: `gamio collect`, then `gamio analyze coupling.cycles --format json`.
   the analyses read.
 - `003-read-only-exploration-commands.md`: the catalog section of `describe`,
   which this feature fills, and the conventions an `analyze` answer follows.
-- `000-project-setup.md` section 2.4: the error codes `UNKNOWN_ANALYSIS` and
-  `COMPILE_REQUIRED`, and the `Gamio.API.run/3` dispatch.
+- Decisions D-8 and D-9 in `../architecture.md`: a failure is
+  `{:error, message}` from `Gamio.API.run/3` and `{"ok": false, "error":
+  message}` on stdout; success is `{"ok": true, "data": ...}`. There are no
+  error codes and no envelope module: where this outline names a failure, the
+  plan writes the exact message and its test.
+- `Gamio.API.run/3` and the `gamio` escript.
 
 ## Notes for the planner
 - `AUDIT.md` ideas K-02 (the kinds of cross-reference the compiler tracer
@@ -90,7 +98,20 @@ complete: `gamio collect`, then `gamio analyze coupling.cycles --format json`.
   `lib/gamio/domain/centrality.ex`. Finding F-403 asks for a table that is
   not named globally, so that two collections cannot collide.
 - Phase P3 of `AUDIT.md` section 8 is this feature.
-- Open question, to resolve before designing: where cross-references come
+- Decision D-14 answers most of the next question: the Elixir extractor
+  runs inside the target with `mix run --no-start`, so its `xref` phase can
+  attach a tracer defined in its own sources with the public
+  `Mix.Task.run("compile", ["--force", "--tracer", Tracer])`, as archeometer
+  did, at the cost of a full recompilation that its `phase` record must
+  report. The tracer writes `edge` records with file and line, and declares
+  its `edge_kind` records with `compile_time` set. The plan still compares it with reading the `debug_info` chunk of
+  `.beam` files (no recompilation, but macro, import, alias and require
+  edges are gone after expansion) and with `mix xref graph --label compile`
+  for compile-time chains.
+- The analyses read only language-neutral tables and declare
+  `languages/0` (architecture section 3, catalog table). DSM and centrality
+  run over units and edges of any language.
+- Original question, to resolve before designing: where cross-references come
   from when the target does not depend on Gamio. AC-1 requires
   `coupling.cycles` to work on a project without Gamio in its `mix.exs`,
   while `AUDIT.md` section 5 principle 7 and question Q-4 make the tracer an
@@ -98,8 +119,8 @@ complete: `gamio collect`, then `gamio analyze coupling.cycles --format json`.
   prefers reading compiled artifacts over loading the target's code. The plan
   must choose the source used when the tracer is not attached, or define how
   the optional phase is started from outside the project, and it must keep
-  AC-1 true. The error code `COMPILE_REQUIRED` exists for the case where the
-  needed compiled data is missing.
+  AC-1 true. When the needed compiled data is missing, the phase status
+  carries a message that says so (decision D-8).
 - Open question: the format and the default of the allowed-edges settings
   that `boundaries.cross_app` compares against.
 - Open question: which kinds of edge each analysis uses by default.

@@ -1,0 +1,220 @@
+# Gamio — Facts file format and extractor protocol
+
+The contract between an **extractor** (a program that reads one language's
+project) and Gamio's **core** (the store, the queries, the analyses and the
+command line). It is the only way facts enter the store (decision D-13 in
+`architecture.md`). An extractor author needs this file and nothing else.
+
+- Schema version: **1** (draft; feature 001 builds the reader, feature 002
+  builds the first writer, the Elixir extractor).
+- Reference languages: **Elixir** (built) and **Go** (not built). Every change
+  to this schema is checked against both, so that it does not encode one
+  language's ideas as everyone's.
+- Owner: this file changes in the same change as the reader. A change that
+  removes or renames a field, or changes its meaning, increases
+  `schema_version`. Adding an optional field or a new record type does not.
+
+---
+
+## 1. File
+
+- UTF-8 text, one JSON object per line (JSON Lines), `\n` line endings.
+- The first line is the `header` record. Every other line is one record.
+- Every record has a `"record"` key naming its type.
+- Values are strings, integers, booleans, `null`, lists and objects only.
+  Names of modules, functions, packages and kinds are always strings.
+- Paths are relative to the project root, with `/` separators.
+- Lines are 1-based; `null` when unknown.
+- **Deterministic order:** records appear grouped by type in the order of
+  section 2, and sorted by their natural key inside each group. The same
+  project state and options produce a byte-identical file, apart from
+  `header.created_at`.
+
+## 2. Records
+
+### `header` (exactly one, first line)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema_version` | integer | `1` |
+| `language` | string | lower-case language id: `elixir`, `go`, … |
+| `extractor` | string | the extractor's name, e.g. `gamio-extract-elixir` |
+| `extractor_version` | string | its version |
+| `toolchain` | object | versions of the tools it used, e.g. `{"elixir": "1.20.3", "otp": "29"}` |
+| `root` | string | absolute path of the project root it read |
+| `created_at` | string | UTC time, ISO 8601 |
+
+### `phase`
+
+One per extraction phase, whether it ran or not. Key: `name`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | e.g. `source`, `beam`, `groups`, `xref` |
+| `status` | string | `ok`, `failed` or `skipped` |
+| `message` | string or null | why it failed or was skipped; also notes side effects such as "recompiled the project" |
+| `counts` | object | records written by this phase, e.g. `{"unit": 41, "symbol": 380}` |
+
+### `edge_kind`
+
+Declares every edge kind the file uses, so `describe` can explain it. Key:
+`name`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | e.g. `remote_call`, `import` |
+| `compile_time` | boolean | whether a change to the target forces the source to recompile |
+| `meaning` | string | one sentence for people and agents |
+
+### `group`
+
+A unit of build and release: an OTP application, an umbrella child, a Go
+module. Key: `name`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | e.g. `my_app`, `github.com/acme/shop` |
+| `kind` | string | e.g. `otp_app`, `go_module` |
+| `path` | string | its directory, relative to root (`.` for the root) |
+| `external` | boolean | `true` for a dependency, `false` for the project's own code |
+
+### `group_edge`
+
+Key: `from`, `to`, `kind`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `from`, `to` | string | group names |
+| `kind` | string | e.g. `dependency`, `in_umbrella`, `require` |
+
+### `unit`
+
+The language's unit of code organisation: an Elixir module, a Go package.
+Key: `name`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | fully qualified, e.g. `MyApp.Accounts`, `github.com/acme/shop/cart` |
+| `kind` | string | e.g. `module`, `protocol`, `impl`, `package` |
+| `group` | string | the group it belongs to |
+| `file` | string or null | the file that defines it; `null` when it spans several (a Go package) |
+| `line` | integer or null | where the definition starts |
+| `loc` | integer | lines of code, without blank and comment lines |
+| `documented` | boolean | whether it has documentation |
+| `attributes` | object | language-specific facts, e.g. `{"behaviours": ["GenServer"], "struct": true}` |
+
+### `symbol`
+
+A named, callable or type-level definition inside a unit. Key: `unit`,
+`name`, `arity`, `kind`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `unit` | string | the unit's name |
+| `name` | string | e.g. `create_user`, `(*Cart).Add` |
+| `arity` | integer or null | number of parameters where the language identifies by it (Elixir); `null` otherwise |
+| `kind` | string | e.g. `def`, `defp`, `defmacro`, `func`, `method`, `type` |
+| `public` | boolean | exported or not |
+| `file` | string | |
+| `line_start`, `line_end` | integer | |
+| `loc` | integer | lines of code |
+| `complexity` | integer or null | cyclomatic complexity; `null` when not computed |
+| `documented` | boolean | |
+| `specced` | boolean or null | whether a type signature is written; `null` when the language always has one (Go) |
+
+### `edge`
+
+A reference from one unit (or symbol) to another. Key: every field except
+`line`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kind` | string | declared by an `edge_kind` record |
+| `from_unit` | string | |
+| `from_symbol` | object or null | `{"name": …, "arity": …}` when known |
+| `to_unit` | string | |
+| `to_symbol` | object or null | as above |
+| `file` | string | where the reference is written |
+| `line` | integer or null | |
+
+### `unresolved`
+
+A reference the extractor could not resolve. Never dropped silently. Key:
+`phase`, `file`, `line`, `ref`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `phase` | string | the phase that met it |
+| `ref` | string | the text or name it could not resolve |
+| `reason` | string | why |
+| `file`, `line` | string, integer or null | where |
+
+Reserved for feature 005 (not part of version 1 yet): `coverage` and `issue`
+records.
+
+## 3. Reading rules (what the core does)
+
+- A file whose `header.schema_version` the core does not know is rejected
+  whole, with a message naming the version.
+- A record type the core does not know, or a field it does not know, is
+  ignored and reported as a warning; this keeps newer extractors usable by
+  older cores within one schema version.
+- A record that misses a required field, or references a unit or group the
+  file does not define, fails ingestion of the whole file with a message
+  naming the line number. Nothing from that file is stored.
+- Strings stay strings. The core never turns a value from this file into an
+  atom (design rule 11).
+
+## 4. Extractor protocol
+
+How `gamio collect` finds and runs an extractor.
+
+1. **Language detection.** The core looks for marker files in the root:
+   `mix.exs` → `elixir`, `go.mod` → `go`. `--language NAME` overrides it. A
+   repository with several markers gets one extractor run per language, all
+   ingested into the same run.
+2. **Built-in or external.** `elixir` is built in (section 5). For any other
+   language, the core runs the executable `gamio-extract-<language>` found on
+   `PATH`. When none is found, `collect` answers with a message naming the
+   executable it looked for.
+3. **Invocation.** `gamio-extract-<language> --root <absolute root> --out
+   <absolute file>`, with the working directory set to the root and the
+   arguments passed as a list, never through a shell.
+4. **Result.** Exit status 0 means the facts file is complete; its `phase`
+   records may still report failed phases. Any other status means the
+   extraction failed: the file is ignored and the captured output is part of
+   the error message. Stdout and stderr are free-form and never parsed.
+5. **`--version`** prints the extractor's version on one line.
+6. **Side effects.** An extractor never edits the project's files. It may
+   write what the language's own build writes (`_build`, the Go build
+   cache), and a phase that does so says it in its `message`.
+
+## 5. The built-in Elixir extractor
+
+- Plain Elixir source under `priv/extractors/elixir/`, embedded in Gamio at
+  compile time and written to a temporary directory when needed (decision
+  D-14).
+- Runs inside the target with `mix run --no-start`, so it is compiled by the
+  target's own Elixir and sees the target's Mix project. It uses only public
+  APIs (`Mix.Project`, the public `--tracer` option of `mix compile`,
+  `:beam_lib`, `Code.fetch_docs/1`) and no dependency, which means it
+  carries its own small JSON encoder.
+- Parses source with `Code.string_to_quoted/2` and
+  `static_atoms_encoder: fn token, _meta -> {:ok, token} end`, and turns the
+  atoms that `:beam_lib` returns into strings before writing them.
+
+## 6. Language mappings
+
+| Concept | Elixir (built) | Go (reference, not built) |
+| --- | --- | --- |
+| group | OTP application, umbrella child (`otp_app`) | Go module from `go.mod` (`go_module`) |
+| group_edge | `deps` in `mix.exs`, `in_umbrella` | `require` in `go.mod` |
+| unit | module, protocol, impl | package |
+| symbol | `def`, `defp`, `defmacro`, `defmacrop` with arity | `func`, `method`, `type`; arity `null` |
+| edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour` | `import`, `call`, `implements`, `embeds` |
+| compile-time edges | `require`, `macro`, `struct`, `import` of macros | none (only `import`, at build time) |
+| natural sources | source AST, `.beam` chunks, compiler tracer | `golang.org/x/tools/go/packages` with types, `go/callgraph` |
+| attributes example | `behaviours`, `struct`, `exceptions` | `interfaces_implemented` |
+
+Facts of the language that are not here go into `unit.attributes`, so the
+store schema never grows one language's columns.

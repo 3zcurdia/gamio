@@ -50,7 +50,7 @@ jobs:
         run: mix test
       - name: Build the escript
         run: mix escript.build
-      - name: The escript answers in the JSON envelope
+      - name: The escript answers with one JSON document
         run: |
           set +e
           ./gamio __no_such_command__ > gamio-output.json
