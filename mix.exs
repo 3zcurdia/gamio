@@ -10,7 +10,7 @@ defmodule Gamio.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       elixirc_paths: elixirc_paths(Mix.env()),
-      escript: [main_module: Gamio.Interface.CLI],
+      escript: [main_module: Gamio.Interface.CLI, include_priv_for: [:exqlite]],
       package: [licenses: ["MIT"]],
       docs: [main: "readme", extras: ["README.md"]]
     ]

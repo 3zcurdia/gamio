@@ -11,6 +11,7 @@ defmodule Gamio.Interface.CLI do
   """
 
   alias Gamio.API
+  alias Gamio.Interface.NativeLibs
 
   @doc """
   Runs the command line and exits the VM.
@@ -21,7 +22,12 @@ defmodule Gamio.Interface.CLI do
   """
   @spec main([String.t()]) :: no_return()
   def main(argv) do
-    {json, status} = run(argv)
+    {json, status} =
+      case NativeLibs.ensure() do
+        :ok -> run(argv)
+        {:error, message} -> {Jason.encode!(%{"ok" => false, "error" => message}), 1}
+      end
+
     IO.puts(json)
     System.halt(status)
   end
@@ -31,20 +37,68 @@ defmodule Gamio.Interface.CLI do
 
   The command is the first element of `argv` that does not start with `"-"`,
   or `nil` when there is none; the args are all the other elements in their
-  original order; opts is `[]`. It calls `Gamio.API.run/3`, encodes the
-  result as one JSON document and returns `{json, status}`.
-
-  Today every call returns an error, so only the failure branch exists; the
-  `{:ok, data}` branch is added with the first registered command (feature
-  001), which is also when the status can be 0.
+  original order. The remaining elements are parsed into options, the
+  working directory is added, and `Gamio.API.run/3` decides the answer:
+  `{json, status}` is the success document with status 0, or one error
+  document with status 1.
   """
   @spec run([String.t()]) :: {String.t(), 0 | 1}
   def run(argv) do
-    {command, args} = split(argv)
+    {command, rest} = split(argv)
 
-    case API.run(command, args, []) do
-      {:error, message} -> {Jason.encode!(%{"ok" => false, "error" => message}), 1}
+    case parse(command, rest) do
+      {:error, message} ->
+        {Jason.encode!(%{"ok" => false, "error" => message}), 1}
+
+      {:ok, args, opts} ->
+        opts = Map.put(opts, "cwd", File.cwd!())
+
+        case API.run(command, args, opts) do
+          {:ok, %{data: data, warnings: warnings}} ->
+            {encode(data, warnings), 0}
+
+          {:error, message} ->
+            {Jason.encode!(%{"ok" => false, "error" => message}), 1}
+        end
     end
+  end
+
+  @doc """
+  Splits a command line into its positional args and its options.
+
+  `command` is `nil` when the line holds no command, in which case the rest
+  is ignored. Option keys are strings: nothing here turns an option name
+  into an atom. `cwd` is reserved for the working directory the caller adds
+  and may not come from the command line.
+  """
+  @spec parse(String.t() | nil, [String.t()]) ::
+          {:ok, [String.t()], map()} | {:error, String.t()}
+  def parse(nil, _rest), do: {:ok, [], %{}}
+
+  def parse(_command, rest) do
+    case walk(rest, [], %{}) do
+      {:ok, args, opts} ->
+        if Map.has_key?(opts, "cwd") do
+          {:error, o5()}
+        else
+          {:ok, args, opts}
+        end
+
+      {:error, _message} = error ->
+        error
+    end
+  end
+
+  @doc """
+  Encodes the success document: `ok` with `data`, plus `warnings` as a
+  top-level key when the list is not empty.
+  """
+  @spec encode(term(), [String.t()]) :: String.t()
+  def encode(data, warnings) do
+    base = %{"ok" => true, "data" => data}
+    map = if warnings == [], do: base, else: Map.put(base, "warnings", warnings)
+
+    Jason.encode!(map)
   end
 
   defp split(argv) do
@@ -53,4 +107,56 @@ defmodule Gamio.Interface.CLI do
       {flags, [command | rest]} -> {command, flags ++ rest}
     end
   end
+
+  defp walk([], args, opts), do: {:ok, Enum.reverse(args), opts}
+
+  defp walk([element | rest], args, opts) do
+    cond do
+      String.starts_with?(element, "--") and String.contains?(element, "=") ->
+        assign(element, rest, args, opts)
+
+      String.starts_with?(element, "--") ->
+        take_value(element, rest, args, opts)
+
+      String.starts_with?(element, "-") ->
+        {:error, o6(element)}
+
+      true ->
+        walk(rest, [element | args], opts)
+    end
+  end
+
+  defp assign(element, rest, args, opts) do
+    [head, value] = String.split(element, "=", parts: 2)
+    name = String.replace_prefix(head, "--", "")
+
+    if valid_name?(name) do
+      walk(rest, args, Map.put(opts, name, value))
+    else
+      {:error, o7(element)}
+    end
+  end
+
+  defp take_value(element, rest, args, opts) do
+    name = String.replace_prefix(element, "--", "")
+
+    if valid_name?(name) do
+      next_value(name, rest, args, opts)
+    else
+      {:error, o7(element)}
+    end
+  end
+
+  defp next_value(name, [], _args, _opts), do: {:error, o2(name)}
+
+  defp next_value(name, [value | tail], args, opts) do
+    walk(tail, args, Map.put(opts, name, value))
+  end
+
+  defp valid_name?(name), do: Regex.match?(~r/^[a-z][a-z0-9-]*$/, name)
+
+  defp o2(name), do: "Option --#{name} needs a value."
+  defp o5, do: "Unknown option --cwd."
+  defp o6(element), do: "Unsupported option #{element}; use --name value."
+  defp o7(element), do: "Unknown option #{element}."
 end

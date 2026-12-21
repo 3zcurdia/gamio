@@ -51,7 +51,7 @@ current templates.
 | Product doc | Build doc | Title | Status | Intent |
 | --- | --- | --- | --- | --- |
 | `000-project-setup.md` | `../builds/000-project-setup.md` | 000 — Project setup | done | The scaffold: every dependency the roadmap needs, tooling, CI, the `gamio` escript and the output contract. Its envelope and error codes were removed by decisions D-8 and D-9. |
-| `001-facts-store-and-runs.md` | — | 001 — Facts store and runs | outline | The facts file reader, a language-neutral SQLite store where each collection is a new run, the escript's SQLite loader, and the `ingest`, `collect` (extractor discovery) and `runs` commands. |
+| `001-facts-store-and-runs.md` | `../builds/001-facts-store-and-runs.md` | 001 — Facts store and runs | draft | The facts file reader, a language-neutral SQLite store where each collection is a new run, the escript's SQLite loader, and the `ingest`, `collect` (extractor discovery) and `runs` commands. |
 | `002-source-beam-and-app-collectors.md` | — | 002 — Source, BEAM and app collectors | outline | The built-in Elixir extractor: run inside the target with `mix run --no-start`, it writes modules, functions, complexity, behaviours, structs, OTP apps and app edges to a facts file. |
 | `003-read-only-exploration-commands.md` | — | 003 — Read-only exploration commands | outline | `describe`, `query` (parameterized, SELECT only), `find`, `module` and `graph`. |
 | `004-cross-references-and-coupling-analyses.md` | — | 004 — Cross-references and coupling analyses | outline | Tracer cross-references, pure DSM and centrality, and the analysis catalog with `analyze` for the nine analyses that need no imported data. |

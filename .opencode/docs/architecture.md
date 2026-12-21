@@ -17,8 +17,8 @@ code wins and this file is fixed in the same change.
   (findings `F-…`, ideas `K-…`, criteria `AC-…`, sections) stay in the
   documents as historical labels; each citation must state the requirement
   itself, so nothing depends on reading `AUDIT.md`.
-- Last reconciled: 2026-12-10, at commit `6a46905` plus the escript, Mix
-  task and language-neutral changes of that day (decisions D-10 to D-14).
+- Last reconciled: 2026-12-11, at commit `940351e` plus feature 001 (the
+  facts reader, the store and the `ingest`, `collect` and `runs` commands).
 
 ---
 
@@ -53,7 +53,7 @@ Current state (what is built):
 | Package scaffold from `mix new` (`mix.exs`, application module) | built |
 | Command-line entry (the `gamio` escript) | built |
 | JSON output (the `ok`/`error` map) | built |
-| Facts file reader, facts store and runs (`ingest`, `collect`, `runs`) | not started |
+| Facts file reader, facts store and runs (`ingest`, `collect`, `runs`) | built |
 | Elixir extractor (source, BEAM and app phases) | not started |
 | Read-only exploration commands (`describe`, `query`, `find`, `module`, `graph`) | not started |
 | Cross-references and coupling analyses (`analyze`) | not started |
@@ -156,8 +156,9 @@ Which commands work today, and which feature wires up the rest:
 | `mix escript.build` | Yes: writes the `gamio` escript | Feature 000 |
 | `mix docs` | Yes | Feature 000 |
 
-CI also runs the built escript once to prove it prints one JSON document and
-exits with status 1 on an unknown command.
+CI also runs the built escript to prove it prints one JSON document and
+exits with status 1 on an unknown command, and that it opens the store
+through the extracted exqlite library.
 
 Notes on the commands:
 
@@ -206,8 +207,12 @@ Domain (pure functions over data, no input or output):
 
 - `Gamio.Context` — the explicit context threaded through every call, holding
   the database path resolved once at the interface edge. It is never read from
-  application environment or `Mix.env()`. File: `lib/gamio/context.ex`
-  (feature 001).
+  application environment or `Mix.env()`. File: `lib/gamio/context.ex`. It
+  also carries the port implementations (`store`, `git`) wired by
+  `Gamio.API`.
+- `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs` —
+  one module per command, under `lib/gamio/commands/`;
+  `Gamio.Commands.Options` validates their options.
 - `Finding` — what an analysis returns: `id`, `severity`, `title`, `subject`,
   `metrics` (a map), `evidence` (a list of `%{file, line}`) and `rationale`.
 - `Run` — one collection: a new numbered snapshot with start and finish
@@ -226,6 +231,9 @@ Ports (behaviours only, under `lib/gamio/ports/`). The boundary to
 extractors is a file format, not a behaviour (decision D-13):
 
 - `Gamio.FactStore` — implemented by the SQLite store.
+- `Gamio.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
+  with argument lists, an explicit working directory and a 10-second timeout
+  (feature 001 reads HEAD and checks cleanliness; feature 006 reads history).
 - `Gamio.Renderer` — implemented by each text renderer (feature 005). The
   JSON output is not a renderer: the command line encodes with `Jason`
   directly (decision D-9).
@@ -239,16 +247,19 @@ Facts file (target; feature 001 reads it, feature 002 writes it):
 - `Gamio.Facts` — decodes and validates the lines of a facts file into
   records, following `facts-format.md`. Pure: it takes lines and returns
   `{:ok, records}` or `{:error, message}`; it never reads a file. File:
-  `lib/gamio/facts.ex`.
+  `lib/gamio/facts.ex`; `Gamio.Facts.Reader` (`lib/gamio/facts/reader.ex`)
+  reads the file from disk.
 
 Facts store (target; feature 001):
 
 - One SQLite file with a versioned schema. hex.pm's exqlite package is
-  reached only inside `lib/gamio/store/sqlite/`, which holds the migrations,
-  the batch writer and the read-only reader.
+  reached only inside `lib/gamio/store/sqlite/`, which holds
+  `Gamio.Store.SQLite` (the adapter), `Schema` (the migrations), `Writer`
+  (the batch writer) and `Reader` (the read-only reader).
 - Tables, language-neutral (decision D-13): `meta`, `runs`, `run_sources`
   (one row per ingested facts file: language, extractor, versions),
-  `phase_results`, `groups`, `group_edges`, `units`, `symbols`, `edges`,
+  `phase_results`, `phase_counts`, `source_toolchains`, `groups`,
+  `group_edges`, `units`, `unit_attributes`, `symbols`, `edges`,
   `edge_kinds`, `unresolved`; `coverage` and `issues` with feature 005.
   Every fact row carries `run_id` and its `language`. Units are identified by
   language and name, symbols by unit, name, arity and kind.
@@ -326,19 +337,21 @@ Later (no v0.1 feature builds these):
 | --- | --- | --- |
 | Package entry and application | `lib/gamio.ex`, `lib/gamio/application.ex` | `Gamio` is documentation only; new processes go into the child list of `Gamio.Supervisor`, never into a second supervision tree |
 | Output contract and API | `lib/gamio/api.ex`, `lib/gamio/context.ex` | Top-level `Gamio.*` modules that every layer may reference |
+| Command use cases | `lib/gamio/commands/` | One module per command: owns its options, store-path rule and orchestration; depends on behaviours, never on concrete adapters; builds `Gamio.Context` |
 | Pure domain | `lib/gamio/domain/` | Functions over data only. No file, database or process access, and no reference to `Mix`, `Exqlite` or `File` |
 | Ports | `lib/gamio/ports/` | Behaviour definitions only; no implementations |
-| Facts file reader | `lib/gamio/facts.ex` | Pure decoding and validation of facts-file lines (`facts-format.md`). Knows no language |
+| Facts file reader | `lib/gamio/facts.ex`, `lib/gamio/facts/reader.ex` | `Gamio.Facts` is pure decoding and validation; `Gamio.Facts.Reader` is the only reader of facts files on disk |
 | Extractor launcher | `lib/gamio/extract.ex`, `lib/gamio/extract/` | Detects languages, runs extractors as external programs, returns a facts file path. The only core code that names a language |
 | Elixir extractor | `priv/extractors/elixir/` | Plain Elixir run inside the target by `mix run --no-start` (decision D-14). Dependency-free, public Mix APIs only, Elixir `~> 1.17`. Writes the facts file; never touches the store |
-| SQLite store | `lib/gamio/store/sqlite/` | The only place that references `Exqlite`. Migrations, the batch writer and the read-only reader live here |
+| SQLite store | `lib/gamio/store/sqlite/` | The only place that references `Exqlite`. The adapter, the migrations, the batch writer and the read-only reader live here |
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL and builds SQL with parameters from a structured query. No database access of its own |
+| Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs `git` with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git |
 | Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`. Returns data; never renders, never touches a database or a file |
 | Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
 | Command-line interface | `lib/gamio/interface/cli.ex` | The escript's `main/1`: parses arguments, calls `Gamio.API`, prints the JSON document, sets the exit status. No business logic |
 | Native library loader | `lib/gamio/interface/native_libs.ex` | Extracts exqlite from the escript to the user cache directory before the store is first opened (decision D-12) |
 | Tests | `test/` | Mirrors `lib/`: `lib/gamio/x/y.ex` is tested in `test/gamio/x/y_test.exs` |
-| Test helpers | `test/support/` | None today; shared helpers go here |
+| Test helpers | `test/support/` | `Gamio.Test.Sandbox` generates temporary directories and git repositories; tests that change `PATH` are `async: false` |
 | Fixture projects | `test/fixtures/` | Projects for tests to analyse, generated by the test run, never committed as binary databases |
 | Golden files | `test/golden/` | Expected JSON outputs, compared after decoding |
 | Facts file fixtures | `test/fixtures/facts/` | Hand-written facts files that test the reader, the store and the analyses without running any extractor |
@@ -455,11 +468,14 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 ### Elixir specifics that follow from the rules
 
 - Domain modules have zero references to `Mix`, `Exqlite` and `File`
-  (acceptance criterion AC-6). The directories that may reference them are
+  (acceptance criterion AC-6). The places that may reference them are
   `lib/gamio/extract/` (`File`, `System.cmd`), `lib/gamio/store/sqlite/`
-  (`Exqlite`, `File`) and `lib/gamio/interface/`, which builds the context at
-  the edge. Gamio itself never calls `Mix` at runtime: the escript has no Mix
-  project; only the Elixir extractor, inside the target, does.
+  (`Exqlite`, `File`), `lib/gamio/git/` (`System.cmd`, `File`),
+  `lib/gamio/facts/reader.ex` (`File`) and `lib/gamio/interface/`.
+  `Gamio.API` dispatches and passes the port adapters; each command resolves
+  its store path and builds `Gamio.Context`. Gamio itself never calls `Mix`
+  at runtime: the escript has no Mix project; only the Elixir extractor,
+  inside the target, does.
 - `System.halt/1` is called only in the escript's `main/1`.
 - The Elixir extractor under `priv/extractors/elixir/` is compiled by the
   target's Elixir, not by Gamio's: it must run on Elixir 1.17 to the newest
@@ -470,11 +486,13 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 - The extractor's own stdout (Mix's compile messages) is captured by
   `Gamio.Extract.Runner`; it never reaches Gamio's stdout, which holds only
   the JSON document.
-- JSON is encoded at the interface edge with `Jason.encode!/1`; there is no
-  wrapper module (decision D-9), and no other module calls `Jason`. Do not
-  use Elixir's built-in `JSON` module: it does not exist on Elixir 1.17
-  (decision D-5). Test code may decode with `Jason.decode!/1`, because golden
-  outputs are compared after decoding (section 7).
+- Jason is called in exactly three modules: `Gamio.Facts` decodes facts-file
+  lines, `Gamio.Store.SQLite.Writer` encodes the JSON rows of
+  `unit_attributes`, and the interface edge encodes the output document
+  (decision D-9). No other module calls `Jason`. Do not use Elixir's
+  built-in `JSON` module: it does not exist on Elixir 1.17 (decision D-5).
+  Test code may decode with `Jason.decode!/1`, because golden outputs are
+  compared after decoding (section 7).
 - Code must compile without warnings and pass `mix credo --strict` on Elixir
   1.17.3, 1.18.6, 1.19.7 and 1.20.5. No function or option introduced after
   Elixir 1.17 may be used (decision D-4).
@@ -496,8 +514,9 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 - An `iex>` example in a `@doc` runs as a test when a test module calls
   `doctest`. Today no `@doc` contains an `iex>` example, so no test module
   calls `doctest`.
-- Each collection phase is one transaction, and foreign keys are enforced
-  (`PRAGMA foreign_keys=ON`) — `AUDIT.md` findings F-202 and F-203.
+- Each run is ingested in one transaction, and foreign keys are enforced
+  (`PRAGMA foreign_keys=ON`) — `AUDIT.md` findings F-202 and F-203. Booleans
+  are stored as 1/0.
 
 ---
 
@@ -532,9 +551,9 @@ command is the only interface:
 
 | Command | Purpose | Key parameters | Returns |
 | --- | --- | --- | --- |
-| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `phases`, `include_deps`, `db` | A run summary and the result of each phase |
-| `ingest` | Store a facts file written by any extractor as a new run | `file`, `db` | A run summary |
-| `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` | Runs with a `stale` flag |
+| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` and `include_deps` arrive with feature 002 | A run summary and the result of each phase |
+| `ingest` | Store a facts file written by any extractor as a new run | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
+| `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |
 | `describe` | The schema, the meaning of columns, the edge kinds declared by the run's facts files and the analyses for its languages | `topic` (optional) | A schema document |
 | `query` | Read-only SQL with `?` parameters | `sql`, `params`, `limit`, `run` | Rows, columns and a `truncated` flag |
 | `find` | A structured query without SQL | `entity`, `where`, `fields`, `order`, `limit` | Rows |
@@ -560,7 +579,7 @@ command is the only interface:
 - **Coverage of new code:** every new public function or module has tests,
   and the tests of modified code pass. Tests for one function are grouped
   in `describe "name/arity"`. Coverage (the `Total` line of
-  `mix test --cover`, 78.57% on 2026-12-10: `main/1` halts the VM and is
+  `mix test --cover`, 87.82% on 2026-12-11: `main/1` halts the VM and is
   covered by CI's escript step instead) does not go down, except
   in a change that only removes code. Read the `Total` line, not the exit
   status: the command exits 1 below ExUnit's default 90% threshold.
@@ -587,9 +606,10 @@ command is the only interface:
 - **Done means:** the seven commands in section 2 all exit with status 0
   locally, and CI is green on its four rows.
 
-Today's suite: 6 tests in `test/gamio/` — `api` and `interface/cli` — plus
-the golden file `test/golden/cli_unknown_command.json`, compared after
-decoding.
+Today's suite: 104 tests under `test/gamio/` and `test/support/`, plus the
+golden file `test/golden/cli_unknown_command.json`, compared after decoding;
+the command, store and git tests build temporary repositories and set a
+hermetic `PATH` when an extractor must be missing.
 
 ---
 
@@ -618,9 +638,10 @@ decoding.
   never edits its source; the extractor may write `_build`, as any compile
   does, and says so in its `phase` records.
 - **Writes outside the store:** only the extracted exqlite library in the
-  user cache directory (decision D-12) and the temporary directory holding
-  the Elixir extractor's sources and the facts file, removed after
-  ingestion.
+  user cache directory (decision D-12), the `.gamio/` directory Gamio
+  creates in the analysed project's root (holding the store and a
+  self-ignoring `.gitignore`), and the temporary directory holding the
+  facts files, removed after ingestion.
 - **No code execution from data:** `lib/gamio/domain/`, `lib/gamio/query/`,
   `lib/gamio/analysis/` and `lib/gamio/render/` contain no `Code.eval_string`,
   `System.cmd` or `Mix.Shell.cmd` call (acceptance criterion AC-5).
@@ -628,8 +649,9 @@ decoding.
   The repository contains no secret.
 - **Rate limiting and network:** none. Gamio opens no network port and makes
   no network call; `mix deps.get` is the only network use, made by Mix.
-- **External programs:** none today. The targets are the target's `mix`
-  (the Elixir extractor, feature 002), external `gamio-extract-<language>`
-  programs (decision D-13) and git (feature 006). Every call passes
+- **External programs:** none today. The targets are git (feature 001 reads
+  HEAD and checks cleanliness, feature 006 reads history), the target's `mix`
+  (the Elixir extractor, feature 002) and external
+  `gamio-extract-<language>` programs (decision D-13). Every call passes
   arguments as a list, never through a shell string, sets the working
   directory explicitly and has a timeout.

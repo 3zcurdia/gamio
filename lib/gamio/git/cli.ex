@@ -72,7 +72,7 @@ defmodule Gamio.Git.CLI do
   end
 
   defp changes(root) do
-    case run(["status", "--porcelain"], root) do
+    case run(["status", "--porcelain", "--untracked-files=all"], root) do
       {:ok, {"", 0}} -> {:ok, ""}
       {:ok, {output, _status}} -> {:error, dirty(root, output)}
       {:error, _timeout} -> {:error, g6()}

@@ -25,3 +25,6 @@ gamio-*.tar
 # The escript built by "mix escript.build".
 /gamio
 
+# The analysed project's store, written by collect and ingest.
+/.gamio/
+

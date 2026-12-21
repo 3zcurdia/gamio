@@ -9,7 +9,7 @@ interviews of 2026-12-11 corrected them. This file is never renumbered and
 never deleted.
 -->
 
-**Status:** building
+**Status:** done
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-11
 **Architecture version:** commit 940351e of `.opencode/docs/architecture.md`
@@ -342,7 +342,11 @@ Filled by the builder.
 | D1 | Steps 4, 7 and 16 | Assert messages containing parentheses with `~s(...)` literals, written exactly as in the build doc (lines 510, 820 and 1223) | Same asserted strings, byte for byte, with a brace delimiter: `~s{ignored 1 record(s) of unknown type "coverage".}`, `~s{ignored unknown field "unit.arity_hint" (1 records).}` and `~s{The store at PATH uses schema version 2, newer than this Gamio supports (1).}` — a `~s(...)` sigil ends at the first `)` and does not nest, so the literals as written are syntax errors |
 | D2 | Step 5 | Test 1 asserts `{:ok, ["a", "b"]}` for content `"a\nb\n"`, while the step's behavior and its "If it fails" note both require `String.split(content, "\n")` with no trimming — which yields `["a", "b", ""]` | Test 1 asserts `{:ok, ["a", "b", ""]}`; the reader is exactly as specified (`String.split(content, "\n")`, blank lines kept) |
 | D3 | Step 8 | Test 1 expects `phase_counts 3` and `unit_attributes 3`, while Do.1's rules ("one row per `{record_type, count}` of `Enum.sort(phase.counts)`", "for each `{key, value}` of `Enum.sort(unit.attributes)`") over the step-3 fixture yield 2 and 2, and test 2 requires `MyApp.Repo` (empty `attributes`) to have zero rows | Test 1 expects `phase_counts 2` and `unit_attributes 2`; the fixture, Do.1's rules and test 2 are unchanged — `phase_counts 3` is unreachable because an empty `counts` map yields no `{record_type, count}` pair and the columns are `NOT NULL` |
-| D4 | Step 10 | Do.2 runs `git status --porcelain` and test 2 expects the message to name `lib/a.ex, lib/b.ex` for two untracked files under `lib/` | Nothing changed: the adapter runs Do.2's arguments verbatim and test 2 is left failing (`git status --porcelain` collapses the untracked directory to `?? lib/`), per the maintainer's instruction to ignore the test for now, commit, and fix it later |
+| D4 | Step 10 | Do.2 runs `git status --porcelain` and test 2 expects the message to name `lib/a.ex, lib/b.ex` for two untracked files under `lib/` | The adapter runs `git status --porcelain --untracked-files=all` (approved by the maintainer after the checkpoint commit `33c13fe`, where the test was first left failing): plain `--porcelain` collapses the untracked directory to `?? lib/`, while the flag lists `lib/a.ex` and `lib/b.ex`, which is what G5's per-path wording and the test require; the test passes unchanged |
+| D5 | Step 16 | Test 2 compares "the per-table rows of run 1 ... equal those of run 2" with `WHERE run_id = 1` / `WHERE run_id = 2`, but `run_id` is the first column of every fact table, so the row sets can never be equal | Fact-table rows are compared with the leading `run_id` column dropped, and the `runs` table is compared on `git_sha` — both runs must record the same commit, which the maintainer confirmed as the comparison key |
+| D6 | Step 17 | `with_path` sets PATH to `bin_dir <> ":" <> path_with_git()` while the verbatim extractor scripts call `cat`, which on this machine exists only at `/bin/cat` (`path_with_git()` is `/usr/bin`) — the scripts then write an empty facts file and exit 0 | The hermetic PATH also gets `:/bin:/usr/bin` (approved by the maintainer, with the requirement that `cat` resolves on any system: `/bin` is a symlink to `/usr/bin` on the plan's Debian CI images); test setup also tracks the marker files with `git add` + commit, which the build doc's own expectations ("a clean repo with `mix.exs`", a dirty message naming only `scratch.ex`) require |
+| D7 | Step 18 | Do.2 builds the file list with `for {name, _info} <- entries, List.starts_with?(name, ~c"exqlite/"), do: name` over `:zip.list_dir/1`, and test 4's fixture creates the zip with charlist content `~c"app"` | The comprehension patterns the record OTP actually returns — `for {:zip_file, name, _info, _extra, _cs, _us} <- entries, ...` — because `:zip.list_dir/1` yields `{:zip_comment, []}` (which matches the doc's 2-tuple pattern and makes `List.starts_with?` raise) and 6-element `{:zip_file, ...}` entries (which never match it); the fixture's zip content becomes the binary `"app"` because `:zip.create` on OTP 29 rejects charlist content with `{:error, :einval}` (byte-identical file, assertion unchanged). Everything else in the step is as written |
+| D8 | Step 20 | Do.9's replacement sentence ends "`Gamio.API` resolves the store path and wires the adapters into `Gamio.Context`" | The sentence ends "`Gamio.API` dispatches and passes the port adapters; each command resolves its store path and builds `Gamio.Context`" (approved by the maintainer): `Runs`, `Ingest` and `Collect` compute `db_path`, which matches decision E4 and the built code, and architecture.md's preamble requires the code to win; the Do.13 date `2026-12-11` was kept as the plan writes it, with the read values 87.82% and 104 tests |
 
 ---
 
@@ -390,7 +394,66 @@ D4
     prints `?? lib/` for an untracked directory while `--untracked-files=all` prints `?? lib/a.ex` and `?? lib/b.ex`
   Why the plan missed it: the plan assumed plain `--porcelain` lists every untracked file, but git's default
     `--untracked-files=normal` collapses untracked directories to one line
-  Fix applied: none yet — per the maintainer's instruction the test is left failing and the work is committed as a checkpoint;
-    the proposed fix (run `--untracked-files=all`) was declined for now
-  Follow-up: resolve before final validation — either pass `--untracked-files=all` in `Gamio.Git.CLI.changes/1` or amend test 2
+  Fix applied: as the user approved (second answer, after the checkpoint commit) — `Gamio.Git.CLI.changes/1` runs
+    `git status --porcelain --untracked-files=all`; the test passes unchanged
+  Follow-up: none
+```
+
+```
+D5
+  Cause: infeasible
+  Evidence: test/gamio/commands/ingest_test.exs:79 failed with "table run_sources differs between run 1 and run 2";
+    every fact table's first column is `run_id` (schema step 7), so rows selected with `WHERE run_id = 1` and
+    `WHERE run_id = 2` differ in their first value by construction
+  Why the plan missed it: the plan asked to compare "row sets" across runs without noticing that the run key is part of
+    every compared row
+  Fix applied: as the user approved — fact tables are compared with the leading `run_id` column dropped, and the `runs`
+    table is compared on `git_sha` (both runs must record the same commit, which the test also checks against HEAD)
+  Follow-up: none
+```
+
+```
+D6
+  Cause: infeasible
+  Evidence: test/gamio/commands/collect_test.exs failed with "facts file line 1: the first record must be a header";
+    `ls` shows `/bin/cat` exists and `/usr/bin/cat` does not on this machine, `PATH=/usr/bin command -v cat` finds
+    nothing, and the doc's `path_with_git()` is `/usr/bin` — so the verbatim `cat #{fixture} > "$4"` script fails,
+    the redirection still creates an empty file, and `exit 0` hides the failure
+  Why the plan missed it: the plan assumed a Debian-like filesystem layout (`/usr/bin/cat`, where its CI images run)
+    and did not check where `cat` lives on the machine executing the build; the marker files also needed `git add`
+    before commit, which the plan's setup note omitted
+  Fix applied: as the user approved — the hermetic PATH gains `:/bin:/usr/bin` so `cat` resolves on any system, and
+    the test setup tracks marker files with `git add` + commit (required by the doc's own "clean repo" expectations)
+  Follow-up: none
+```
+
+```
+D7
+  Cause: infeasible
+  Evidence: running the doc's comprehension on OTP 29 raises FunctionClauseError — `:zip.list_dir/1` returns
+    `{:zip_comment, []}` (a 2-tuple, so it matches `{name, _info}` and `List.starts_with?(:zip_comment, ...)` has no
+    matching clause) alongside 6-element `{:zip_file, name, info, extra, cs, us}` records that never match the pattern;
+    and `:zip.create` with charlist content (`~c"app"`) returns `{:error, :einval}` on OTP 29 while binary content
+    of the same bytes succeeds
+  Why the plan missed it: the plan wrote the comprehension and the fixture against remembered `zip` shapes instead of
+    the records OTP actually returns, and did not run them before committing the step
+  Fix applied: as the user approved — the generator patterns `{:zip_file, name, _info, _extra, _cs, _us}`, which
+    filters `{:zip_comment, []}` out and collects the real file names, and the fixture's zip content becomes the
+    binary `"app"` (same bytes, assertion unchanged); the rest of the step is unchanged
+  Follow-up: none
+```
+
+```
+D8
+  Cause: stale-context
+  Evidence: build doc line 1407 (Do.9) says `Gamio.API` resolves the store path, but `Gamio.Commands.Runs.context/2`,
+    `Gamio.Commands.Ingest.write_run/6` and `Gamio.Commands.Collect.store/5` compute `db_path` while `Gamio.API` only
+    checks `cwd`, dispatches and passes `@adapters`; the product doc's own decision E4 assigns the store-path rule to
+    each command, and architecture.md's preamble says the code wins over the file
+  Why the plan missed it: the sentence describes an API-centred wiring that E4 and the built command modules had
+    already moved into the commands
+  Fix applied: as the user approved — the sentence ends "`Gamio.API` dispatches and passes the port adapters; each
+    command resolves its store path and builds `Gamio.Context`"; the Do.13 date stays `2026-12-11` as the plan writes
+    it, carrying the values actually read (87.82%, 104 tests)
+  Follow-up: none
 ```

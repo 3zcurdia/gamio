@@ -6,10 +6,12 @@ defmodule Gamio.Interface.CLITest do
   @golden_path "test/golden/cli_unknown_command.json"
 
   test "run/1 returns the error map and status 1 for a command that is not registered" do
-    {json, status} = CLI.run(["collect"])
+    {json, status} = CLI.run(["__no_such_command__"])
 
     assert status == 1
-    assert Jason.decode!(json) == %{"ok" => false, "error" => ~s(Unknown command: "collect".)}
+
+    assert Jason.decode!(json) ==
+             %{"ok" => false, "error" => ~s(Unknown command: "__no_such_command__".)}
   end
 
   test "run/1 returns the error map and status 1 when no command is given" do
@@ -27,10 +29,42 @@ defmodule Gamio.Interface.CLITest do
   end
 
   test "run/1 output for an unknown command matches the golden file" do
-    {json, status} = CLI.run(["collect"])
+    {json, status} = CLI.run(["__no_such_command__"])
     golden = @golden_path |> File.read!() |> Jason.decode!()
 
     assert status == 1
     assert Jason.decode!(json) == golden
+  end
+
+  test "parse/2 splits flags, positional args and = values" do
+    assert CLI.parse("ingest", ["--db", "/x.db", "facts.jsonl", "--root=/r"]) ==
+             {:ok, ["facts.jsonl"], %{"db" => "/x.db", "root" => "/r"}}
+
+    assert CLI.parse(nil, ["--verbose"]) == {:ok, [], %{}}
+  end
+
+  test "parse/2 errors on a flag without a value" do
+    assert CLI.parse("runs", ["--limit"]) == {:error, "Option --limit needs a value."}
+  end
+
+  test "parse/2 rejects the reserved --cwd" do
+    assert CLI.parse("runs", ["--cwd", "/x"]) == {:error, "Unknown option --cwd."}
+  end
+
+  test "parse/2 errors on a single-dash option" do
+    assert CLI.parse("runs", ["-x"]) == {:error, "Unsupported option -x; use --name value."}
+  end
+
+  test "parse/2 takes the last value of a repeated option" do
+    assert CLI.parse("runs", ["--limit", "1", "--limit=2"]) == {:ok, [], %{"limit" => "2"}}
+  end
+
+  test "encode/2 prints the ok map with warnings and status 0" do
+    json = CLI.encode(%{"runs" => []}, [])
+
+    assert Jason.decode!(json) == %{"ok" => true, "data" => %{"runs" => []}}
+
+    assert Jason.decode!(CLI.encode(%{"runs" => []}, ["w"])) ==
+             %{"ok" => true, "data" => %{"runs" => []}, "warnings" => ["w"]}
   end
 end
