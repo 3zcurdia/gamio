@@ -3,38 +3,48 @@
 <!--
 File name: .opencode/docs/features/002-source-beam-and-app-collectors.md (NNN allocated by
 init-context when it drafted the feature).
-Drafted by init-context from the product interview. Expanded in place by
-plan-feature, which replaces every line below with the full feature-template
-sections. This file is never renumbered and never deleted.
+Expanded in place by plan-feature from the init-context outline: the outline's
+intent, roles, stories and candidate criteria became §1, corrected where the
+interviews of 2026-12-21 corrected them. This file is never renumbered and
+never deleted.
 -->
 
-**Status:** outline
-**Drafted by:** init-context, 2026-12-09; refreshed 2026-12-10 for decisions D-8 to D-14
-**Architecture version:** commit 35e8aa5 of `.opencode/docs/architecture.md`
+**Status:** draft
+**Author:** plan agent, approved by Luis Ezcurdia
+**Date:** 2026-12-21
+**Architecture version:** commit 33c13fe of `.opencode/docs/architecture.md`
+**Build doc:** `.opencode/docs/builds/002-source-beam-and-app-collectors.md`
 
 ---
 
-## Intent
+## 1. Product requirements
+
+### 1.1 Problem
+
 A store is useful only once it holds facts about the target project, and the
 tool that came before could gather them only by becoming a dependency of the
-project it analysed (`AUDIT.md` findings F-401 and F-406). This feature
-builds the first language extractor, for Elixir (decision D-14). It runs
-inside a project that does not depend on Gamio, with `mix run --no-start`,
-and writes a facts file (`../facts-format.md`) that feature 001 ingests. Its
-phases read source files for modules, functions and macros with their size,
-cyclomatic complexity and documentation; compiled `.beam` files for
-behaviours, exports and structs; and the Mix configuration for OTP
-applications and the edges between them. It never starts the target's
-applications.
+project it analysed. An agent that wants to audit a project it must not
+modify therefore had no way to collect its facts at all. This feature builds
+the first language extractor, for Elixir: it runs inside a project that does
+not depend on Gamio, reads the project's source files, its compiled BEAM
+files and its Mix configuration, and writes the facts file that feature 001
+ingests. It never starts the target's applications and never compiles the
+target. The owner who runs `collect` and the agent running it on the owner's
+behalf both get a run whose reported phases say what was recorded and what
+was skipped or could not be resolved, instead of a silent partial picture.
 
-## Roles touched
+### 1.2 Users and roles
+
 - Owner (the developer or architect) — may run `collect` on an Elixir project
-  and read the result of each phase.
+  (including the `phases` and `include_deps` options below) and read the
+  result of each phase in the answer.
 - Ordinary member (the AI coding agent) — the same, on the owner's behalf.
 - Outsider — nothing: there are no accounts and no network access.
-- Unauthenticated visitor — nothing: Gamio is a local command.
+- Unauthenticated visitor — nothing: Gamio is a local command and opens no
+  network port.
 
-## Candidate user stories
+### 1.3 User stories
+
 - As an agent, I want to collect an Elixir project's facts without adding
   Gamio to that project's dependencies, so that I can audit projects I must
   not modify.
@@ -45,84 +55,299 @@ applications.
 - As an architect, I want the applications of an umbrella project and the
   dependencies between them recorded, so that I can see the project's
   boundaries.
+- As an agent, I want dependency code excluded by default and included only
+  on request, so that a collect describes the project's own code unless I
+  ask for more.
+- As an agent, I want to run only some phases of a collect, so that I can
+  re-read source facts without beam facts, or the reverse, when the project
+  has not been compiled.
 
-## Candidate acceptance criteria
-1. Given a fresh Phoenix app and an umbrella project, neither with Gamio in
-   its `mix.exs`, when `gamio collect --root DIR` runs, then the `source`,
-   `beam` and `groups` phases report `ok` and the number of units and
-   symbols they recorded (part of AC-1).
-2. Given a module with public and private functions, when the source phase
-   runs, then each function is written as a `symbol` record with its unit,
-   name, arity, kind, first and last line, lines of code, cyclomatic
-   complexity, and whether it has documentation and a spec.
-3. Given a compiled project, when the BEAM phase runs, then each module's
+### 1.4 Acceptance criteria
+
+1. Given a generated single-app Mix project and a generated umbrella project,
+   neither with Gamio in its `mix.exs` and neither needing network access,
+   when `gamio collect --root DIR` runs after the fixture's own compile step
+   for the beam case, then the `source`, `beam` and `groups` phases report
+   `ok` and the numbers of units and symbols they recorded (part of AC-1).
+2. Given a module with public and private functions and macros, when the
+   source phase runs, then each function is written as a `symbol` record
+   with its unit, name, arity, kind, first and last line, lines of code,
+   cyclomatic complexity, and whether it has documentation and a spec.
+   Several clauses of one function, and arities generated by default
+   arguments, each produce the single record the language defines for them.
+3. Given a compiled project, when the beam phase runs, then each module's
    behaviours, exported functions and whether it defines a struct are
    written to its `unit` record (`attributes`), read from `.beam` files
-   without loading the module's code.
+   without loading the module's code. A compiled module with no source unit
+   is still written as a unit.
 4. Given an umbrella project, when the groups phase runs, then every child
-   application is a `group` record and every edge between two applications
-   is a `group_edge` record.
-5. Given a name that one phase cannot match to a recorded module, when the
-   extractor finishes, then the name is an `unresolved` record with its phase
-   and the reason, and the run's result says how many references are
+   application is a `group` record and every dependency edge between two
+   recorded applications is a `group_edge` record.
+5. Given a name that a phase cannot match to a recorded group or unit — a
+   source file that cannot be parsed, a beam file that cannot be read, or a
+   declared dependency whose group is not recorded — when the extractor
+   finishes, then the name is an `unresolved` record with its phase and the
+   reason, and the collect answer's counts say how many references are
    unresolved.
 6. Given the same repository state extracted twice with the same options,
-   then the two facts files are identical apart from `header.created_at`, and
-   they match the fixture's golden facts file after decoding.
-7. Given a project that has not been compiled, when the BEAM phase runs, then
-   its `phase` record says compiled files are missing and the source phase
-   still records what it can.
-8. Given a target on Elixir 1.17 and a target on the newest release, when the
-   extractor runs, then it works on both and uses no dependency the target
-   does not already have.
+   then the two facts files are identical apart from `header.created_at`,
+   and they match the golden facts file after decoding and normalising the
+   header fields that vary by machine.
+7. Given a project that has not been compiled, when `collect` runs, then the
+   `beam` phase record says compiled files are missing (status `skipped`)
+   and the source and groups phases still record what they can. The
+   extractor does not compile the target to make this case disappear.
+8. Given a target on Elixir 1.17 and a target on the newest supported
+   release, when the extractor runs, then it works on both and uses no
+   dependency the target does not already have.
 9. Given any run of the extractor, then the target's `mix.exs`, source files
    and `mix.lock` are unchanged afterwards.
+10. Given a project with a declared dependency, when `collect` runs without
+    `include_deps`, then no group, unit or symbol of that dependency is
+    recorded; when it runs with `include_deps`, then the dependency is a
+    `group` record marked external and its units and symbols are recorded.
+11. Given `collect --phases` naming a subset of `source`, `beam`, `groups`,
+    when it runs, then only the requested phases among source and beam
+    run, a phase that does not run is recorded as `skipped` with a
+    not-requested message, and the run is stored. Groups records are
+    written whenever source or beam runs, because units name their group
+    and a file without its groups cannot be stored; the groups phase
+    record then says it was recorded to support the requested phases.
+    Given an unknown phase name (including `xref`, which is feature 004),
+    then the answer is `ok: false` naming the valid phases and nothing
+    is stored.
+12. Given a target whose `config/runtime.exs` raises on an environment
+    variable the agent has not set, when `collect` runs, then the answer is
+    `ok: false` carrying the captured Mix output that names the variable,
+    and nothing is stored.
 
-## Out of scope
-- Cross-references between modules: the tracer phase is feature 004.
+### 1.5 Out of scope
+
+- Cross-references between modules: the tracer phase is feature 004, and
+  selecting it with `--phases` in this feature is an error (AC11).
 - Coverage, Credo issues and Ecto associations (feature 005).
 - Git history, which the core collects itself (feature 006).
 - Starting the target's applications.
-- Using Credo to compute complexity: `AUDIT.md` finding F-401 rejects that
-  approach; the extractor computes cyclomatic complexity itself.
+- Compiling the target: the extractor reads pre-existing compiled files and
+  leaves compiling to the project's own build.
+- Bypassing a target's `config/runtime.exs`: AC12 accepts the failure.
+- Using Credo to compute complexity: finding F-401 rejects that approach;
+  the extractor computes cyclomatic complexity itself.
+- A literal fresh Phoenix application generated with `mix phx.new`: AC1 and
+  AC4 use generated projects that stand for it (Q1), because the installer
+  and the network are not project dependencies.
+- Changing the version 1 extractor protocol for external extractors:
+  `phases` and `include_deps` apply to the built-in Elixir extractor only
+  (Q2, Q3, E6).
 - Extractors for other languages (decision D-13).
 
-## Depends on
-- `001-facts-store-and-runs.md`: the facts reader, `ingest`, the store, and
-  `collect`'s language detection and extractor runner.
-- `../facts-format.md`: the records this extractor writes (sections 2 and 5).
-- Decisions D-8, D-9 and D-14 in `../architecture.md`.
+### 1.6 Open questions resolved
 
-## Notes for the planner
-- Two halves: `lib/gamio/extract/elixir.ex` in Gamio writes the embedded
-  sources (`priv/extractors/elixir/*`, embedded with `@external_resource` at
-  compile time) to a temporary directory and runs
-  `mix run --no-start <entry script> --out <file>` with `cd: root`; the
-  sources in `priv/extractors/elixir/` run inside the target and write the
-  facts file.
-- Inside the target the extractor uses public Mix APIs only:
-  `Mix.Project.config()[:elixirc_paths]` for source paths,
-  `Mix.Project.apps_paths/0` and `Mix.Project.in_project/4` for umbrella
-  children, `Mix.Project.build_path/0` for `ebin` directories. Private
-  `Mix.Dep` functions are forbidden (design rule 8).
-- The BEAM phase takes the source file of each module from its
-  `compile_info` chunk, and docs and specs from `Code.fetch_docs/1` and
-  `Code.Typespec.fetch_specs/1`, which accept a `.beam` path and load no
-  code.
-- Parse source with `Code.string_to_quoted/2` and the option
-  `static_atoms_encoder: fn token, _meta -> {:ok, token} end`, which keeps
-  every identifier as a string (verified on Elixir 1.17.3 and 1.20.3). Atoms
-  that `:beam_lib` returns become strings before they are written.
-- The extractor carries its own small JSON encoder: the target may not have
-  Jason, and Elixir's `JSON` module starts at 1.18.
-- `mix run` evaluates the target's `config/runtime.exs`. The plan checks what
-  happens when it needs environment variables the agent does not have.
-- Add `priv/extractors/**/*.{ex,exs}` to `.formatter.exs` inputs, and decide
-  whether Credo checks those files.
-- Fixture projects go under `test/fixtures/` and are generated by every test
-  run (`AUDIT.md` finding F-603). AC-1 names a fresh Phoenix app, which needs
-  `mix phx.new` and network access; the planner decides how CI proves it.
-- Open question: which fixtures stand for "a fresh Phoenix app" and "an
-  umbrella project".
-- Open question: which feature delivers the `include_deps` parameter of
-  `collect` (`AUDIT.md` idea K-10).
+The outline's §1 answers (problem, roles, stories, out of scope) were
+confirmed unchanged at Gate 1, except where Q1–Q4 below corrected them;
+outline candidate criteria 1–9 became AC1–AC9 as corrected, and AC10–AC12
+are new. Engineering answers E1–E8 were confirmed at Gate 2; items listed
+at Gate 2 as settled by `architecture.md` or the facts protocol (phase
+order and rescue, no edge records in this feature, unresolved triggers)
+were approved there as summarised.
+
+| # | Question | Answer |
+| --- | --- | --- |
+| Q0 | Confirm expanding outline 002 as restated (built-in Elixir extractor, source/beam/groups, no cross-references), planned against the on-disk feature 001 work with a finished-001 precondition? | Proceed as restated. |
+| Q1 | What stands for “a fresh Phoenix app” in candidate AC1, given `mix phx.new` needs an installer and network that are not project dependencies? | Generated dep-free proxy fixtures: a single-app Mix project mirroring a fresh Phoenix layout and a two-child umbrella, both generated by the test run. No literal `phx.new` run. |
+| Q2 | Which feature delivers the `include_deps` parameter of `collect`, and with what default? | Feature 002, for the built-in Elixir extractor only, default off: own code only unless `--include-deps` adds dependency groups (marked external) with their units and symbols. |
+| Q3 | Does 002 deliver the `phases` parameter, and with what meaning? | Yes, for the built-in extractor: `--phases source,beam,groups` selects a subset (default all); unrequested source/beam phases are recorded `skipped`, and groups records are written whenever source or beam runs because units name their group (correction found in the build doc's dry read, AC11); an unknown name including `xref` fails the collect naming the valid phases. |
+| Q4 | What happens when the target's `config/runtime.exs` needs an environment variable the agent has not set? | Collect fails whole with the captured Mix output naming the variable and stores nothing — the same failure as building the project yourself. No bypass path. |
+| E1 | How does the built-in extractor plug into feature 001's collect/runner: launcher runs Mix directly, or a generated shim executed by the runner? | Launcher runs Mix directly: `Gamio.Extract.Elixir` writes the embedded sources to a temporary directory and runs them in the target; collect special-cases elixir and no longer looks it up on PATH. External extractors keep the runner. |
+| E2 | One extractor script file, or several phase modules — and under what names? | Several files (`extractor.exs` entry plus json, groups, source, beam and facts modules) under a `FactsExtractor` namespace distinct from Gamio core module names, so analysing Gamio itself cannot collide. |
+| E3 | Which source-phase symbol rules: merged clause/default-expanded records, or literal one-record-per-def? | Merged, default-expanded: clauses of one function merge, default-argument arities are expanded, complexity is `1` plus a specified count of decision points summed over clauses, documentation/spec flags come from preceding attributes, and `loc` excludes blank and comment-only lines. |
+| E4 | Beam phase: enrich source units only, or also create units for compiled modules with no source unit? | Also create: beam attributes (`behaviours`, `struct`, `exports`) enrich matching units and otherwise form a unit of their own, so `--phases beam` alone still yields units. |
+| E5 | Which groups and group edges are recorded: edges only between recorded groups, or dependency group shells always? | Edges only between recorded groups: own applications always; dependency groups only with `include_deps`; a child-to-root umbrella edge only when the umbrella root is itself an application. |
+| E6 | In a mixed-language project, do `--phases`/`--include-deps` apply per language or fail the collect? | Strict: values are parsed strictly (`true`/`false`; a comma-separated subset), and giving phases or `include_deps` when the detected languages are not exactly elixir fails the collect before anything runs. The external protocol is unchanged. |
+| E7 | Do formatting and Credo both cover the extractor sources under `priv/`? | Both. The formatter gains the extractor path and Credo is made to include it; extractor modules are written to the same strict standard. |
+| E8 | Should the launcher compile the target (`mix run`) or read only pre-existing beams (`--no-compile`)? | `--no-compile`: the extractor never compiles the target in this feature, so AC7's uncompiled case is real — beam facts exist only for projects the owner has already compiled. |
+
+---
+
+## 2. Design decisions
+
+Plain language. Exact paths, signatures, columns and messages are in the
+build doc.
+
+### 2.1 Design considered
+
+**Launcher integration.** Option A: the launcher module in the extract layer
+writes the embedded extractor sources to a temporary directory and runs
+them in the target itself. Option B: it materialises a shim executable and
+feature 001's runner runs that. Chosen: A, because the built-in extractor
+is not an external program (the runner's protocol is for external ones),
+the options phases and include-deps then pass only where they belong, and
+no shell shim whose path quoting can break a collect (design rules 1 and
+8, decisions D-13 and D-14).
+
+**Beam-only units.** Option A: the beam phase writes a unit for a compiled
+module even when no source unit matches it. Option B: unmatched compiled
+modules become unresolved records and beam only enriches source units.
+Chosen: A, because with the phases option approved in Q3 a beam-only
+collect must still produce units, and a compiled module that exists in the
+project is a fact, not an unresolved reference (design rule 3).
+
+**Compiling the target.** Option A: run the extractor without compiling
+the target, reading only compiled files that are already there. Option B:
+let the usual Mix run compile the target first, as any build would.
+Chosen: A, because compiling executes the target's macros during a read
+operation this feature does not need, and because AC7's uncompiled case
+must be observable rather than compiled away (design rule 8, section 8 of
+`architecture.md`).
+
+**Source symbols.** Option A: one merged symbol record per function and
+arity the language defines, including arities generated by default
+arguments. Option B: one record per definition as written, first record
+winning on duplicates. Chosen: A, because the facts reader rejects a
+duplicate natural key, later cross-references (feature 004) match calls by
+the arities the language actually defines, and beam exports agree with A
+(module rule: facts are observed, design rule 2).
+
+### 2.2 What changes
+
+- **Data:** No new tables; feature 001's store already holds every record
+  type. This feature starts writing real ones: `phase` records for the
+  three phases (including `skipped` with a message), `group` and
+  `group_edge` records for applications and their recorded dependencies,
+  `unit` records whose `attributes` gain `behaviours` (sorted names),
+  `struct` (boolean) and `exports` (sorted `name/arity` strings) from the
+  beam phase, `symbol` records with complexity and documentation/spec
+  flags from the source phase, and `unresolved` records for the three
+  triggers in AC5. No `edge` or `edge_kind` records yet — the file uses no
+  edge kinds, so it declares none (feature 004 adds both). Natural keys and
+  uniqueness are exactly the facts file's; the extractor sorts records by
+  those keys and never writes a duplicate.
+- **Behavior and rules:** Three decisions change place. Collect parses and
+  strictly validates the two new options and refuses them for non-elixir
+  language sets (E6), in the collect command module. The eligible
+  languages gain a built-in path: elixir no longer resolves an executable
+  on PATH; instead the launcher in the extract layer owns the one external
+  call (running Mix in the target) and its timeout and captured output.
+  Everything language-specific — Mix project reads, source parsing,
+  complexity counting, beam chunk reading — lives only in the launcher's
+  counterpart files under the extractors directory, run inside the target;
+  the core outside the extract layer learns no Elixir syntax (design rule
+  15). Phase execution order is groups, then source, then beam, because
+  source and beam both need to know each file's group; a phase that raises
+  inside the extractor records `failed` and the written facts file still
+  reaches collect, which stores nothing and rejects the run naming the
+  phase, while a crash before the script starts reaches collect as the
+  launcher's captured output. Group assignment comes from each recorded
+  group's directory: root and umbrella children from the Mix project,
+  dependencies only when included.
+- **Screens and routes:** No new commands. `collect` gains two options:
+  `phases` (a comma-separated subset of `source`, `beam`, `groups`; default
+  all three) and `include_deps` (`true` or `false`; default `false`).
+  Empty and error states: an unknown option value, a duplicate or unknown
+  phase name, phases/include-deps on a non-elixir language set, a missing
+  Mix executable, a non-zero Mix exit (including the AC12 runtime-config
+  failure), and a timeout all answer `ok: false` with one plain message
+  and store nothing. A successful answer is feature 001's run summary,
+  whose per-source `phases` list now shows the real phase statuses,
+  messages and counts, and whose top-level counts include `unresolved`.
+- **Access:** Unchanged. The owner and the ordinary member may run
+  `collect` with the new options; an outsider and an unauthenticated
+  visitor get nothing, because there are no accounts and no network
+  access. Running the target's Mix evaluates its `mix.exs` and config —
+  the same trust as building the project yourself — and agents run
+  `collect` only on projects the owner would build (`architecture.md`
+  section 8).
+- **Background work:** None. The extractor run is synchronous inside
+  `collect`, bounded by the existing 600-second timeout; nothing retries,
+  and re-running `collect` simply stores a new run.
+- **Configuration:** No settings and no environment variables are read by
+  Gamio. The two new collect options are the only knobs (defaults in
+  Screens above). What breaks without them: nothing — both default to the
+  previous whole-project behaviour minus dependency facts. The extractor
+  needs the target's own `mix` on PATH (AC12 covers missing configuration;
+  a missing `mix` is named in the error).
+
+### 2.3 External dependencies
+
+- **The target's `mix` program.** Relied on to evaluate the target's Mix
+  project and run the extractor entry script with `--no-compile` in the
+  target root, with arguments passed as a list and output captured. When
+  Mix is absent, collect answers `ok: false` naming `mix`; when the run
+  exits non-zero (including a `config/runtime.exs` that raises, AC12) or
+  exceeds 600 seconds, collect answers `ok: false` with the captured
+  output (capped) or a timeout message and stores nothing. The owning
+  module is the Elixir launcher in the extract layer; no other core module
+  runs an external program for this feature.
+- **The target's Elixir/OTP toolchain.** Relied on for the versions the
+  extractor records in the facts header and for the public Mix and beam
+  APIs it calls; supported targets are Elixir `~> 1.17` to the newest
+  release (AC8). A target outside that range is unsupported rather than
+  specially reported.
+- **The filesystem (temporary directory).** The embedded extractor sources
+  are written to a temporary directory that is removed on every path; the
+  facts file lands there too and is removed after ingestion, as in
+  feature 001. Nothing is written into the target except what the target's
+  own Mix run already writes by evaluating its project (AC9).
+- No network calls. Feature 001's git and external-extractor contracts are
+  unchanged and not repeated here.
+
+### 2.4 Assumptions and risks
+
+- `mix run` accepts `--no-compile` on every supported target version
+  (Elixir 1.17 to the newest). The build doc's first step checks the local
+  toolchain and the plan stops for re-planning if the switch is absent;
+  CI's oldest row is the final proof. If the assumption is wrong on the
+  oldest version only, the fallback decision (E8 option B) needs a new
+  plan, not a builder improvisation.
+- Public Mix project reads (`apps_paths`, `deps_paths`, per-application
+  config and build path) behave for umbrella and path-dependency projects
+  the way the generated fixtures exercise them; the fixture tests are the
+  proof, and a divergence stops the build step it fails.
+- Beam chunk reading (`:beam_lib`) and documentation chunk reading return
+  the shapes the build doc names on OTP 27 to the newest supported; the
+  fixture tests (a behaviour module and a struct module compiled for real)
+  prove them before later steps build on them.
+- Source end-lines are recoverable from quoted-form metadata closely
+  enough that the build doc's specified algorithm reproduces the golden
+  fixture's line spans exactly; the step that builds the source phase
+  validates this against its fixture and stops if it cannot.
+- Feature 001 is finished and the tree is clean when this feature is
+  built. At planning time feature 001 was still `building` with its
+  changes uncommitted at the architecture version above; the build doc
+  makes a clean, green tree its precondition rather than planning against
+  moving code.
+
+---
+
+## 3. How we verify
+
+Every criterion is proven by a test in the suite; the project has a runner
+and every result is observable by command, so there are no human rows.
+
+| AC | What proves it | Kind |
+| --- | --- | --- |
+| AC1 | `Gamio.Commands.CollectTest` "collect runs the built-in elixir extractor on a generated project and stores the run" and the umbrella variant asserting child groups | test |
+| AC2 | `Gamio.Extract.ElixirTest` "source phase records merged symbols with complexity and doc/spec flags" asserting the exact decoded symbol records of the generated fixture | test |
+| AC3 | `Gamio.Extract.ElixirTest` "beam phase writes behaviours, struct and exports without loading code" on the compiled fixture, including a beam-only module | test |
+| AC4 | `Gamio.Extract.ElixirTest` "groups phase records umbrella children and their dependency edge" asserting the exact group and group_edge records | test |
+| AC5 | `Gamio.Extract.ElixirTest` "an unrecorded dependency is an unresolved record with its reason" plus the collect counts asserting the unresolved total | test |
+| AC6 | `Gamio.Extract.ElixirTest` "extracting twice is identical apart from created_at and matches the golden file" (decoded comparison, header normalised) | test |
+| AC7 | `Gamio.Extract.ElixirTest` "an uncompiled project skips the beam phase and still records source and groups" | test |
+| AC8 | Full suite green on all four CI rows (Elixir 1.17.3 to 1.20.5) running the extractor for real, plus `mix.exs` still listing only the original four dependencies | test |
+| AC9 | `Gamio.Extract.ElixirTest` "the target's mix.exs, sources and mix.lock are unchanged by a run" hashing those files before and after | test |
+| AC10 | `Gamio.Extract.ElixirTest` "dependencies are excluded by default and recorded with include_deps" and the matching collect-level counts | test |
+| AC11 | `Gamio.Commands.CollectTest` subset test (skipped phases recorded, run stored) and unknown-phase test (error naming valid phases, nothing stored) | test |
+| AC12 | `Gamio.Commands.CollectTest` "a runtime.exs needing a missing env var fails the collect naming the variable" with nothing stored | test |
+
+---
+
+## 4. Deviations
+Filled by the builder.
+
+| # | Build step | Plan said | Built instead |
+| --- | --- | --- | --- |
+
+---
+
+## 5. Drifts
+Filled by the builder.
