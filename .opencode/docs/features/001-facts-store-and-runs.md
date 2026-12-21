@@ -9,7 +9,7 @@ interviews of 2026-12-11 corrected them. This file is never renumbered and
 never deleted.
 -->
 
-**Status:** draft
+**Status:** building
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-11
 **Architecture version:** commit 940351e of `.opencode/docs/architecture.md`
@@ -337,8 +337,60 @@ escript smoke and the CI workflow's presence are verified by command.
 
 Filled by the builder.
 
+| # | Build step | Plan said | Built instead |
+| --- | --- | --- | --- |
+| D1 | Steps 4, 7 and 16 | Assert messages containing parentheses with `~s(...)` literals, written exactly as in the build doc (lines 510, 820 and 1223) | Same asserted strings, byte for byte, with a brace delimiter: `~s{ignored 1 record(s) of unknown type "coverage".}`, `~s{ignored unknown field "unit.arity_hint" (1 records).}` and `~s{The store at PATH uses schema version 2, newer than this Gamio supports (1).}` — a `~s(...)` sigil ends at the first `)` and does not nest, so the literals as written are syntax errors |
+| D2 | Step 5 | Test 1 asserts `{:ok, ["a", "b"]}` for content `"a\nb\n"`, while the step's behavior and its "If it fails" note both require `String.split(content, "\n")` with no trimming — which yields `["a", "b", ""]` | Test 1 asserts `{:ok, ["a", "b", ""]}`; the reader is exactly as specified (`String.split(content, "\n")`, blank lines kept) |
+| D3 | Step 8 | Test 1 expects `phase_counts 3` and `unit_attributes 3`, while Do.1's rules ("one row per `{record_type, count}` of `Enum.sort(phase.counts)`", "for each `{key, value}` of `Enum.sort(unit.attributes)`") over the step-3 fixture yield 2 and 2, and test 2 requires `MyApp.Repo` (empty `attributes`) to have zero rows | Test 1 expects `phase_counts 2` and `unit_attributes 2`; the fixture, Do.1's rules and test 2 are unchanged — `phase_counts 3` is unreachable because an empty `counts` map yields no `{record_type, count}` pair and the columns are `NOT NULL` |
+| D4 | Step 10 | Do.2 runs `git status --porcelain` and test 2 expects the message to name `lib/a.ex, lib/b.ex` for two untracked files under `lib/` | Nothing changed: the adapter runs Do.2's arguments verbatim and test 2 is left failing (`git status --porcelain` collapses the untracked directory to `?? lib/`), per the maintainer's instruction to ignore the test for now, commit, and fix it later |
+
 ---
 
 ## 5. Drifts
 
 Filled by the builder.
+
+```
+D1
+  Cause: infeasible
+  Evidence: test/gamio/facts_test.exs:83 — MismatchedDelimiterError; `elixir -e 'IO.inspect(~s(a(b)))'` fails on Elixir 1.20.3, and the same
+    literals appear in the build doc at lines 510, 820 and 1223
+  Why the plan missed it: the plan treated `~s(...)` as a quoting device without checking that Elixir's `()` sigils terminate at the first
+    unescaped `)`, which makes any message that itself contains parentheses unquotable that way
+  Fix applied: as the user approved — the delimiter of the three affected literals changed to `~s{...}`; every asserted string is unchanged
+  Follow-up: none
+```
+
+```
+D2
+  Cause: infeasible
+  Evidence: build doc line 537 asserts `{:ok, ["a", "b"]}` for content `"a\nb\n"`, but line 535 specifies `String.split(content, "\n")`
+    and line 543 says the trailing empty line is kept; `elixir -e 'IO.inspect(String.split("a\nb\n", "\n"))'` returns `["a", "b", ""]`
+  Why the plan missed it: the plan wrote the reader's contract twice (behavior plus the If-it-fails note) and the test expectation once,
+    and never ran the two against each other
+  Fix applied: as the user approved — test 1 asserts `{:ok, ["a", "b", ""]}`; the reader is unchanged, exactly as the step specifies
+  Follow-up: none
+```
+
+```
+D3
+  Cause: infeasible
+  Evidence: build doc line 872 expects `phase_counts 3, unit_attributes 3`, line 873 expects `MyApp.Repo` to have zero attribute rows,
+    and lines 377–378/383–384 (the fixture) hold two count entries and two attribute pairs in total
+  Why the plan missed it: the expected row counts were derived from the empty collections as if each contributed a row, without checking
+    them against Do.1's per-pair iteration rules or against test 2's own expectations
+  Fix applied: as the user approved — test 1 expects `phase_counts 2` and `unit_attributes 2`; fixture, Do.1 rules and test 2 unchanged
+  Follow-up: none
+```
+
+```
+D4
+  Cause: infeasible
+  Evidence: test/gamio/git/cli_test.exs:23 fails with "... has uncommitted changes: lib/."; on git 2.56.1 `git status --porcelain`
+    prints `?? lib/` for an untracked directory while `--untracked-files=all` prints `?? lib/a.ex` and `?? lib/b.ex`
+  Why the plan missed it: the plan assumed plain `--porcelain` lists every untracked file, but git's default
+    `--untracked-files=normal` collapses untracked directories to one line
+  Fix applied: none yet — per the maintainer's instruction the test is left failing and the work is committed as a checkpoint;
+    the proposed fix (run `--untracked-files=all`) was declined for now
+  Follow-up: resolve before final validation — either pass `--untracked-files=all` in `Gamio.Git.CLI.changes/1` or amend test 2
+```

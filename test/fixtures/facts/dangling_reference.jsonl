@@ -1,0 +1,2 @@
+{"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.17.3","otp":"27"},"root":"/tmp/gamio-fixture-root","created_at":"2026-12-11T10:00:00Z"}
+{"record":"symbol","unit":"Missing.Module","name":"x","arity":0,"kind":"def","public":true,"file":"a.ex","line_start":1,"line_end":1,"loc":1,"complexity":1,"documented":false,"specced":false}

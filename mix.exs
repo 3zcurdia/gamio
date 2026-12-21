@@ -9,6 +9,7 @@ defmodule Gamio.MixProject do
       description: "A software archaeology tool for Elixir projects",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
+      elixirc_paths: elixirc_paths(Mix.env()),
       escript: [main_module: Gamio.Interface.CLI],
       package: [licenses: ["MIT"]],
       docs: [main: "readme", extras: ["README.md"]]
@@ -32,4 +33,7 @@ defmodule Gamio.MixProject do
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}
     ]
   end
+
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_), do: ["lib"]
 end

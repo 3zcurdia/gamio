@@ -5,8 +5,7 @@ project) and Gamio's **core** (the store, the queries, the analyses and the
 command line). It is the only way facts enter the store (decision D-13 in
 `architecture.md`). An extractor author needs this file and nothing else.
 
-- Schema version: **1** (draft; feature 001 builds the reader, feature 002
-  builds the first writer, the Elixir extractor).
+- Schema version: **1** (final: feature 001 built the reader, feature 002 builds the first writer, the Elixir extractor).
 - Reference languages: **Elixir** (built) and **Go** (not built). Every change
   to this schema is checked against both, so that it does not encode one
   language's ideas as everyone's.
@@ -159,9 +158,21 @@ records.
 - A record type the core does not know, or a field it does not know, is
   ignored and reported as a warning; this keeps newer extractors usable by
   older cores within one schema version.
-- A record that misses a required field, or references a unit or group the
-  file does not define, fails ingestion of the whole file with a message
-  naming the line number. Nothing from that file is stored.
+- Every field listed in section 2 is required; a field whose type allows
+  `null` may hold `null` but must be present.
+- A record that misses a required field, holds a field of the wrong type, or
+  references a unit or group the file does not define, fails ingestion of the
+  whole file with a message naming the line number. Nothing from that file is
+  stored.
+- The first non-blank line must be the `header` record, and only the first;
+  a `phase.status` outside `ok`, `failed` or `skipped` fails the whole file.
+- A record whose natural key (the key named in section 2) repeats an earlier
+  record of the same type, and an `edge` whose `kind` no `edge_kind` record
+  declares, fail ingestion of the whole file with a message naming the line
+  number.
+- Blank lines are skipped; line numbers in messages always refer to the
+  original file. Records may appear in any order; the core stores them in the
+  type order of section 2.
 - Strings stay strings. The core never turns a value from this file into an
   atom (design rule 11).
 

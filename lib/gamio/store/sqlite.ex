@@ -1,0 +1,209 @@
+defmodule Gamio.Store.SQLite do
+  @moduledoc """
+  The SQLite fact store: it owns opening the file, creating the schema and
+  wiring the writer and the reader. The only place that references Exqlite.
+  """
+
+  @behaviour Gamio.FactStore
+
+  alias Gamio.Store.SQLite.{Reader, Schema, Writer}
+
+  @impl true
+  @spec write_run(Gamio.Context.t(), Gamio.FactStore.run_attrs(), [Gamio.Facts.file()]) ::
+          {:ok, %{run_id: pos_integer()}} | {:error, String.t()}
+  def write_run(ctx, attrs, files) do
+    prepare_dir(ctx.db_path)
+    Writer.write_run(ctx.db_path, attrs, files)
+  end
+
+  @impl true
+  @spec list_runs(Gamio.Context.t(), pos_integer()) ::
+          {:ok, %{runs: [map()], total: non_neg_integer()}} | {:error, String.t()}
+  def list_runs(ctx, limit) do
+    Reader.list_runs(ctx.db_path, limit)
+  end
+
+  @doc """
+  Opens the store read-only and checks that its schema version is readable.
+  """
+  @spec open_readonly(String.t()) :: {:ok, Exqlite.Sqlite3.db()} | {:error, String.t()}
+  def open_readonly(db_path) do
+    if File.exists?(db_path) do
+      open_and_check(db_path)
+    else
+      {:error, s1(db_path)}
+    end
+  end
+
+  @doc """
+  Opens the store for writing, creating it and its schema when absent.
+  """
+  @spec open_write(String.t()) :: {:ok, Exqlite.Sqlite3.db()} | {:error, String.t()}
+  def open_write(db_path) do
+    prepare_dir(db_path)
+
+    case Exqlite.Sqlite3.open(db_path) do
+      {:ok, conn} -> prepare_store(conn, db_path)
+      {:error, reason} -> {:error, s4(db_path, reason)}
+    end
+  end
+
+  @doc """
+  Closes a store connection.
+  """
+  @spec close(Exqlite.Sqlite3.db()) :: :ok
+  def close(conn), do: Exqlite.Sqlite3.close(conn)
+
+  defp open_and_check(db_path) do
+    case Exqlite.Sqlite3.open(db_path, mode: :readonly) do
+      {:ok, conn} -> check_opened(conn, db_path)
+      {:error, reason} -> {:error, s4(db_path, reason)}
+    end
+  end
+
+  defp check_opened(conn, db_path) do
+    case check_schema(conn, db_path) do
+      :ok -> {:ok, conn}
+      {:error, _message} = error -> close_with(conn, error)
+    end
+  end
+
+  defp prepare_store(conn, db_path) do
+    case Exqlite.Sqlite3.execute(conn, "PRAGMA foreign_keys=ON") do
+      :ok -> run_ensure_schema(conn, db_path)
+      {:error, reason} -> close_with(conn, {:error, s4(db_path, reason)})
+    end
+  end
+
+  defp run_ensure_schema(conn, db_path) do
+    case ensure_schema(conn, db_path) do
+      :ok -> {:ok, conn}
+      {:error, _message} = error -> close_with(conn, error)
+    end
+  end
+
+  defp close_with(conn, result) do
+    Exqlite.Sqlite3.close(conn)
+    result
+  end
+
+  defp check_schema(conn, db_path) do
+    case table_names(conn) do
+      {:ok, tables} -> classify_tables(tables, conn, db_path)
+      {:error, reason} -> {:error, s4(db_path, reason)}
+    end
+  end
+
+  defp classify_tables([], _conn, _db_path), do: :ok
+
+  defp classify_tables(tables, conn, db_path) do
+    if "meta" in tables do
+      check_version(conn, db_path)
+    else
+      {:error, s2(db_path)}
+    end
+  end
+
+  defp check_version(conn, db_path) do
+    case meta_value(conn) do
+      {:ok, value} -> classify_version(value, db_path)
+      :error -> {:error, s2(db_path)}
+      {:error, reason} -> {:error, s4(db_path, reason)}
+    end
+  end
+
+  defp classify_version(value, db_path) do
+    case Integer.parse(value) do
+      {1, ""} -> :ok
+      {version, ""} when version > 1 -> {:error, s3(db_path, version)}
+      _other -> {:error, s2(db_path)}
+    end
+  end
+
+  defp ensure_schema(conn, db_path) do
+    case table_names(conn) do
+      {:ok, []} -> create_schema(conn, db_path)
+      {:ok, tables} -> classify_tables(tables, conn, db_path)
+      {:error, reason} -> {:error, s4(db_path, reason)}
+    end
+  end
+
+  defp create_schema(conn, db_path) do
+    Enum.reduce_while(Schema.statements(), :ok, fn statement, :ok ->
+      case Exqlite.Sqlite3.execute(conn, statement) do
+        :ok -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, s4(db_path, reason)}}
+      end
+    end)
+  end
+
+  defp table_names(conn) do
+    sql = "SELECT name FROM sqlite_master WHERE type = 'table'"
+
+    case Exqlite.Sqlite3.prepare(conn, sql) do
+      {:ok, stmt} -> fetch_names(conn, stmt)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp fetch_names(conn, stmt) do
+    result = Exqlite.Sqlite3.fetch_all(conn, stmt)
+    Exqlite.Sqlite3.release(conn, stmt)
+
+    with {:ok, rows} <- result do
+      {:ok, Enum.map(rows, fn [name] -> name end)}
+    end
+  end
+
+  defp meta_value(conn) do
+    sql = "SELECT value FROM meta WHERE key = 'schema_version'"
+
+    case Exqlite.Sqlite3.prepare(conn, sql) do
+      {:ok, stmt} -> fetch_meta(conn, stmt)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp fetch_meta(conn, stmt) do
+    result = Exqlite.Sqlite3.fetch_all(conn, stmt)
+    Exqlite.Sqlite3.release(conn, stmt)
+
+    case result do
+      {:ok, [[value]]} -> {:ok, value}
+      {:ok, []} -> :error
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp prepare_dir(db_path) do
+    dir = Path.dirname(db_path)
+
+    unless File.dir?(dir) do
+      File.mkdir_p!(dir)
+      write_gitignore(dir)
+    end
+
+    :ok
+  end
+
+  defp write_gitignore(dir) do
+    gitignore = Path.join(dir, ".gitignore")
+
+    if Path.basename(dir) == ".gamio" and not File.exists?(gitignore) do
+      File.write!(gitignore, "*\n")
+    end
+
+    :ok
+  end
+
+  defp s1(path), do: "No store at #{path}. Run gamio collect first."
+  defp s2(path), do: "The file at #{path} is not a Gamio store."
+
+  defp s3(path, version),
+    do: "The store at #{path} uses schema version #{version}, newer than this Gamio supports (1)."
+
+  defp s4(path, reason), do: "Cannot open the store at #{path}: #{format(reason)}."
+
+  defp format(reason) when is_binary(reason), do: reason
+  defp format(reason), do: inspect(reason)
+end

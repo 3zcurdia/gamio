@@ -1,0 +1,2 @@
+{"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.17.3","otp":"27"},"root":"/tmp/gamio-fixture-root","created_at":"2026-12-11T10:00:00Z"}
+{"record":"unit","name":"MyApp.Accounts","group":"my_app","file":null,"line":null,"loc":1,"documented":false,"attributes":{}}
