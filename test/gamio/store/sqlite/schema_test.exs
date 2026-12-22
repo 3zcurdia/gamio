@@ -2,7 +2,6 @@ defmodule Gamio.Store.SQLite.SchemaTest do
   use ExUnit.Case
 
   alias Gamio.Store.SQLite
-  alias Gamio.Store.SQLite.Schema
   alias Gamio.Test.Sandbox
 
   @tables ~w(meta runs run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved)
