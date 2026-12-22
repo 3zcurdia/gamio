@@ -17,7 +17,7 @@ code wins and this file is fixed in the same change.
   (findings `F-…`, ideas `K-…`, criteria `AC-…`, sections) stay in the
   documents as historical labels; each citation must state the requirement
   itself, so nothing depends on reading `AUDIT.md`.
-- Last reconciled: 2026-12-22, after feature 005 (importers, report and diff).
+- Last reconciled: 2026-12-22, after feature 006 (git history).
 
 ---
 
@@ -57,7 +57,7 @@ Current state (what is built):
 | Read-only exploration commands (`describe`, `query`, `find`, `module`, `graph`) and `gamio help` | built |
 | Cross-references and coupling analyses (`analyze`) | built |
 | Importers, `report` and `diff` | built |
-| Git history collection and analyses | not started |
+| Git history collection and analyses | built |
 
 A row flips to `built` in the same change that builds it, never before.
 
@@ -115,7 +115,7 @@ disagree, this file wins.
 - JSON: the `jason` package, installed (decision D-5).
 - Authentication, background work, caching and file storage: none. No
   accounts, no jobs, no hosted storage, no network calls.
-- Testing: ExUnit through `mix test`. Today the suite has 409 tests in
+- Testing: ExUnit through `mix test`. Today the suite has 456 tests in
   `test/gamio/` and `test/support/`, mirroring `lib/`, plus the golden file
   `test/golden/cli_unknown_command.json`.
 - Lint and formatting: `mix format` with `.formatter.exs`, working today.
@@ -249,8 +249,13 @@ extractors is a file format, not a behaviour (decision D-13):
 
 - `Gamio.Ports.FactStore` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers, graph views with collapsed edges and analysis data snapshots).
 - `Gamio.Ports.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
-  with argument lists, an explicit working directory and a 10-second timeout
-  (feature 001 reads HEAD and checks cleanliness; feature 006 reads history).
+  with argument lists and an explicit working directory. Feature 001 reads
+  HEAD and checks cleanliness with a 10-second timeout; feature 006 reads
+  commits, touched files, tracked files and the shallow flag with a
+  120-second timeout, stdout only, paths relative to the root and invalid
+  UTF-8 replaced by U+FFFD. The clean check and every history read ignore
+  the `.gamio` directory (pathspec `-- . ":(exclude).gamio"`). File:
+  `lib/gamio/ports/git.ex`.
 - `Gamio.Renderer` — implemented by `Gamio.Render.Mermaid`,
   `Gamio.Render.Markdown` and `Gamio.Render.Table`, each returning text
   from data. File: `lib/gamio/ports/renderer.ex` (feature 005). The JSON
@@ -264,6 +269,14 @@ extractors is a file format, not a behaviour (decision D-13):
   `lib/gamio/analysis/`: the finding builder with required fields and sorted
   evidence, and analysis parameter decoding, validation and namespace scope
   matching (feature 004).
+- `Gamio.Analysis.History` — shared pure history rules under
+  `lib/gamio/analysis/history.ex`: window resolution anchored at the newest
+  commit, path matching, the noise rule, live-file filtering, churn and
+  bug-fix counts, firefighting commits, author shares, squash-merge hint and
+  the shared read-first finding. The five history analyses
+  `Gamio.Analysis.HistoryChurnHotspots`, `HistoryBusFactor`,
+  `HistoryBugClusters`, `HistoryMomentum` and `HistoryFirefighting` live
+  under `lib/gamio/analysis/` and implement `Gamio.Analysis` (feature 006).
 - `Gamio.Analysis.SizeLargestModules`, `ComplexityHotspots`, `CouplingHubs`,
   `CouplingCycles`, `CouplingCompileTimeChains`, `BoundariesCrossApp`,
   `BoundariesNamespaceLeaks`, `HygieneUndocumentedPublic` and
@@ -300,8 +313,7 @@ Facts store (target; feature 001):
   and `behaviour`; `ecto_assoc` comes with feature 005 and declares
   `dependency: false`, so coupling analyses, report graphs and diff edge
   counts leave it out unless asked for by name.
-- History tables are added by feature 006. Git history is language-neutral,
-  so the core collects it itself, not an extractor.
+- History tables are built by feature 006: `history_runs`, `history_commits`, `history_commit_files` and `history_files`. Git history is language-neutral, so the core collects it itself, not an extractor.
 
 Extractors (target; contract in `facts-format.md`):
 
@@ -345,7 +357,11 @@ languages match the run:
 | `hygiene.dead_candidates` | Which public functions have no inbound reference? | any | 004 |
 | `risk.untested_complexity` | Which code is complex and poorly covered? | elixir | 005 |
 | `data.ecto_graph` | How are Ecto schemas associated? | elixir | 005 |
-| Five history analyses (churn hotspots, bus factor, bug clusters, momentum, firefighting) | How has the project changed, and where is the risk in its history? | any | 006 |
+| `history.churn_hotspots` | Which files changed most in the window? | any | 006 |
+| `history.bus_factor` | How concentrated is authorship, and what risk does it show? | any | 006 |
+| `history.bug_clusters` | Which files collect bug-fix commits and risk overlap? | any | 006 |
+| `history.momentum` | How has commit activity changed over time? | any | 006 |
+| `history.firefighting` | How many emergency or revert commits appear in the window? | any | 006 |
 
 Renderers (target; `AUDIT.md` section 6.1):
 
@@ -382,7 +398,7 @@ Later (no v0.1 feature builds these):
 | Elixir extractor | `priv/extractors/elixir/` | Plain Elixir run inside the target by `mix run --no-start` (decision D-14). Dependency-free, public Mix APIs only, Elixir `~> 1.18`. Writes the facts file; never touches the store |
 | SQLite store | `lib/gamio/store/sqlite/` | The only place that references `Exqlite`. The adapter, the migrations, the batch writer and the read-only reader live here |
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL, holds the static table and find-entity metadata, decodes option JSON and builds SQL with parameters from a structured query. No database access of its own |
-| Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs `git` with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git |
+| Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs git with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git; reads HEAD, cleanliness, commits, touched files, tracked files and the shallow flag |
 | External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: the one way the extractor runner and the git adapter start a program. Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
 | Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`, plus `Gamio.Analysis.Catalog` listing them. Returns data; never renders, never touches a database or a file |
 | Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
@@ -617,7 +633,7 @@ command is the only interface:
 
 | Command | Purpose | Key parameters | Returns |
 | --- | --- | --- | --- |
-| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups,xref`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only; `coverage` and `credo-json` (file paths) add the coverage and credo phases, and `phases` also accepts `coverage`, `credo` and `ecto` (feature 005) | A run summary and the result of each phase |
+| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups,xref`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only; `coverage` and `credo-json` (file paths) add the coverage and credo phases, and `phases` also accepts `coverage`, `credo` and `ecto` (feature 005) | A run summary, the result of each phase and the history phase status, message and counts |
 | `ingest` | Store a facts file written by any extractor as a new run | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
 | `help` | List every command with its usage and options (also `--help` on any command) | none | Commands from `Gamio.API.commands/0` (feature 003) |
 | `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |
@@ -646,7 +662,7 @@ command is the only interface:
 - **Coverage of new code:** every new public function or module has tests,
   and the tests of modified code pass. Tests for one function are grouped
   in `describe "name/arity"`. Coverage (the `Total` line of
-  `mix test --cover`, 93.29% on 2026-12-22: `main/1` halts the VM and is
+  `mix test --cover`, 93.40% on 2026-12-22: `main/1` halts the VM and is
   covered by CI's escript step instead) does not go down, except
   in a change that only removes code. Read the `Total` line, not the exit
   status: the command exits 1 below ExUnit's default 90% threshold.
@@ -673,7 +689,7 @@ command is the only interface:
 - **Done means:** the seven commands in section 2 all exit with status 0
   locally, and CI is green on its three rows.
 
-Today's suite: 409 tests under `test/gamio/`, `test/support/` and `test/credo/`, plus the
+Today's suite: 456 tests under `test/gamio/`, `test/support/` and `test/credo/`, plus the
 golden files `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json`, `test/golden/query.json`, `test/golden/elixir_single.jsonl`, `test/golden/analyze_coupling_cycles.json` and `test/golden/report_boundaries.md`, compared after decoding (the Markdown golden byte for byte);
 the command, store and git tests build temporary repositories and set a
 hermetic `PATH` when an extractor must be missing.
@@ -687,16 +703,14 @@ hermetic `PATH` when an extractor must be missing.
   project (file paths, module and function names) and the author names
   recorded in its git history are stored and returned. They are the user's
   own data and never leave the machine.
-- **Authors are reported as risk, never as blame.** History analyses keep
-  author names as git records them, but findings and reports describe
-  concentration risk to the project. No output ranks a person. Decision of
+- **Authors are reported as risk, never as blame.** History analyses keep author names resolved through git's mailmap, count every non-merge commit including automated authors, and describe concentration risk to the project. No output ranks a person. Decision of
   2026-12-09, taken from the `git-autopsy` skill.
 - **Ownership and the write boundary:** Gamio is a single-user local tool
   with no accounts. The only write is `collect`, which adds one run to the
   SQLite file chosen by `--db` or by the default path. Every other command
   opens that file read-only and rejects any other kind of statement with an
   error saying the statement is not read-only. The exploration commands' temporary views live only in the connection's temporary schema and never touch the file. Breaking this rule is the most
-  severe kind of defect. A version 1 store is upgraded to version 2 only by collect's write transaction; read-only commands reject version 1 until then.
+  severe kind of defect. A version 1 or version 2 store is upgraded to version 3 only by collect's write transaction; read-only commands reject older versions until then.
 - **Running the target's build:** `collect` on an Elixir project runs
   `mix run --no-start` in it (decision D-14), which evaluates its `mix.exs`
   and config and compiles its code, macros included. That is the same trust

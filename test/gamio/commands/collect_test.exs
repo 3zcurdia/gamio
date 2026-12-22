@@ -1,9 +1,28 @@
 defmodule Gamio.Commands.CollectTest do
   use ExUnit.Case
 
+  alias Gamio.Commands.Collect
   alias Gamio.Store.SQLite
   alias Gamio.Store.SQLite.Reader
   alias Gamio.Test.{ElixirProject, Sandbox}
+
+  defmodule FailingHistoryGit do
+    @moduledoc false
+    @behaviour Gamio.Ports.Git
+
+    alias Gamio.Git.CLI
+
+    @impl true
+    def ensure_clean(root), do: CLI.ensure_clean(root)
+
+    @impl true
+    def head(root), do: CLI.head(root)
+
+    @impl true
+    def history(_root),
+      do:
+        {:error, %{status: "failed", message: "git history failed: timed out after 120 seconds."}}
+  end
 
   defp with_path(bin_dir, fun) do
     original = System.get_env("PATH")
@@ -166,18 +185,122 @@ defmodule Gamio.Commands.CollectTest do
     end)
   end
 
-  test "refuses a directory that is not a repository" do
-    dir = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(dir) end)
+  test "collect in a non-git directory skips history and still stores the run" do
+    root = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+    Sandbox.write_executable(bin, "gamio-extract-go", fixture_body("valid_v1.jsonl"))
 
-    assert call(dir) == {:error, "The root #{dir} is not a git repository."}
+    with_path(bin, fn ->
+      assert {:ok, %{data: data, warnings: warnings}} = call(root)
+
+      assert warnings == [
+               "No coverage data was collected; coverage is stored as absent for this run."
+             ]
+
+      assert data["git_sha"] == ""
+
+      assert data["history"] == %{
+               "status" => "skipped",
+               "message" => "not a git repository",
+               "counts" => %{"commit" => 0, "file" => 0}
+             }
+
+      assert data["sources"] != []
+      assert File.exists?(Path.join(root, ".gamio/facts.db"))
+    end)
   end
 
-  test "refuses a repository with no commit" do
-    dir = Sandbox.git_repo_without_commit()
-    on_exit(fn -> File.rm_rf!(dir) end)
+  test "collect in a repository with no commit skips history and stores the run" do
+    root = Sandbox.git_repo_without_commit()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+    Sandbox.write_executable(bin, "gamio-extract-go", fixture_body("valid_v1.jsonl"))
 
-    assert call(dir) == {:error, "The root #{dir} has no commit yet."}
+    with_path(bin, fn ->
+      assert {:ok, %{data: data}} = call(root)
+      assert data["git_sha"] == ""
+      assert data["history"]["status"] == "skipped"
+      assert data["history"]["message"] == "has no commit yet"
+      assert data["history"]["counts"] == %{"commit" => 0, "file" => 0}
+    end)
+  end
+
+  test "collect stores history commits and touched files" do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
+    File.mkdir_p!(Path.join(root, "lib"))
+    File.write!(Path.join(root, "lib/sample.ex"), "x\n")
+    track(root)
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+    Sandbox.write_executable(bin, "gamio-extract-go", fixture_body("valid_v1.jsonl"))
+
+    with_path(bin, fn ->
+      assert {:ok, %{data: data}} = call(root)
+      assert data["history"]["status"] == "ok"
+      assert data["history"]["message"] == nil
+      assert data["history"]["counts"] == %{"commit" => 1, "file" => 2}
+      db = Path.join(root, ".gamio/facts.db")
+      assert {:ok, snapshot} = Reader.analysis_data(db, 1)
+      assert snapshot["history"]["status"] == "ok"
+      assert length(snapshot["history"]["commits"]) == 1
+      latest = Enum.find(snapshot["history"]["commits"], &(&1["subject"] == "second"))
+      assert latest["files"] == ["go.mod", "lib/sample.ex"]
+    end)
+  end
+
+  test "collect in a shallow clone warns that history is incomplete" do
+    parent = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(parent) end)
+    source = Path.join(parent, "source")
+    dest = Path.join(parent, "shallow")
+    File.mkdir_p!(source)
+    {_out, 0} = System.cmd("git", ["init", "-q", "-b", "main"], cd: source)
+    File.write!(Path.join(source, "go.mod"), "module sample\n")
+    {_out, 0} = System.cmd("git", ["add", "-A"], cd: source)
+
+    {_out, 0} =
+      System.cmd(
+        "git",
+        [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "commit",
+          "-q",
+          "-m",
+          "initial"
+        ],
+        cd: source
+      )
+
+    {_out, 0} = System.cmd("git", ["clone", "-q", "--depth", "1", "file://#{source}", dest])
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+    Sandbox.write_executable(bin, "gamio-extract-go", fixture_body("valid_v1.jsonl"))
+
+    with_path(bin, fn ->
+      assert {:ok, %{data: data, warnings: warnings}} = call(dest)
+      assert data["history"]["status"] == "ok"
+      assert data["history"]["message"] == "shallow clone: history is incomplete"
+      assert data["history"]["counts"] == %{"commit" => 1, "file" => 1}
+
+      assert warnings == [
+               "No coverage data was collected; coverage is stored as absent for this run.",
+               "The git history in #{dest} is incomplete: the repository is a shallow clone."
+             ]
+
+      db = Path.join(dest, ".gamio/facts.db")
+      assert {:ok, snapshot} = Reader.analysis_data(db, 1)
+      assert snapshot["history"]["shallow"] == true
+    end)
   end
 
   test "writes the store under the root by default and honors --db" do
@@ -567,6 +690,10 @@ defmodule Gamio.Commands.CollectTest do
     {:ok, conn} = SQLite.open_write(db)
 
     for sql <- [
+          "DROP TABLE history_commit_files",
+          "DROP TABLE history_commits",
+          "DROP TABLE history_files",
+          "DROP TABLE history_runs",
           "DROP TABLE coverage",
           "DROP TABLE issues",
           "ALTER TABLE edge_kinds DROP COLUMN dependency",
@@ -589,7 +716,7 @@ defmodule Gamio.Commands.CollectTest do
       rows
     end
 
-    assert query_one.("SELECT value FROM meta WHERE key = 'schema_version'") == [["2"]]
+    assert query_one.("SELECT value FROM meta WHERE key = 'schema_version'") == [["3"]]
 
     tables =
       query_one.("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -597,8 +724,36 @@ defmodule Gamio.Commands.CollectTest do
 
     assert "coverage" in tables
     assert "issues" in tables
+    assert "history_runs" in tables
     assert query_one.("SELECT root, git_sha FROM runs WHERE id = 1") == [["/old", "oldsha"]]
 
     Exqlite.Sqlite3.close(read_conn)
+  end
+
+  test "collect records a failed history phase and warns with its whole message" do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
+    track(root)
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+    Sandbox.write_executable(bin, "gamio-extract-go", fixture_body("valid_v1.jsonl"))
+    adapters = [store: Gamio.Store.SQLite, git: FailingHistoryGit]
+
+    with_path(bin, fn ->
+      assert {:ok, %{data: data, warnings: warnings}} =
+               Collect.run([], %{"cwd" => root, "root" => root}, adapters)
+
+      assert data["history"] == %{
+               "status" => "failed",
+               "message" => "git history failed: timed out after 120 seconds.",
+               "counts" => %{"commit" => 0, "file" => 0}
+             }
+
+      assert warnings == [
+               "No coverage data was collected; coverage is stored as absent for this run.",
+               "The git history in #{root} could not be read: git history failed: timed out after 120 seconds."
+             ]
+    end)
   end
 end

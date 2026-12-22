@@ -88,7 +88,7 @@ defmodule Gamio.API do
       ),
       command(
         "collect",
-        "Run the language extractors on a clean git repository and store one run.",
+        "Run the language extractors, read the git history and store one run; a dirty git repository is refused (the .gamio directory is ignored).",
         "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--coverage PATH] [--credo-json PATH] [--db PATH]",
         [
           option(

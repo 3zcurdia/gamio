@@ -264,7 +264,8 @@ defmodule Gamio.Store.SQLite.Reader do
              conn,
              "SELECT language, phase, file, line, ref, reason FROM unresolved WHERE run_id = ? ORDER BY language, phase, ref, file, line",
              [run_id]
-           ) do
+           ),
+         {:ok, history} <- read_history(conn, run_id) do
       {:ok,
        %{
          "languages" => Enum.map(languages, fn [language] -> language end),
@@ -277,7 +278,8 @@ defmodule Gamio.Store.SQLite.Reader do
          "phases" => Enum.map(phases, &analysis_phase/1),
          "coverage" => Enum.map(coverage, &analysis_coverage/1),
          "issues" => Enum.map(issues, &analysis_issue/1),
-         "unresolved" => Enum.map(unresolved, &analysis_unresolved/1)
+         "unresolved" => Enum.map(unresolved, &analysis_unresolved/1),
+         "history" => history
        }}
     end
   end
@@ -438,6 +440,58 @@ defmodule Gamio.Store.SQLite.Reader do
     }
   end
 
+  defp read_history(conn, run_id) do
+    with {:ok, rows} <-
+           read_rows(conn, "SELECT status, message, shallow FROM history_runs WHERE run_id = ?", [
+             run_id
+           ]) do
+      case rows do
+        [] -> {:ok, nil}
+        [[status, message, shallow]] -> history_value(conn, run_id, status, message, shallow)
+      end
+    end
+  end
+
+  defp history_value(conn, run_id, status, message, shallow) do
+    commits_sql =
+      "SELECT commit_hash, author_name, authored_on, subject, is_merge FROM history_commits WHERE run_id = ? ORDER BY authored_on, commit_hash"
+
+    files_sql =
+      "SELECT commit_hash, path FROM history_commit_files WHERE run_id = ? ORDER BY commit_hash, path"
+
+    tracked_sql = "SELECT path FROM history_files WHERE run_id = ? ORDER BY path"
+
+    with {:ok, commit_rows} <- read_rows(conn, commits_sql, [run_id]),
+         {:ok, file_rows} <- read_rows(conn, files_sql, [run_id]),
+         {:ok, tracked} <- read_rows(conn, tracked_sql, [run_id]) do
+      by_commit =
+        Enum.reduce(file_rows, %{}, fn [hash, path], acc ->
+          Map.update(acc, hash, [path], &(&1 ++ [path]))
+        end)
+
+      commits =
+        Enum.map(commit_rows, fn [hash, author, date, subject, merge] ->
+          %{
+            "hash" => hash,
+            "author" => author,
+            "date" => date,
+            "subject" => subject,
+            "merge" => merge == 1,
+            "files" => Map.get(by_commit, hash, [])
+          }
+        end)
+
+      {:ok,
+       %{
+         "status" => status,
+         "message" => message,
+         "shallow" => shallow == 1,
+         "commits" => commits,
+         "files" => Enum.map(tracked, &hd/1)
+       }}
+    end
+  end
+
   defp read_rows(conn, sql, params) do
     case query(conn, sql, params) do
       {:ok, rows} -> {:ok, rows}
@@ -464,7 +518,7 @@ defmodule Gamio.Store.SQLite.Reader do
   defp reason_text(reason) when is_binary(reason), do: String.replace_invalid(reason)
   defp reason_text(reason), do: inspect(reason)
 
-  @scoped_tables ~w(run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved coverage issues)
+  @scoped_tables ~w(run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved coverage issues history_runs history_commits history_commit_files history_files)
 
   @doc """
   Runs one read-only statement against one run and returns one page of rows

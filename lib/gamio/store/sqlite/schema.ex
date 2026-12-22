@@ -1,7 +1,7 @@
 defmodule Gamio.Store.SQLite.Schema do
   @moduledoc "The store's versioned schema: the table definitions and the schema version marker."
 
-  @version 2
+  @version 3
 
   @coverage_ddl """
   CREATE TABLE coverage (
@@ -31,6 +31,47 @@ defmodule Gamio.Store.SQLite.Schema do
     message    TEXT NOT NULL,
     PRIMARY KEY (run_id, language, check_name, severity, module, file, line, message),
     FOREIGN KEY (run_id, language) REFERENCES run_sources(run_id, language)
+  );
+  """
+
+  @history_runs_ddl """
+  CREATE TABLE history_runs (
+    run_id       INTEGER NOT NULL PRIMARY KEY REFERENCES runs(id),
+    status       TEXT NOT NULL,
+    message      TEXT,
+    shallow      INTEGER NOT NULL CHECK (shallow IN (0, 1)),
+    commit_count INTEGER NOT NULL,
+    file_count   INTEGER NOT NULL
+  );
+  """
+
+  @history_commits_ddl """
+  CREATE TABLE history_commits (
+    run_id      INTEGER NOT NULL REFERENCES history_runs(run_id),
+    commit_hash TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    authored_on TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    is_merge    INTEGER NOT NULL CHECK (is_merge IN (0, 1)),
+    PRIMARY KEY (run_id, commit_hash)
+  );
+  """
+
+  @history_commit_files_ddl """
+  CREATE TABLE history_commit_files (
+    run_id      INTEGER NOT NULL,
+    commit_hash TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    PRIMARY KEY (run_id, commit_hash, path),
+    FOREIGN KEY (run_id, commit_hash) REFERENCES history_commits(run_id, commit_hash)
+  );
+  """
+
+  @history_files_ddl """
+  CREATE TABLE history_files (
+    run_id INTEGER NOT NULL REFERENCES history_runs(run_id),
+    path   TEXT NOT NULL,
+    PRIMARY KEY (run_id, path)
   );
   """
 
@@ -218,8 +259,12 @@ defmodule Gamio.Store.SQLite.Schema do
     """,
     @coverage_ddl,
     @issues_ddl,
+    @history_runs_ddl,
+    @history_commits_ddl,
+    @history_commit_files_ddl,
+    @history_files_ddl,
     """
-    INSERT INTO meta (key, value) VALUES ('schema_version', '2');
+    INSERT INTO meta (key, value) VALUES ('schema_version', '3');
     """
   ]
 
@@ -237,7 +282,10 @@ defmodule Gamio.Store.SQLite.Schema do
 
   @dependency_ddl "ALTER TABLE edge_kinds ADD COLUMN dependency INTEGER NOT NULL DEFAULT 1 CHECK (dependency IN (0, 1));"
 
-  @doc "Returns the statements that upgrade a store from `version` to the current version."
+  @doc """
+  Returns the statements that upgrade a store from the given schema version
+  to the current one, or `:error` for an unknown version.
+  """
   @spec migration_statements(pos_integer()) :: [String.t()] | :error
   def migration_statements(1) do
     [
@@ -245,6 +293,17 @@ defmodule Gamio.Store.SQLite.Schema do
       @issues_ddl,
       @dependency_ddl,
       "UPDATE meta SET value = '2' WHERE key = 'schema_version';"
+    ] ++
+      migration_statements(2)
+  end
+
+  def migration_statements(2) do
+    [
+      @history_runs_ddl,
+      @history_commits_ddl,
+      @history_commit_files_ddl,
+      @history_files_ddl,
+      "UPDATE meta SET value = '3' WHERE key = 'schema_version';"
     ]
   end
 

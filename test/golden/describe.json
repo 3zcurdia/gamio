@@ -207,6 +207,47 @@
           {"name": "line", "type": "INTEGER", "unit": "line number", "meaning": "Line where the issue was reported.", "nullable": false},
           {"name": "message", "type": "TEXT", "unit": null, "meaning": "Issue message.", "nullable": false}
         ]
+      },
+      {
+        "name": "history_runs",
+        "meaning": "One history collection result per run; runs without history have no row.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the history belongs to.", "nullable": false},
+          {"name": "status", "type": "TEXT", "unit": null, "meaning": "Phase status: ok, skipped or failed.", "nullable": false},
+          {"name": "message", "type": "TEXT", "unit": null, "meaning": "Plain message for skipped or shallow history; null for an ordinary ok history.", "nullable": true},
+          {"name": "shallow", "type": "INTEGER", "unit": null, "meaning": "1 when the repository was a shallow clone, 0 otherwise.", "nullable": false},
+          {"name": "commit_count", "type": "INTEGER", "unit": "commits", "meaning": "Number of stored commits.", "nullable": false},
+          {"name": "file_count", "type": "INTEGER", "unit": "files", "meaning": "Number of tracked files at collection.", "nullable": false}
+        ]
+      },
+      {
+        "name": "history_commits",
+        "meaning": "Commits collected for a run, with mailmap author names and dates.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the commit belongs to.", "nullable": false},
+          {"name": "commit_hash", "type": "TEXT", "unit": null, "meaning": "Full commit hash.", "nullable": false},
+          {"name": "author_name", "type": "TEXT", "unit": null, "meaning": "Author name after git's mailmap.", "nullable": false},
+          {"name": "authored_on", "type": "TEXT", "unit": null, "meaning": "Author date as YYYY-MM-DD.", "nullable": false},
+          {"name": "subject", "type": "TEXT", "unit": null, "meaning": "Commit subject line.", "nullable": false},
+          {"name": "is_merge", "type": "INTEGER", "unit": null, "meaning": "1 for a merge commit, 0 otherwise.", "nullable": false}
+        ]
+      },
+      {
+        "name": "history_commit_files",
+        "meaning": "Files touched by each collected commit; merge commits have no rows.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the commit belongs to.", "nullable": false},
+          {"name": "commit_hash", "type": "TEXT", "unit": null, "meaning": "Commit hash from history_commits.", "nullable": false},
+          {"name": "path", "type": "TEXT", "unit": null, "meaning": "File path relative to the project root.", "nullable": false}
+        ]
+      },
+      {
+        "name": "history_files",
+        "meaning": "Files tracked at collection, used to count only files that still exist.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the files belong to.", "nullable": false},
+          {"name": "path", "type": "TEXT", "unit": null, "meaning": "Tracked file path relative to the project root.", "nullable": false}
+        ]
       }
     ],
     "edge_kinds": [
@@ -280,6 +321,57 @@
         "languages": ["elixir"],
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."}
+        ]
+      },
+      {
+        "id": "history.bug_clusters",
+        "question": "Which files collect bug-fix commits and risk overlap?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "since", "type": "string", "required": false, "default": null, "description": "Start date of the window as YYYY-MM-DD; default: 365 days before the newest commit."},
+          {"name": "until", "type": "string", "required": false, "default": null, "description": "End date of the window as YYYY-MM-DD; default: the newest commit date."},
+          {"name": "path", "type": "string", "required": false, "default": null, "description": "Relative path prefix limiting commits and files to that subtree."}
+        ]
+      },
+      {
+        "id": "history.bus_factor",
+        "question": "How concentrated is authorship, and what risk does it show?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "since", "type": "string", "required": false, "default": null, "description": "Start date of the window as YYYY-MM-DD; default: 365 days before the newest commit."},
+          {"name": "until", "type": "string", "required": false, "default": null, "description": "End date of the window as YYYY-MM-DD; default: the newest commit date."},
+          {"name": "path", "type": "string", "required": false, "default": null, "description": "Relative path prefix limiting commits and files to that subtree."}
+        ]
+      },
+      {
+        "id": "history.churn_hotspots",
+        "question": "Which files changed most in the window?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "since", "type": "string", "required": false, "default": null, "description": "Start date of the window as YYYY-MM-DD; default: 365 days before the newest commit."},
+          {"name": "until", "type": "string", "required": false, "default": null, "description": "End date of the window as YYYY-MM-DD; default: the newest commit date."},
+          {"name": "path", "type": "string", "required": false, "default": null, "description": "Relative path prefix limiting commits and files to that subtree."},
+          {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "history.firefighting",
+        "question": "How many emergency or revert commits appear in the window?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "since", "type": "string", "required": false, "default": null, "description": "Start date of the window as YYYY-MM-DD; default: 365 days before the newest commit."},
+          {"name": "until", "type": "string", "required": false, "default": null, "description": "End date of the window as YYYY-MM-DD; default: the newest commit date."},
+          {"name": "path", "type": "string", "required": false, "default": null, "description": "Relative path prefix limiting commits and files to that subtree."}
+        ]
+      },
+      {
+        "id": "history.momentum",
+        "question": "How has commit activity changed over time?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "since", "type": "string", "required": false, "default": null, "description": "Start date of the window as YYYY-MM-DD; default: 365 days before the newest commit."},
+          {"name": "until", "type": "string", "required": false, "default": null, "description": "End date of the window as YYYY-MM-DD; default: the newest commit date."},
+          {"name": "path", "type": "string", "required": false, "default": null, "description": "Relative path prefix limiting commits and files to that subtree."}
         ]
       },
       {

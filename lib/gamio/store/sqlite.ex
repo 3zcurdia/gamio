@@ -172,9 +172,9 @@ defmodule Gamio.Store.SQLite do
 
   defp classify_version(value, db_path) do
     case Integer.parse(value) do
-      {2, ""} -> :ok
-      {1, ""} -> {:error, s6(db_path)}
-      {version, ""} when version > 2 -> {:error, s3(db_path, version)}
+      {3, ""} -> :ok
+      {version, ""} when version in [1, 2] -> {:error, s6(db_path, version)}
+      {version, ""} when version > 3 -> {:error, s3(db_path, version)}
       _other -> {:error, s2(db_path)}
     end
   end
@@ -197,17 +197,18 @@ defmodule Gamio.Store.SQLite do
 
   defp upgrade_or_check_version(conn, db_path) do
     case meta_value(conn) do
-      {:ok, "1"} -> migrate_store(conn, db_path)
-      {:ok, "2"} -> :ok
+      {:ok, "1"} -> migrate_store(conn, db_path, 1)
+      {:ok, "2"} -> migrate_store(conn, db_path, 2)
+      {:ok, "3"} -> :ok
       {:ok, value} -> classify_version(value, db_path)
       :error -> {:error, s2(db_path)}
       {:error, reason} -> {:error, s4(db_path, reason)}
     end
   end
 
-  defp migrate_store(conn, db_path) do
+  defp migrate_store(conn, db_path, version) do
     with :ok <- Exqlite.Sqlite3.execute(conn, "BEGIN IMMEDIATE"),
-         :ok <- run_migration(conn) do
+         :ok <- run_migration(conn, version) do
       case Exqlite.Sqlite3.execute(conn, "COMMIT") do
         :ok -> :ok
         {:error, reason} -> rollback_upgrade(conn, db_path, reason)
@@ -219,7 +220,7 @@ defmodule Gamio.Store.SQLite do
 
   defp rollback_upgrade(conn, db_path, reason) do
     _ = Exqlite.Sqlite3.execute(conn, "ROLLBACK")
-    {:error, "Cannot upgrade the store at #{db_path}: #{format(reason)}."}
+    {:error, s7(db_path, reason)}
   end
 
   defp migration_step(conn, statement) do
@@ -229,8 +230,8 @@ defmodule Gamio.Store.SQLite do
     end
   end
 
-  defp run_migration(conn) do
-    case Schema.migration_statements(1) do
+  defp run_migration(conn, version) do
+    case Schema.migration_statements(version) do
       statements when is_list(statements) ->
         Enum.reduce_while(statements, :ok, fn statement, :ok ->
           migration_step(conn, statement)
@@ -321,11 +322,13 @@ defmodule Gamio.Store.SQLite do
   defp s2(path), do: "The file at #{path} is not a Gamio store."
 
   defp s3(path, version),
-    do: "The store at #{path} uses schema version #{version}, newer than this Gamio supports (2)."
+    do: "The store at #{path} uses schema version #{version}, newer than this Gamio supports (3)."
 
-  defp s6(path),
+  defp s6(path, version),
     do:
-      "The store at #{path} uses schema version 1; this Gamio needs schema version 2. Run gamio collect to upgrade."
+      "The store at #{path} uses schema version #{version}; this Gamio needs schema version 3. Run gamio collect to upgrade."
+
+  defp s7(path, reason), do: "Cannot upgrade the store at #{path}: #{format(reason)}."
 
   defp s4(path, reason), do: "Cannot open the store at #{path}: #{format(reason)}."
 

@@ -15,7 +15,7 @@
       },
       {
         "name": "collect",
-        "summary": "Run the language extractors on a clean git repository and store one run.",
+        "summary": "Run the language extractors, read the git history and store one run; a dirty git repository is refused (the .gamio directory is ignored).",
         "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--coverage PATH] [--credo-json PATH] [--db PATH]",
         "options": [
           {"name": "coverage", "value": "PATH", "default": null, "description": "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata); adds the coverage phase (elixir only)."},

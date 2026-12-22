@@ -19,17 +19,29 @@ defmodule Gamio.Query.SchemaTest do
     "edges",
     "unresolved",
     "coverage",
-    "issues"
+    "issues",
+    "history_runs",
+    "history_commits",
+    "history_commit_files",
+    "history_files"
   ]
 
-  test "tables/0 returns sixteen tables in schema order with complete column metadata" do
+  test "tables/0 returns twenty tables in schema order with complete column metadata" do
     tables = Schema.tables()
 
     assert Enum.map(tables, & &1["name"]) == @table_names
-    assert Enum.map(tables, & &1["columns"]) |> List.flatten() |> length() == 109
+    assert Enum.map(tables, & &1["columns"]) |> List.flatten() |> length() == 126
 
     assert Schema.table("coverage")["columns"] |> length() == 8
     assert Schema.table("issues")["meaning"] == "Credo issues imported for a run."
+    assert Schema.table("history_runs")["columns"] |> length() == 6
+
+    assert Schema.table("history_commits")["meaning"] ==
+             "Commits collected for a run, with mailmap author names and dates."
+
+    assert Schema.table("history_runs")["columns"]
+           |> Enum.find(&(&1["name"] == "message"))
+           |> Map.get("nullable") == true
 
     for table <- tables, column <- table["columns"] do
       assert Map.keys(column) |> Enum.sort() == ["meaning", "name", "nullable", "type", "unit"]

@@ -1,12 +1,29 @@
 defmodule Gamio.Git.CLI do
   @moduledoc """
-  Runs the `git` program: argument lists, explicit working directory,
-  captured output, 10-second timeout.
+  Runs the git program: argument lists, explicit working directory, captured output, a 10-second timeout for the state checks and a 120-second timeout for the history reads.
   """
 
   @behaviour Gamio.Ports.Git
 
   @timeout 10
+  @root_pathspec ["--", ".", ":(exclude).gamio"]
+  @history_timeout 120
+
+  @log_args [
+    "log",
+    "--no-color",
+    "--use-mailmap",
+    "--no-renames",
+    "--full-history",
+    "--relative",
+    "--date=short",
+    "--format=%x1e%H%x1f%aN%x1f%ad%x1f%P%x1f%s",
+    "--name-only",
+    "-z",
+    "--",
+    ".",
+    ":(exclude).gamio"
+  ]
 
   @doc """
   Returns the HEAD sha of a clean repository, or the sentence that says why
@@ -30,6 +47,41 @@ defmodule Gamio.Git.CLI do
   @impl true
   @spec head(String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def head(root), do: repo_state(root)
+
+  @doc """
+  Reads the commits, their touched files, the tracked files and the shallow
+  flag of the repository at the root. Paths are relative to the root. When
+  history cannot be read, returns `skipped` for a missing git, directory,
+  repository or commit, and `failed` with the whole message otherwise.
+  """
+  @impl true
+  @spec history(String.t()) ::
+          {:ok, %{shallow: boolean(), commits: [map()], files: [String.t()]}}
+          | {:error, %{status: String.t(), message: String.t()}}
+  def history(root) do
+    with {:ok, _sha} <- history_state(repo_state(root)),
+         {:ok, shallow} <- shallow(root),
+         {:ok, log} <- run_data(@log_args, root),
+         {:ok, tracked} <- run_data(["ls-files", "-z" | @root_pathspec], root) do
+      {:ok, %{shallow: shallow, commits: parse_log(log), files: split_paths(tracked)}}
+    end
+  end
+
+  @doc """
+  Parses the output of the history `git log` command into commit maps sorted
+  by date and hash, each with its sorted unique files. Invalid UTF-8 in
+  authors, subjects and paths becomes U+FFFD.
+  """
+  @spec parse_log(String.t()) :: [map()]
+  def parse_log(output) do
+    output
+    |> String.split(<<0>>)
+    |> Enum.reduce([], &log_chunk/2)
+    |> Enum.map(fn commit ->
+      Map.update!(commit, "files", &(&1 |> Enum.uniq() |> Enum.sort()))
+    end)
+    |> Enum.sort_by(&{&1["date"], &1["hash"]})
+  end
 
   defp repo_state(root) do
     with :ok <- require_git(),
@@ -72,7 +124,7 @@ defmodule Gamio.Git.CLI do
   end
 
   defp changes(root) do
-    case run(["status", "--porcelain", "--untracked-files=all"], root) do
+    case run(["status", "--porcelain", "--untracked-files=all" | @root_pathspec], root) do
       {:ok, {"", 0}} -> {:ok, ""}
       {:ok, {output, _status}} -> {:error, dirty(root, output)}
       {:error, reason} -> {:error, failure(reason)}
@@ -117,4 +169,74 @@ defmodule Gamio.Git.CLI do
   defp g6, do: "timed out after 10 seconds."
 
   defp run(args, root), do: Gamio.Exec.run("git", args, root, @timeout * 1000)
+
+  defp history_state({:ok, sha}), do: {:ok, sha}
+  defp history_state({:error, "git is not installed"}), do: skipped("git is not installed")
+
+  defp history_state({:error, "the directory does not exist"}),
+    do: skipped("the directory does not exist")
+
+  defp history_state({:error, "is not a git repository"}), do: skipped("not a git repository")
+  defp history_state({:error, "has no commit yet"}), do: skipped("has no commit yet")
+  defp history_state({:error, message}), do: {:error, %{status: "failed", message: message}}
+
+  defp skipped(message), do: {:error, %{status: "skipped", message: message}}
+
+  defp shallow(root) do
+    case run_data(["rev-parse", "--is-shallow-repository"], root) do
+      {:ok, output} -> {:ok, String.trim(output) == "true"}
+      {:error, _failure} = error -> error
+    end
+  end
+
+  defp log_chunk(<<0x1E, header::binary>>, commits), do: [commit(header) | commits]
+  defp log_chunk(_chunk, []), do: []
+
+  defp log_chunk(chunk, [current | rest] = commits) do
+    case String.trim_leading(chunk, "\n") do
+      "" -> commits
+      path -> [Map.update!(current, "files", &[clean(path) | &1]) | rest]
+    end
+  end
+
+  defp commit(header) do
+    [hash, author, date, parents, subject] = String.split(header, <<0x1F>>, parts: 5)
+
+    %{
+      "hash" => hash,
+      "author" => clean(author),
+      "date" => date,
+      "subject" => clean(subject),
+      "merge" => length(String.split(parents, " ", trim: true)) > 1,
+      "files" => []
+    }
+  end
+
+  defp split_paths(output) do
+    output
+    |> String.split(<<0>>, trim: true)
+    |> Enum.map(&clean/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp clean(text), do: String.replace_invalid(text)
+
+  defp run_data(args, root) do
+    full = ["-c", "log.showSignature=false" | args]
+    task = Task.async(fn -> System.cmd("git", full, cd: root) end)
+
+    case Task.yield(task, @history_timeout * 1000) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {output, 0}} -> {:ok, output}
+      {:ok, {_output, status}} -> {:error, failed(h8(full, status))}
+      nil -> {:error, failed(h9())}
+    end
+  end
+
+  defp failed(message), do: %{status: "failed", message: message}
+
+  defp h8(args, status),
+    do: "git history failed: git #{Enum.join(args, " ")} exited with status #{status}."
+
+  defp h9, do: "git history failed: timed out after #{@history_timeout} seconds."
 end

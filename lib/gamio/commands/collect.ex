@@ -1,7 +1,8 @@
 defmodule Gamio.Commands.Collect do
   @moduledoc """
-  The `collect` command: checks a clean repository, runs one extractor per
-  language and stores one run of all the facts files.
+  The `collect` command: checks the repository, runs one extractor per
+  language, reads the git history and stores one run of all the facts files
+  and the history.
 
   Elixir runs built in (`Gamio.Extract.BuiltinElixir`); the `phases`,
   `include-deps`, `coverage` and `credo-json` options apply to it only.
@@ -19,10 +20,13 @@ defmodule Gamio.Commands.Collect do
   @doc """
   Detects the project's languages, runs their extractors and stores one run.
 
-  The repository must be clean before anything runs; a missing extractor,
-  a non-zero exit, a timeout or a failed phase fails the whole collect and
-  stores nothing. The temporary directory of the extractors is removed on
-  every path.
+  A dirty repository is refused before anything runs. A root that is not a
+  git repository, has no commit or has no git program still runs the
+  extractors and stores a run with an empty git sha and a skipped history.
+  A missing extractor, a non-zero exit, a timeout or a failed phase fails
+  the whole collect and stores nothing; a failed history read does not fail
+  the collect and adds a warning. The temporary directory of the extractors
+  is removed on every path.
   """
   @spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def run(args, opts, adapters) do
@@ -101,13 +105,13 @@ defmodule Gamio.Commands.Collect do
     cwd = opts["cwd"]
     root = Path.expand(Map.get(opts, "root", cwd), cwd)
 
-    with {:ok, sha} <- adapters[:git].ensure_clean(root),
+    with {:ok, sha, skipped} <- git_state(root, adapters[:git]),
          {:ok, languages} <- Gamio.Extract.detect(root, opts["language"]),
          :ok <- require_elixir_only(languages, elixir_only?),
          {:ok, executables} <- resolve(Enum.reject(languages, &(&1 == "elixir"))),
          {:ok, %{paths: paths, dir: dir}} <- Runner.start(executables, root),
          {:ok, paths} <- run_builtin(languages, paths, dir, root, elixir_opts) do
-      continue(paths, dir, root, sha, opts, adapters, started_at)
+      continue(paths, dir, root, {sha, skipped}, opts, adapters, started_at)
     end
   end
 
@@ -139,11 +143,11 @@ defmodule Gamio.Commands.Collect do
     end
   end
 
-  defp continue(paths, dir, root, sha, opts, adapters, started_at) do
+  defp continue(paths, dir, root, git, opts, adapters, started_at) do
     result =
       with {:ok, files} <- read_files(paths),
            :ok <- reject_failed_phases(files) do
-        store(files, root, sha, opts, adapters, started_at)
+        store(files, root, git, opts, adapters, started_at)
       end
 
     Runner.cleanup(dir)
@@ -176,15 +180,24 @@ defmodule Gamio.Commands.Collect do
     end
   end
 
-  defp store(files, root, sha, opts, adapters, started_at) do
+  defp store(files, root, {sha, skipped}, opts, adapters, started_at) do
     db_path = Map.get(opts, "db") || Path.join(root, ".gamio/facts.db")
     ctx = Gamio.Context.new(db_path, adapters[:store], adapters[:git])
+    {history, history_warnings} = history_result(root, skipped, adapters[:git])
 
-    attrs = %{root: root, git_sha: sha, started_at: started_at, finished_at: now()}
+    attrs = %{
+      root: root,
+      git_sha: sha,
+      started_at: started_at,
+      finished_at: now(),
+      history: history
+    }
 
     with {:ok, %{run_id: run_id}} <- adapters[:store].write_run(ctx, attrs, files) do
-      warnings = Enum.flat_map(files, & &1.warnings) ++ coverage_warning(files, opts)
-      {:ok, %{data: summary(run_id, root, sha, files), warnings: warnings}}
+      warnings =
+        Enum.flat_map(files, & &1.warnings) ++ coverage_warning(files, opts) ++ history_warnings
+
+      {:ok, %{data: summary(run_id, root, sha, files, history), warnings: warnings}}
     end
   end
 
@@ -196,15 +209,73 @@ defmodule Gamio.Commands.Collect do
     end
   end
 
-  defp summary(run_id, root, sha, files) do
+  defp summary(run_id, root, sha, files, history) do
     %{
       "run_id" => run_id,
       "root" => root,
       "git_sha" => sha,
       "sources" => Enum.map(files, &source/1),
-      "counts" => sum_counts(files)
+      "counts" => sum_counts(files),
+      "history" => %{
+        "status" => history["status"],
+        "message" => history["message"],
+        "counts" => %{
+          "commit" => length(history["commits"]),
+          "file" => length(history["files"])
+        }
+      }
     }
   end
+
+  defp git_state(root, git) do
+    not_repo = "The root #{root} is not a git repository."
+    no_commit = "The root #{root} has no commit yet."
+
+    case git.ensure_clean(root) do
+      {:ok, sha} -> {:ok, sha, nil}
+      {:error, "git is not installed."} -> {:ok, "", "git is not installed"}
+      {:error, ^not_repo} -> {:ok, "", "not a git repository"}
+      {:error, ^no_commit} -> {:ok, "", "has no commit yet"}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  defp history_result(_root, skipped, _git) when is_binary(skipped) do
+    {history_map("skipped", skipped, false, [], []), []}
+  end
+
+  defp history_result(root, nil, git) do
+    case git.history(root) do
+      {:ok, %{shallow: true, commits: commits, files: files}} ->
+        {history_map("ok", h5(), true, commits, files), [h6(root)]}
+
+      {:ok, %{shallow: false, commits: commits, files: files}} ->
+        {history_map("ok", nil, false, commits, files), []}
+
+      {:error, %{status: "failed", message: message}} ->
+        {history_map("failed", message, false, [], []), [h10(root, message)]}
+
+      {:error, %{status: status, message: message}} ->
+        {history_map(status, message, false, [], []), []}
+    end
+  end
+
+  defp history_map(status, message, shallow, commits, files) do
+    %{
+      "status" => status,
+      "message" => message,
+      "shallow" => shallow,
+      "commits" => commits,
+      "files" => files
+    }
+  end
+
+  defp h5, do: "shallow clone: history is incomplete"
+
+  defp h6(root),
+    do: "The git history in #{root} is incomplete: the repository is a shallow clone."
+
+  defp h10(root, message), do: "The git history in #{root} could not be read: #{message}"
 
   defp sum_counts(files) do
     keys = ["phase", "edge_kind", "group", "group_edge", "unit", "symbol", "edge", "unresolved"]
