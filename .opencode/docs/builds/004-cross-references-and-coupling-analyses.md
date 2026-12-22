@@ -1,7 +1,7 @@
 # Build: 004 — Cross-references and coupling analyses
 
 **Product doc:** `.opencode/docs/features/004-cross-references-and-coupling-analyses.md`
-**Planned:** 2026-12-21 at commit ed593ce
+**Planned:** 2026-12-21 at commit ed593ce; revised 2026-12-22 after the plan audit
 **Steps:** 17
 
 ---
@@ -28,8 +28,8 @@ Copy this section verbatim into every build doc.
 9. Stop and report, without guessing, when: an instruction is unclear; an
    instruction conflicts with the code you find; a file, function, column or
    route that the step expects does not exist; a step needs a file or a
-   dependency it does not list; a validation fails 3 times; a step asks for a
-   human check.
+   dependency it does not list; a test this doc writes out contradicts the
+   spec it tests; a validation fails 3 times; a step asks for a human check.
 10. A report gives: the step number, the instruction, what you found (file and
     line, or the command output), and the smallest change that would fix it.
     Then wait for the user.
@@ -82,36 +82,43 @@ namespace scope and analysis parameters.
   and command tests.
 - `test/golden/describe.json` — the golden document whose `analyses` array
   is `[]` before this build and holds the nine catalog entries after it.
-- `priv/extractors/elixir/facts.ex` — feature 002's `Facts.write/8` writer:
-  the sorting, duplicate collapsing, record order, JSON encoding and
-  trailing newline this build extends for `edge_kind` and `edge` records.
-- `priv/extractors/elixir/extractor.exs` — the phase dispatch and rescue
-  shape; feature 002's `groups`, `source`, `beam` phases and its final call
-  to `Facts.write/8`.
+- `priv/extractors/elixir/facts.ex` — feature 002's `FactsExtractor.Facts`:
+  `header/2`, `phase/4`, `counts/1` (keeps only numbers greater than 0)
+  and `write/8`, which Step 1 replaces with `write/3`.
+- `priv/extractors/elixir/extractor.exs` — `FactsExtractor.Main`, exactly
+  as §6 of `.opencode/docs/builds/002-source-beam-and-app-collectors.md`
+  prints it: one `run_<phase>` function per phase, each with a `rescue`
+  that records a failed phase. Step 2 replaces the whole file.
 - `priv/extractors/elixir/groups.ex`, `source.ex` and `beam.ex` — the record
-  map shapes (string keys), the internal group map keys (`"name"`,
-  `"dir"`, `"external"`), and the `units`/`symbols` lists the xref phase
-  reads.
-- `lib/gamio/extract/elixir.ex` — the launcher's `@external_resource` and
-  `@sources` lists, the `opts[:phases]` default and the `mix run
-  --no-start --no-compile` invocation.
-- `lib/gamio/commands/collect.ex` — `parse_phases/1`, the default phase
-  list, the error message that names valid phases, and the built-in
-  Elixir branch that calls `Gamio.Extract.Elixir.run/3`.
-- `test/gamio/extract/elixir_test.exs` — the `decode_records/1`,
-  `records_named/2`, `phases_by_name/1`, `normalize/1`, `hash_files/2`
-  helpers and the golden test that this build updates.
-- `test/golden/elixir_single.jsonl` — the default-extraction golden that
-  gains the xref phase record and edge-kind records in this build.
-- `test/support/elixir_project.ex` and
-  `test/support/elixir_project_test.exs` — the generated single-app,
-  umbrella, path-dependency and runtime-config fixture projects; the
-  umbrella child content this build changes to form a cycle.
-- `test/gamio/commands/collect_test.exs` — the exact count maps and phase
-  assertions this build updates for the fourth default phase and xref.
+  maps (string keys), the internal group map (`internal["groups"]`, each
+  with `"name"`), `Beam.beam_files/1` reading
+  `Mix.Project.build_path/0`, and the `units`/`symbols` lists.
+- `lib/gamio/extract/builtin_elixir.ex` — `Gamio.Extract.BuiltinElixir`:
+  `@default_phases`, the `@files` list that embeds the extractor sources,
+  and `run/3`, which runs `mix run --no-start --no-compile` in the target.
+- `lib/gamio/commands/collect.ex` — `@phases`, `parse_phases/1`, `o8/1`
+  (the message that names the valid phases) and the built-in branch that
+  calls `BuiltinElixir.run/3`.
+- `test/gamio/extract/builtin_elixir_test.exs` —
+  `Gamio.Extract.BuiltinElixirTest` and its helpers `decode_records/1`,
+  `records_named/2`, `phase_view/1`, `project/2`, `extract/3`,
+  `hash_files/2`, `units_by_name/1`, `normalize/1`, `delete_created_at/1`
+  and `expected_default_phases/0`, plus the golden test.
+- `test/golden/elixir_single.jsonl` — the 20-line default-extraction golden
+  that Step 2 replaces with 28 lines.
+- `test/support/elixir_project.ex` — `Gamio.Test.ElixirProject`: the
+  single-app, umbrella, path-dependency and runtime-config projects;
+  Step 3 changes one umbrella file so the two apps call each other.
+- `test/gamio/commands/collect_test.exs` — its helpers `call/2`,
+  `generated/2` and `db_path/1` and the count maps Step 3 updates.
 - `test/gamio/git/cli_test.exs` and `test/support/sandbox.ex` — the
   hermetic PATH rule and temporary directory helpers; new tests use
   `Sandbox.tmp_dir/0`, `ElixirProject.track/1`, and `on_exit` removal.
+- `lib/gamio/api.ex` (`commands/0`) and `test/golden/help.json` — the
+  command list that `gamio help` prints, built by feature 003 with the
+  private helpers `command/4`, `option/4`, `db_option/0` and
+  `run_option/0`; this build changes the `collect` entry's `phases`
+  default (Step 3) and adds the `analyze` entry (Step 15).
 - `.opencode/docs/architecture.md` — sections 4 to 8, quoted in §2.4, and
   the sections updated in Step 17.
 - `.opencode/docs/facts-format.md` — sections 2, 3 and 6 for the edge and
@@ -176,11 +183,15 @@ namespace scope and analysis parameters.
    `Gamio.Interface.CLI`. Tell:
    `grep -rln "Jason" lib/gamio --include='*.ex' | sort` lists exactly those
    seven files; no other module calls `Jason`.
-10. **Extractor protocol and Elixir 1.17 (decision D-14).** Extractor files
+10. **Extractor protocol and Elixir 1.18 (decisions D-14 and D-15).** Extractor files
     under `priv/extractors/elixir/` are plain Elixir, no dependencies, no
     atoms created from strings, no private `Mix.Dep` APIs, and public Mix
     APIs only (`Mix.Task.run/2` with the public `--tracer` flag,
-    `Mix.Project` reads). They compile on Elixir 1.17.3 to 1.20.5. Tell:
+    `Mix.Project` reads). They compile on Elixir 1.18.6 to 1.20.5; no
+    function or option newer than Elixir 1.18 is used. Every path the
+    extractor writes is relative to `File.cwd!()` (the launcher runs it
+    with `cd: root`), never to the `--root` string, because on macOS
+    `/var/...` is `/private/var/...` inside the target. Tell:
     `grep -rn "Mix.Dep\|String.to_atom\|List.to_atom" lib priv` prints no
     lines.
 11. **Documentation and tests (section 7).** Every new module under
@@ -197,8 +208,37 @@ namespace scope and analysis parameters.
     never assume `cat` or `git` lives in a particular directory. Do not
     compare `run_id` columns across runs. Format every file you create or
     edit with `mix format` before validating its step.
+13. **Credo on every step.** Every step's **Validate** ends with
+    `&& mix credo --strict`; Credo's last line must read `found no issues.`
+14. **Bounded, agent-readable output.** `Gamio.Analysis.Finding.new/7`
+    keeps at most 20 evidence entries in (file, line) order and always
+    adds `metrics["evidence_total"]` (the count before the cap). The
+    `analyze` answer always carries `total` (findings before the limit)
+    and `truncated`. `analyze` prints JSON only; `--format` accepts only
+    `json` in this feature. An unknown-parameter message names the valid
+    parameters.
 
-### 2.5 Message catalog
+### 2.5 Pull requests
+
+Each pull request ends on a step whose **Validate** runs the full gate set,
+so every pull request is green on its own. Net new lib/ and priv/ code per
+pull request is about 300 lines or less (tests excluded).
+
+- PR 1 — steps 1–3: the facts writer, the compiler tracer, the xref phase
+  and its `collect` integration (about 280 lines in `priv/` and `lib/`).
+- PR 2 — steps 4–7: `Gamio.DSM`, `Gamio.Centrality`, the `Gamio.Analysis`
+  behaviour, `Gamio.Analysis.Finding`, `Gamio.Analysis.Params` and the
+  test snapshot helper (about 300 lines).
+- PR 3 — steps 8–9: size, complexity, hub and cycle analyses (about 240
+  lines).
+- PR 4 — steps 10–12: compile-time chains, cross-application boundaries,
+  namespace leaks, undocumented public functions and dead candidates
+  (about 300 lines).
+- PR 5 — steps 13–17: the catalog, the store snapshot callback, the
+  `analyze` command, the help entry, the lint pass and `architecture.md`
+  (about 230 lines).
+
+### 2.6 Message catalog
 
 Every string below is the exact text; a step that uses one references its
 id. Messages with `(...)` in tests use `~s{...}`.
@@ -214,7 +254,9 @@ Analysis parameters (`Gamio.Analysis.Params`):
 - PA8 `Analysis "ID" parameter "allowed" needs an object mapping group names to arrays of group names.`
 - PA9 `Analysis "ID" parameter "allowed" names unknown group "NAME". Known groups: GROUPS.`
 - PA10 `Analysis "ID" parameter "allowed" names unknown group "NAME". The run records no groups.`
-- PA11 `Unknown parameter "NAME" for analysis "ID".`
+- PA11 `Unknown parameter "NAME" for analysis "ID". Valid parameters: PARAMS.`
+  (PARAMS is the analysis's accepted parameter names joined with `", "` in
+  the order the analysis lists them.)
 
 Analyze command (`Gamio.Commands.Analyze`):
 - AN1 `Option --format expects json.`
@@ -239,7 +281,8 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 | Clean working tree | `git status --short` | empty output |
 | Features 002 and 003 finished | `grep -n "^\*\*Status:\*\* done" .opencode/docs/features/002-source-beam-and-app-collectors.md .opencode/docs/features/003-read-only-exploration-commands.md` | two lines, one per file |
 | Base is green | `mix test` | exit 0, `0 failures`; then run `mix test --cover` and record the `Total` line for §2.4 rule 11 |
-| Expected files exist | `grep -n "def write" priv/extractors/elixir/facts.ex && test -f test/golden/elixir_single.jsonl && test -f test/golden/describe.json` | the grep line prints and both files exist (exit 0) |
+| Expected files exist | `grep -n "def write(path, header, phases, groups, group_edges, units, symbols, unresolved)" priv/extractors/elixir/facts.ex && grep -n '@default_phases \["source", "beam", "groups"\]' lib/gamio/extract/builtin_elixir.ex && grep -n '"source,beam,groups",' lib/gamio/api.ex && test -f test/gamio/extract/builtin_elixir_test.exs && test -f test/golden/elixir_single.jsonl && test -f test/golden/describe.json && test -f test/golden/help.json` | the three grep lines print and the four files exist (exit 0) |
+| Elixir 1.18 or newer | `elixir --version \| tail -1` | prints `Elixir 1.18` or a newer version |
 | Elixir and git present | `mix --version && git --version` | both exit 0 and print versions |
 
 ## 4. Steps
@@ -249,79 +292,214 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 **Covers:** setup (data path for AC1, AC2, AC3)
 
 **Files:**
-- edit `priv/extractors/elixir/facts.ex` — extend `write` to ten arguments in facts-format order
-- edit `priv/extractors/elixir/extractor.exs` — pass the two new empty lists to `Facts.write`
+- edit `priv/extractors/elixir/facts.ex` — replace the whole file
+- edit `priv/extractors/elixir/extractor.exs` — the `Facts.write(...)` call only
 
 **Do:**
-1. In `FactsExtractor.Facts`, replace the public `write/8` function with
-   `write/10` with this signature and numbered behaviour:
-   `write(path, header, phases, edge_kinds, groups, group_edges, units, symbols, edges, unresolved)`.
-   Record order written is header, phases, edge_kinds, groups, group_edges,
-   units, symbols, edges, unresolved.
-   1. Sort `phase` records by `"name"`, drop later records whose `"name"`
-      repeats; keep the existing rule.
-   2. Sort `edge_kind` records by `"name"`, drop later duplicates of
-      `"name"`.
-   3. Sort `group` records by `"name"`, drop later duplicates.
-   4. Sort `group_edge` records by `{"from", "to", "kind"}`, drop later
-      duplicates.
-   5. Sort `unit` records by `"name"`, drop later duplicates.
-   6. Sort `symbol` records by `{"unit", "name", arity, "kind"}` with `nil`
-      arity sorting as `-1`, drop later duplicates.
-   7. Sort `edge` records by the key
-      `{kind, from_unit, from_symbol_name, from_symbol_arity,
-      to_unit, to_symbol_name, to_symbol_arity, file, line_sort}` where
-      `from_symbol_name` and `to_symbol_name` are `""` when the symbol is
-      `nil`, `from_symbol_arity` and `to_symbol_arity` are `-1` when `nil`,
-      and `line_sort` is `{0, line}` for an integer line and `{1, 0}` for
-      `nil`; each symbol field is read from the nested map `"name"` and
-      `"arity"` when the symbol is a map. Drop later records whose key
-      equals an earlier record's key with `line_sort` removed, so only the
-      smallest line (or the `nil` line when no integer exists) remains.
-   8. Sort `unresolved` records by
-      `{phase, file_or_empty, line_or_zero, ref}` as feature 002 did and
-      drop later duplicates of that key.
-   9. Encode the header, then the sorted lists as JSON Lines with
-      `FactsExtractor.JSON.encode/1`, join with `"\n"`, append one final
-      `"\n"`, and write with `File.write!/2`. Every record map already
-      carries its `"record"` key from its producer.
-2. In `priv/extractors/elixir/extractor.exs`, change the final
-   `FactsExtractor.Facts.write(out, header, phases, groups, group_edges,
-   units, symbols, unresolved)` call to
-   `FactsExtractor.Facts.write(out, header, phases, [], groups,
-   group_edges, units, symbols, [], unresolved)`; no other entry change
-   in this step.
-3. Format both files and run the existing extractor tests.
+1. Replace the whole content of `priv/extractors/elixir/facts.ex` with the
+   block below. `write/3` replaces 002's `write/8`: its third argument is
+   one map from record-list name to list, and a missing name counts as
+   `[]`. Records are written in facts-format order: header, phases,
+   edge kinds, groups, group edges, units, symbols, edges, unresolved.
+   `references/1` sorts edges and keeps one edge per natural key (every
+   field except `line`), with the smallest integer line; Step 2's
+   `xref.ex` calls it too. `header/2`, `phase/4` and `counts/1` do not
+   change.
 
-**Validate:** `mix test test/gamio/extract/elixir_test.exs`
-**Expect:** exit 0, `0 failures` (the existing extractor tests still pass;
-no golden file changes in this step).
-**If it fails:** a `KeyError` from `edge_key/1` on a `nil` symbol means rule
-7's `nil` handling is missing; `FactsExtractor.JSON.encode/1` raising
-`ArgumentError` means a record map lacked `"record"` when built. Fix only
-the two files of this step.
+```elixir
+defmodule FactsExtractor.Facts do
+  @moduledoc false
 
-### Step 2 — Compiler tracer and xref phase in the extractor
+  def header(root, version) do
+    %{
+      "record" => "header",
+      "schema_version" => 1,
+      "language" => "elixir",
+      "extractor" => "gamio-extract-elixir",
+      "extractor_version" => version,
+      "toolchain" => %{
+        "elixir" => System.version(),
+        "otp" => List.to_string(:erlang.system_info(:otp_release))
+      },
+      "root" => root,
+      "created_at" => DateTime.to_iso8601(DateTime.utc_now())
+    }
+  end
 
-**Covers:** AC1, AC2 (cross-reference data)
+  def phase(name, status, message, counts) do
+    %{
+      "record" => "phase",
+      "name" => name,
+      "status" => status,
+      "message" => message,
+      "counts" => counts
+    }
+  end
+
+  def counts(pairs) do
+    for {key, number} <- pairs, number > 0, into: %{}, do: {key, number}
+  end
+
+  def write(path, header, facts) do
+    records =
+      [header] ++
+        unique(Map.get(facts, "phases", []), &name_key/1) ++
+        unique(Map.get(facts, "edge_kinds", []), &name_key/1) ++
+        unique(Map.get(facts, "groups", []), &name_key/1) ++
+        unique(Map.get(facts, "group_edges", []), &group_edge_key/1) ++
+        unique(Map.get(facts, "units", []), &name_key/1) ++
+        unique(Map.get(facts, "symbols", []), &symbol_key/1) ++
+        references(Map.get(facts, "edges", [])) ++
+        unique(Map.get(facts, "unresolved", []), &unresolved_key/1)
+
+    File.write!(path, Enum.map_join(records, "\n", &JSON.encode!(clean(&1))) <> "\n")
+  end
+
+  def references(edges) do
+    edges
+    |> Enum.sort_by(&{reference_key(&1), line_sort(&1["line"])})
+    |> Enum.uniq_by(&reference_key/1)
+  end
+
+  defp clean(value) when is_binary(value), do: String.replace_invalid(value)
+  defp clean(value) when is_list(value), do: Enum.map(value, &clean/1)
+  defp clean(value) when is_map(value), do: Map.new(value, fn {k, v} -> {k, clean(v)} end)
+  defp clean(value), do: value
+
+  defp unique(records, key_fun) do
+    records
+    |> Enum.sort_by(key_fun)
+    |> Enum.uniq_by(key_fun)
+  end
+
+  defp name_key(record), do: record["name"]
+  defp group_edge_key(record), do: {record["from"], record["to"], record["kind"]}
+
+  defp symbol_key(record) do
+    {record["unit"], record["name"], record["arity"] || -1, record["kind"]}
+  end
+
+  defp reference_key(record) do
+    {record["kind"], record["from_unit"], symbol_part(record["from_symbol"]), record["to_unit"],
+     symbol_part(record["to_symbol"]), record["file"]}
+  end
+
+  defp symbol_part(nil), do: {"", -1}
+  defp symbol_part(symbol), do: {symbol["name"], symbol["arity"] || -1}
+
+  defp line_sort(line) when is_integer(line), do: {0, line}
+  defp line_sort(_line), do: {1, 0}
+
+  defp unresolved_key(record) do
+    {record["phase"], record["file"] || "", record["line"] || 0, record["ref"]}
+  end
+end
+```
+
+2. In `priv/extractors/elixir/extractor.exs`, replace the whole
+   `Facts.write(` call (from the line `    Facts.write(` to its closing
+   `    )`) with exactly this block, and change nothing else in the file:
+
+```elixir
+    Facts.write(args["out"], Facts.header(args["root"], args["extractor-version"]), %{
+      "phases" => [groups_phase, source_phase, beam_phase],
+      "groups" => groups,
+      "group_edges" => edges,
+      "units" => units,
+      "symbols" => symbols,
+      "unresolved" => groups_unresolved ++ source_unresolved ++ beam_unresolved
+    })
+```
+
+3. Both blocks are already formatted, and `priv/extractors/` is in the
+   formatter inputs (feature 002, Step 1), so copy them exactly; `mix format
+   --check-formatted` must stay clean. This step has no new Gamio test: the
+   golden test of `test/gamio/extract/builtin_elixir_test.exs` proves the
+   record order is unchanged, and the probe in **Validate** checks the
+   edge rules.
+
+**Validate:** `elixir -e 'Code.require_file("priv/extractors/elixir/facts.ex"); e = fn line -> %{"record" => "edge", "kind" => "remote_call", "from_unit" => "A", "from_symbol" => nil, "to_unit" => "B", "to_symbol" => %{"name" => "f", "arity" => 0}, "file" => "lib/a.ex", "line" => line} end; k = %{"record" => "edge_kind", "name" => "remote_call", "compile_time" => false, "meaning" => "m"}; path = Path.join(System.tmp_dir!(), "gamio_facts_probe.jsonl"); FactsExtractor.Facts.write(path, %{"record" => "header"}, %{"edges" => [e.(9), e.(nil), e.(4)], "edge_kinds" => [k, k]}); IO.write(File.read!(path)); File.rm!(path)' && mix test test/gamio/extract/builtin_elixir_test.exs && mix format --check-formatted && mix credo --strict`
+**Expect:** exit 0. The probe prints exactly three lines:
+`{"record":"header"}`,
+`{"compile_time":false,"meaning":"m","name":"remote_call","record":"edge_kind"}` and
+`{"file":"lib/a.ex","from_symbol":null,"from_unit":"A","kind":"remote_call","line":4,"record":"edge","to_symbol":{"arity":0,"name":"f"},"to_unit":"B"}`.
+The extractor tests report `11 tests, 0 failures` (the golden file does
+not change in this step). Credo's last line reads `found no issues.`
+**If it fails:** an `UndefinedFunctionError` for `FactsExtractor.Facts.write/8`
+means Do.2 was not applied. Two edge lines, or a line other than 4, means
+`references/1` differs from the block in Do.1. A golden mismatch means a
+record list name in Do.2 is misspelt (compare with the keys `write/3`
+reads). Fix only the two files of this step.
+
+### Step 2 — Compiler tracer and the xref phase in the extractor
+
+**Covers:** AC1, AC2, AC3 (cross-reference data, extractor side)
+
+After this step every extractor run writes a fourth phase record, `xref`,
+and the default run recompiles the target. `test/gamio/commands/collect_test.exs`
+fails from this step until Step 3 updates it; do not edit it here. PR 1
+ends after Step 3.
 
 **Files:**
 - create `priv/extractors/elixir/tracer.ex`
 - create `priv/extractors/elixir/xref.ex`
-- edit `priv/extractors/elixir/extractor.exs` — require tracer/xref and dispatch xref
-- edit `lib/gamio/extract/elixir.ex` — embed tracer.ex and xref.ex
-- edit `test/gamio/extract/elixir_test.exs` — add xref tests
+- edit `priv/extractors/elixir/extractor.exs` — replace the whole file
+- edit `lib/gamio/extract/builtin_elixir.ex` — the `@default_phases` line, the `@files` line and one `@doc` phrase
+- edit `test/gamio/extract/builtin_elixir_test.exs` — one helper, the body of `expected_default_phases/0`, one assertion, three new tests
+- edit `test/golden/elixir_single.jsonl` — replace the whole file
 
 **Do:**
-1. Write the tests first by appending to
-   `Gamio.Extract.ElixirTest` (keep the existing helpers and tests) and add
-   the private helper `write_extra/3`:
+1. Tests first. In `test/gamio/extract/builtin_elixir_test.exs`:
+   1. Add this helper directly after `delete_created_at/1`:
 
 ```elixir
-  test "xref phase records declared edge kinds and cross-references with file and line" do
-    root = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(root) end)
-    ElixirProject.single_project(root)
+  defp write_extra(root, relative, content) do
+    path = Path.join(root, relative)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, content)
+  end
+```
+
+   2. Replace the whole `expected_default_phases/0` function with the
+      block below. The default run now includes `xref`, which compiles
+      the uncompiled project, so the beam phase that follows finds the
+      compiled files:
+
+```elixir
+  defp expected_default_phases do
+    %{
+      "groups" => %{"status" => "ok", "message" => nil, "counts" => %{"group" => 1}},
+      "source" => %{"status" => "ok", "message" => nil, "counts" => %{"symbol" => 9, "unit" => 6}},
+      "xref" => %{
+        "status" => "ok",
+        "message" => "recompiled the project",
+        "counts" => %{"edge_kind" => 7}
+      },
+      "beam" => %{"status" => "ok", "message" => nil, "counts" => %{"unit" => 6}}
+    }
+  end
+```
+
+   3. In the test `"groups phase records the single application and no edges"`,
+      replace the `assert phase_view(records) == %{...}` assertion (all its
+      lines) with:
+
+```elixir
+    assert phase_view(records) == %{
+             "groups" => %{"status" => "ok", "message" => nil, "counts" => %{"group" => 1}},
+             "source" => %{"status" => "skipped", "message" => "not requested", "counts" => %{}},
+             "xref" => %{"status" => "skipped", "message" => "not requested", "counts" => %{}},
+             "beam" => %{"status" => "skipped", "message" => "not requested", "counts" => %{}}
+           }
+```
+
+   4. Add these three tests at the end of the module (before its final
+      `end`):
+
+```elixir
+
+  test "xref phase records the edge kinds and each kind of cross-reference with file and line" do
+    root = project(:single_project, false)
 
     write_extra(root, "lib/sample_app/contract.ex", """
     defmodule SampleApp.Contract do
@@ -353,331 +531,623 @@ the two files of this step.
     end
     """)
 
-    out = Path.join(root, "xref.jsonl")
-    assert {:ok, ^out} = Gamio.Extract.Elixir.run(root, out, phases: ["xref"])
-    records = decode_records(out)
-    phases = phases_by_name(records)
-    edges = records_named(records, "edge")
-    kinds = records_named(records, "edge_kind")
+    records = extract(root, "out.jsonl", phases: ["xref"])
+    support = "recorded to support the requested phases"
 
-    assert phases["xref"]["status"] == "ok"
-    assert phases["xref"]["message"] == "recompiled the project"
-    assert phases["source"]["status"] == "ok"
-    assert phases["source"]["message"] == "recorded to support the requested phases"
-    assert phases["groups"]["status"] == "ok"
-    assert phases["groups"]["message"] == "recorded to support the requested phases"
-    assert phases["beam"]["status"] == "skipped"
-    assert phases["beam"]["message"] == "not requested"
-    assert phases["xref"]["counts"] == %{"edge_kind" => 7, "edge" => length(edges)}
+    assert phase_view(records) == %{
+             "groups" => %{"status" => "ok", "message" => support, "counts" => %{"group" => 1}},
+             "source" => %{
+               "status" => "ok",
+               "message" => support,
+               "counts" => %{"symbol" => 11, "unit" => 8}
+             },
+             "xref" => %{
+               "status" => "ok",
+               "message" => "recompiled the project",
+               "counts" => %{"edge" => 7, "edge_kind" => 7}
+             },
+             "beam" => %{"status" => "skipped", "message" => "not requested", "counts" => %{}}
+           }
 
-    assert Enum.map(kinds, & &1["name"]) ==
-             ["alias", "behaviour", "import", "macro", "remote_call", "require", "struct"]
+    assert Map.new(records_named(records, "edge_kind"), &{&1["name"], &1["compile_time"]}) == %{
+             "alias" => false,
+             "behaviour" => true,
+             "import" => true,
+             "macro" => true,
+             "remote_call" => false,
+             "require" => true,
+             "struct" => true
+           }
 
-    assert Enum.find(kinds, &(&1["name"] == "remote_call"))["compile_time"] == false
-
-    assert Enum.all?(Enum.reject(kinds, &(&1["name"] == "remote_call")), & &1["compile_time"])
-
-    find_edge = fn kind, from, to ->
-      Enum.find(edges, fn edge ->
-        edge["kind"] == kind and edge["from_unit"] == from and edge["to_unit"] == to
-      end)
+    edge = fn kind, to_unit, line, to_symbol ->
+      %{
+        "record" => "edge",
+        "kind" => kind,
+        "from_unit" => "SampleApp.Caller",
+        "from_symbol" => nil,
+        "to_unit" => to_unit,
+        "to_symbol" => to_symbol,
+        "file" => "lib/sample_app/caller.ex",
+        "line" => line
+      }
     end
 
-    assert %{"file" => "lib/sample_app/caller.ex", "line" => 4} =
-             find_edge.("alias", "SampleApp.Caller", "SampleApp.Repo")
+    assert records_named(records, "edge") == [
+             edge.("alias", "SampleApp.Repo", 4, nil),
+             edge.("behaviour", "SampleApp.Contract", 1, nil),
+             edge.("import", "SampleApp.Macros", 6, nil),
+             edge.("macro", "SampleApp.Macros", 15, %{"name" => "twice", "arity" => 1}),
+             edge.("remote_call", "SampleApp.Accounts", 17, %{
+               "name" => "create_user",
+               "arity" => 1
+             }),
+             edge.("require", "SampleApp.Macros", 5, nil),
+             edge.("struct", "SampleApp.Repo", 14, nil)
+           ]
 
-    assert %{"file" => "lib/sample_app/caller.ex", "line" => 5} =
-             find_edge.("require", "SampleApp.Caller", "SampleApp.Macros")
-
-    assert %{"file" => "lib/sample_app/caller.ex", "line" => 6} =
-             find_edge.("import", "SampleApp.Caller", "SampleApp.Macros")
-
-    behaviour = find_edge.("behaviour", "SampleApp.Caller", "SampleApp.Contract")
-    assert behaviour["file"] == "lib/sample_app/caller.ex"
-    assert is_integer(behaviour["line"])
-
-    assert %{"file" => "lib/sample_app/caller.ex", "line" => 14, "to_unit" => "SampleApp.Repo"} =
-             find_edge.("struct", "SampleApp.Caller", "SampleApp.Repo")
-
-    assert %{"file" => "lib/sample_app/caller.ex", "line" => 15} =
-             find_edge.("macro", "SampleApp.Caller", "SampleApp.Macros")
-
-    assert %{
-             "file" => "lib/sample_app/caller.ex",
-             "line" => 17,
-             "to_symbol" => %{"name" => "create_user", "arity" => 1}
-           } = find_edge.("remote_call", "SampleApp.Caller", "SampleApp.Accounts")
-
-    refute Enum.any?(edges, fn edge -> edge["from_unit"] == edge["to_unit"] end)
-    assert Enum.all?(edges, fn edge -> is_binary(edge["file"]) and is_integer(edge["line"]) end)
-    refute Enum.any?(records_named(records, "unresolved"), &(&1["ref"] == "GenServer"))
+    assert records_named(records, "unresolved") == []
   end
 
   test "a source-only run records no cross-reference records" do
-    root = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(root) end)
-    ElixirProject.single_project(root)
+    root = project(:single_project, false)
+    records = extract(root, "out.jsonl", phases: ["source"])
 
-    out = Path.join(root, "source.jsonl")
-    assert {:ok, ^out} = Gamio.Extract.Elixir.run(root, out, phases: ["source"])
-    records = decode_records(out)
-    phases = phases_by_name(records)
+    assert phase_view(records)["xref"] == %{
+             "status" => "skipped",
+             "message" => "not requested",
+             "counts" => %{}
+           }
 
     assert records_named(records, "edge_kind") == []
     assert records_named(records, "edge") == []
-    assert phases["xref"]["status"] == "skipped"
-    assert phases["xref"]["message"] == "not requested"
   end
 
-  defp write_extra(root, relative, content) do
-    path = Path.join(root, relative)
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, content)
+  test "a compile error fails the xref phase and keeps the source facts" do
+    root = project(:single_project, false)
+
+    write_extra(root, "lib/sample_app/broken.ex", """
+    defmodule SampleApp.Broken do
+      def broken, do: undefined_fun()
+    end
+    """)
+
+    records = extract(root, "out.jsonl", phases: ["xref"])
+    view = phase_view(records)
+
+    assert view["xref"]["status"] == "failed"
+    assert view["xref"]["counts"] == %{}
+    assert String.starts_with?(view["xref"]["message"], "Recompiling the project failed: ")
+    assert String.contains?(view["xref"]["message"], "undefined_fun")
+    assert view["source"]["status"] == "ok"
+    assert records_named(records, "edge_kind") == []
+    assert records_named(records, "edge") == []
   end
 ```
 
-2. Run `mix test test/gamio/extract/elixir_test.exs`; the new tests fail
-   because the xref phase is not dispatched yet. That is the red check.
-3. Create `priv/extractors/elixir/tracer.ex` defining the internal module
-   `FactsExtractor.Xref.Tracer` with `@moduledoc false` and one public
-   function `trace/2` (`@doc false` and `@spec false` are not allowed; the
-   extractor files carry `@moduledoc false` and no `@doc`/`@spec` per
-   feature 002 convention). Behaviour:
-   1. Read the collector pid with
-      `:persistent_term.get({FactsExtractor.Xref, :collector}, nil)`. When
-      it is not a pid, do nothing and return `:ok`.
-   2. Ignore every event for which `env.module` is not an atom or is
-      `nil`.
-   3. Normalise `from_unit` with the module-to-string rule: `Atom.to_string/1`,
-      then remove a leading `"Elixir."` with
-      `String.replace_prefix(value, "Elixir.", "")`.
-   4. Map events to an edge kind and target:
-      - `{:remote_function, meta, module, :behaviour_info, 1}` when
-        `is_atom(module)` and (`meta == []` or `env.function == {:__info__,
-        1}`) → kind `"behaviour"`, `to_symbol` `nil`;
-      - other `{:remote_function, meta, module, name, arity}` →
-        kind `"remote_call"`, `to_symbol`
-        `%{"name" => Atom.to_string(name), "arity" => arity}`;
-      - `{:imported_function, meta, module, name, arity}` → kind
-        `"remote_call"`, same symbol map;
-      - `{:remote_macro, meta, module, name, arity}` and
-        `{:imported_macro, meta, module, name, arity}` → kind `"macro"`,
-        same symbol map;
-      - `{:import, meta, module, _opts}` → kind `"import"`,
-        `to_symbol` `nil`;
-      - `{:alias, meta, module, _as, _opts}` → kind `"alias"`,
-        `to_symbol` `nil`;
-      - `{:require, meta, module, _opts}` → kind `"require"`,
-        `to_symbol` `nil`;
-      - `{:struct_expansion, meta, module, _keys}` → kind `"struct"`,
-        `to_symbol` `nil`;
-      - every other event → ignore and return `:ok`.
-      Every event ignores a target `module` that is not an atom.
-   5. Take `line` from `Keyword.get(meta, :line)` when `meta` is a keyword
-      list, falling back to `env.line` and then to `1`; take `file` as
-      `to_string(env.file)`.
-   6. Send the map
-      `%{kind: kind, from_unit: from_unit, to_unit: to_unit, to_symbol:
-      to_symbol, file: file, line: line}` to the collector pid with
-      `send(pid, {:gamio_xref_event, map})` and return `:ok`.
-4. Create `priv/extractors/elixir/xref.ex` defining the internal module
-   `FactsExtractor.Xref` with `@moduledoc false` and one public function
-   `collect/3`: `collect(root, internal_groups, units)` returns
-   `{:ok, {edge_kinds, edges, unresolved}} | {:error, String.t()}`.
-   Behaviour:
-   1. Declare the seven edge-kind records in a module attribute, each map
-      with `"record" => "edge_kind"`, name, `compile_time` and meaning:
-      `remote_call` false `"a call to a function in another module"`;
-      `import` true `"an imported module"`; `alias` true
-      `"an alias of another module"`; `require` true
-      `"a required module"`; `struct` true
-      `"a struct expansion of another module"`; `macro` true
-      `"a macro call from another module"`; `behaviour` true
-      `"a behaviour implemented by a module"`.
-   2. Put `{FactsExtractor.Xref, :collector}` in `:persistent_term` pointing
-      at `self()`. Call `Mix.Task.run("compile", ["--force", "--tracer",
-      FactsExtractor.Xref.Tracer])`.
-   3. Treat `:ok`, `:noop`, `{:ok, _diagnostics}` and
-      `{:noop, _diagnostics}` as compile success; treat
-      `{:error, diagnostics}` and any other return as failure: erase the
-      persistent term and return `{:error, "Recompiling the project failed:
-      " <> format_diagnostics(diagnostics)}` where `format_diagnostics`
-      uses the diagnostics when present and `inspect/1` otherwise (this
-      fills XC3). On an exception raised by the compile task, let the entry
-      script's rescue record a failed phase.
-   4. Drain every `{:gamio_xref_event, map}` message from the process
-      mailbox with `receive ... after 0` into a list, then erase the
-      persistent term.
-   5. Recorded unit names are the set of `"name"` values in `units`.
-      Project module names are the set of module names found by taking, for
-      every group in `internal_groups["groups"]`, the sorted wildcard
-      `Path.wildcard(Path.join([root, "_build", "*", "lib", group["name"],
-      "ebin", "*.beam"]))`, taking each basename without `".beam"`, and
-      removing a leading `"Elixir."`. Sort and uniq the project module list
-      before building the set.
-   6. For each event map:
-      - skip when `from_unit == to_unit`;
-      - skip when `from_unit` is not in the recorded unit set;
-      - when `to_unit` is in the recorded unit set, build an edge record
-        `%{"record" => "edge", "kind" => kind, "from_unit" => from_unit,
-        "from_symbol" => nil, "to_unit" => to_unit, "to_symbol" =>
-        to_symbol, "file" => relative_file, "line" => line}` where
-        `relative_file` is
-        `Path.relative_to(Path.expand(file, root), root)`;
-      - when `to_unit` is not in the recorded unit set and is in the
-        project module set, build an unresolved record
-        `%{"record" => "unresolved", "phase" => "xref", "ref" => to_unit,
-        "reason" => "module not found in the recorded units", "file" =>
-        relative_file, "line" => line}`;
-      - when `to_unit` is in neither set, skip the event (external
-        modules such as `GenServer`, `Kernel` or `Enum` are outside the
-        project graph and are not unresolved references).
-   7. Deduplicate edges by the exact natural key Step 1 rule 7 defines,
-      keeping the smallest `line` (integer lines before `nil`), and sort
-      them by the same full key. Deduplicate unresolved records by
-      `{phase, file, line, ref}` and sort them by the same key. Edge-kind
-      records sort by name. Return the three lists.
-5. Update `priv/extractors/elixir/extractor.exs`:
-   1. Add `Code.require_file("tracer.ex", __DIR__)` then
-      `Code.require_file("xref.ex", __DIR__)` after the existing requires.
-      `tracer.ex` defines the collector callback module and `xref.ex`
-      defines the xref phase; requiring tracer first makes the tracer
-      module available to the compile task.
-   2. Parse requested phase names from `args["phases"]` split on `","`
-      into a set. The phases this entry understands are `"groups"`,
-      `"source"`, `"beam"`, `"xref"`.
-   3. Run the groups collection whenever any of those four is requested.
-      Its phase record is `"ok"` with message `nil` when `"groups"` is in
-      the requested set, and `"ok"` with message
-      `"recorded to support the requested phases"` otherwise (the 002 rule
-      extended to xref).
-   4. Run the source collection when `"source"` is requested or `"xref"` is
-      requested. Its phase record is `"ok"` with message `nil` when
-      `"source"` is in the requested set, and `"ok"` with message
-      `"recorded to support the requested phases"` when only xref implies
-      it; counts are the 002 source counts. When neither is requested, the
-      source record stays `"skipped"` / `"not requested"` and
-      `source_units` is `[]`.
-   5. Run the xref phase when `"xref"` is requested, after source and
-      before beam, by calling `FactsExtractor.Xref.collect(root, internal,
-      source_units)`. On `{:ok, {edge_kinds, edges, xref_unresolved}}`,
-      record the phase `"ok"` with message `"recompiled the project"` and
-      counts `%{"edge_kind" => length(edge_kinds), "edge" =>
-      length(edges)}` plus `"unresolved" => length(xref_unresolved)` only
-      when that length is greater than zero. On `{:error, message}`, record
-      the phase `"failed"` with that message and use empty edge-kind, edge
-      and xref-unresolved lists. On a rescued exception, record the phase
-      `"failed"` with `Exception.message(error)` and use empty lists. When
-      `"xref"` is not requested, record `"skipped"` / `"not requested"`
-      with counts `%{}` and empty edge-kind and edge lists.
-   6. Run the beam phase after xref exactly as 002 did, taking its file
-      list after the xref compile so a fresh target gains beam facts from
-      the same compile. When beam runs, the final written units are the
-      beam-returned units; when beam is skipped or not requested, the final
-      written units are `source_units`. Merge source, groups, xref and beam
-      unresolved lists into one `unresolved` list.
-   7. Call `FactsExtractor.Facts.write/10` with `out`, header, phases,
-      `edge_kinds`, groups, group_edges, final units, symbols, `edges` and
-      the merged unresolved list. The script writes nothing to stdout and
-      exits 0 on success and on a rescued failed phase, as in 002.
-6. Edit `lib/gamio/extract/elixir.ex`: add one `@external_resource` line
-   and one `@sources` pair for `tracer.ex` and one for `xref.ex`, using the
-   same `Path.expand("../../../priv/extractors/elixir/<name>", __DIR__)`
-   form as the existing files. Change no other launcher behaviour in this
-   step.
+   5. Replace the whole content of `test/golden/elixir_single.jsonl` with
+      exactly these 28 lines (the file ends with one newline). They are
+      002's 20 lines plus the `xref` phase record after the `source`
+      phase record and the seven `edge_kind` records after it. The single
+      project has no reference between its own modules, so it has no
+      `edge` record; `GenServer` is outside the project and is not
+      recorded. Generated from the code of this step on Elixir 1.19 and
+      1.20; both gave the same lines.
 
-**Red check:** before Do.3, both new tests fail with a skipped xref phase
-or missing edge records.
-**Validate:** `mix test test/gamio/extract/elixir_test.exs`
-**Expect:** exit 0, `0 failures` (the existing tests plus the two new
-tests).
-**If it fails:** if the xref test reports a missing edge for one of the
-seven kinds, print the actual `edge` records and the `trace/2` event shapes
-from the target compile; stop and report the observed event name and
-metadata for the missing kind instead of inventing an event. If an edge
-target is a project module but appears in `unresolved`, check the
-project-module wildcard includes the umbrella/child ebin path and the
-`"Elixir."` prefix removal. If `assert %{"line" => 14}` fails for `struct`
-or 15 for `macro`, the tracer `line` fallback took `env.line` instead of
-`Keyword.get(meta, :line)`; fix rule 5 of the tracer.
+```json
+{"created_at":"2000-01-01T00:00:00Z","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","language":"elixir","record":"header","root":"/fixture/root","schema_version":1,"toolchain":{"elixir":"0.0.0","otp":"0"}}
+{"counts":{"unit":6},"message":null,"name":"beam","record":"phase","status":"ok"}
+{"counts":{"group":1},"message":null,"name":"groups","record":"phase","status":"ok"}
+{"counts":{"symbol":9,"unit":6},"message":null,"name":"source","record":"phase","status":"ok"}
+{"counts":{"edge_kind":7},"message":"recompiled the project","name":"xref","record":"phase","status":"ok"}
+{"compile_time":false,"meaning":"an alias of another module; an alias alone creates no dependency","name":"alias","record":"edge_kind"}
+{"compile_time":true,"meaning":"a behaviour implemented by a module","name":"behaviour","record":"edge_kind"}
+{"compile_time":true,"meaning":"an imported module","name":"import","record":"edge_kind"}
+{"compile_time":true,"meaning":"a macro call from another module","name":"macro","record":"edge_kind"}
+{"compile_time":false,"meaning":"a call to a function in another module","name":"remote_call","record":"edge_kind"}
+{"compile_time":true,"meaning":"a required module","name":"require","record":"edge_kind"}
+{"compile_time":true,"meaning":"a struct expansion of another module","name":"struct","record":"edge_kind"}
+{"external":false,"kind":"otp_app","name":"sample_app","path":".","record":"group"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","module_info/0","module_info/1"],"struct":false},"documented":true,"file":"lib/sample_app.ex","group":"sample_app","kind":"module","line":1,"loc":3,"name":"SampleApp","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","create_user/1","module_info/0","module_info/1","validate/1"],"struct":false},"documented":true,"file":"lib/sample_app/accounts.ex","group":"sample_app","kind":"module","line":1,"loc":25,"name":"SampleApp.Accounts","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","greet/1","greet/2","module_info/0","module_info/1"],"struct":false},"documented":true,"file":"lib/sample_app/greeter.ex","group":"sample_app","kind":"module","line":1,"loc":7,"name":"SampleApp.Greeter","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["MACRO-twice/2","__info__/1","module_info/0","module_info/1"],"struct":false},"documented":true,"file":"lib/sample_app/macros.ex","group":"sample_app","kind":"module","line":1,"loc":8,"name":"SampleApp.Macros","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","__struct__/0","__struct__/1","insert/1","module_info/0","module_info/1"],"struct":true},"documented":true,"file":"lib/sample_app/repo.ex","group":"sample_app","kind":"module","line":1,"loc":8,"name":"SampleApp.Repo","record":"unit"}
+{"attributes":{"behaviours":["GenServer"],"exports":["__info__/1","child_spec/1","code_change/3","handle_call/3","handle_cast/2","handle_info/2","init/1","module_info/0","module_info/1","terminate/2"],"struct":false},"documented":true,"file":"lib/sample_app/worker.ex","group":"sample_app","kind":"module","line":1,"loc":8,"name":"SampleApp.Worker","record":"unit"}
+{"arity":1,"complexity":2,"documented":true,"file":"lib/sample_app/accounts.ex","kind":"def","line_end":12,"line_start":6,"loc":7,"name":"create_user","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/accounts.ex","kind":"defp","line_end":25,"line_start":23,"loc":3,"name":"helper","public":false,"record":"symbol","specced":false,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/accounts.ex","kind":"defp","line_end":29,"line_start":27,"loc":3,"name":"normalize","public":false,"record":"symbol","specced":false,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/accounts.ex","kind":"def","line_end":20,"line_start":14,"loc":6,"name":"validate","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/greeter.ex","kind":"def","line_end":7,"line_start":5,"loc":3,"name":"greet","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Greeter"}
+{"arity":2,"complexity":1,"documented":false,"file":"lib/sample_app/greeter.ex","kind":"def","line_end":7,"line_start":5,"loc":3,"name":"greet","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Greeter"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/macros.ex","kind":"defmacro","line_end":8,"line_start":4,"loc":5,"name":"twice","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Macros"}
+{"arity":1,"complexity":1,"documented":true,"file":"lib/sample_app/repo.ex","kind":"def","line_end":9,"line_start":7,"loc":3,"name":"insert","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Repo"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/worker.ex","kind":"def","line_end":9,"line_start":7,"loc":3,"name":"init","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Worker"}
+```
 
-### Step 3 — Collect integration, fixture cycle and golden update
-
-**Covers:** AC1, AC2, AC3 (collection side)
-
-**Files:**
-- edit `lib/gamio/commands/collect.ex` — valid phases, default phases, message
-- edit `lib/gamio/extract/elixir.ex` — default phases include xref
-- edit `test/support/elixir_project.ex` — make the umbrella apps call each other
-- edit `test/gamio/commands/collect_test.exs` — update counts/phases and add xref tests
-- edit `test/gamio/extract/elixir_test.exs` — update default-run phase assertion
-- edit `test/golden/elixir_single.jsonl` — regenerate default-extraction golden
-
-**Do:**
-1. In `test/support/elixir_project.ex`, replace the umbrella
-   `apps/sample_a/lib/sample_a.ex` content with exactly:
+2. Run `mix test test/gamio/extract/builtin_elixir_test.exs`; the three
+   new tests, the golden test, the groups test and the first test fail
+   (no `xref` phase yet). That is the red check.
+3. Create `priv/extractors/elixir/tracer.ex` with exactly this content.
+   The compiler calls `trace/2` for every event; the module sends the
+   events it maps to the collecting process. A `@behaviour` line shows
+   up as a call to `behaviour_info/1` with empty metadata, made while the
+   compiler builds `__info__/1`, so its line is the module's `env.line`
+   (the `defmodule` line).
 
 ```elixir
-defmodule SampleA do
-  @moduledoc "Sample A."
+defmodule FactsExtractor.Xref.Tracer do
+  @moduledoc false
 
-  def hello do
-    SampleB.hello()
+  def trace(event, env) do
+    with pid when is_pid(pid) <- :persistent_term.get({FactsExtractor.Xref, :collector}, nil),
+         true <- env.module != nil and is_atom(env.module),
+         {kind, meta, module, symbol} when is_atom(module) <- classify(event, env) do
+      send(pid, {:gamio_xref_event, event_map(kind, meta, module, symbol, env)})
+    end
+
+    :ok
+  end
+
+  defp event_map(kind, meta, module, symbol, env) do
+    %{
+      kind: kind,
+      from_unit: name(env.module),
+      to_unit: name(module),
+      to_symbol: symbol,
+      file: to_string(env.file),
+      line: line(meta) || env.line || 1
+    }
+  end
+
+  defp classify({:remote_function, meta, module, :behaviour_info, 1}, %{function: function})
+       when meta == [] or function == {:__info__, 1},
+       do: {"behaviour", meta, module, nil}
+
+  defp classify({:remote_function, meta, module, name, arity}, _env),
+    do: {"remote_call", meta, module, symbol(name, arity)}
+
+  defp classify({:imported_function, meta, module, name, arity}, _env),
+    do: {"remote_call", meta, module, symbol(name, arity)}
+
+  defp classify({:remote_macro, meta, module, name, arity}, _env),
+    do: {"macro", meta, module, symbol(name, arity)}
+
+  defp classify({:imported_macro, meta, module, name, arity}, _env),
+    do: {"macro", meta, module, symbol(name, arity)}
+
+  defp classify({:import, meta, module, _opts}, _env), do: {"import", meta, module, nil}
+  defp classify({:alias, meta, module, _as, _opts}, _env), do: {"alias", meta, module, nil}
+  defp classify({:require, meta, module, _opts}, _env), do: {"require", meta, module, nil}
+  defp classify({:struct_expansion, meta, module, _keys}, _env), do: {"struct", meta, module, nil}
+  defp classify(_event, _env), do: :ignore
+
+  defp symbol(name, arity), do: %{"name" => Atom.to_string(name), "arity" => arity}
+
+  defp name(module), do: module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
+
+  defp line(meta) do
+    if Keyword.keyword?(meta), do: Keyword.get(meta, :line), else: nil
   end
 end
 ```
 
-   The file still has seven lines and `hello/0` still starts at line 4 with
-   body line 5; no other fixture content changes.
-2. In `lib/gamio/commands/collect.ex`:
-   - add `"xref"` to the accepted phase names so the valid set is
-     `["source", "beam", "groups", "xref"]` and the default parsed list is
-     `["source", "beam", "groups", "xref"]`;
-   - change the invalid-phase message to XC2:
-     `Option --phases needs a comma-separated subset of source, beam,
-     groups, xref, got "VALUE".` with the received value substituted.
-3. In `lib/gamio/extract/elixir.ex`, change the `opts[:phases]` default
-   from `["source", "beam", "groups"]` to
-   `["source", "beam", "groups", "xref"]`. Change nothing else there.
-4. Update `test/gamio/commands/collect_test.exs`:
-   1. In the default single-project test
-      ("collect runs the built-in elixir extractor on a generated project
-      and stores the run"), keep every assertion and update the counts map
-      to exactly
-      `%{"phase" => 4, "edge_kind" => 7, "group" => 1, "group_edge" => 0,
-      "unit" => 6, "symbol" => 9, "edge" => 0, "unresolved" => 0}`; keep
-      "every source phase status is ok" (now four phases, all ok for a
-      compiled project).
-   2. In "collect stores an umbrella project's groups", update the
-      expected counts to
-      `%{"phase" => 4, "edge_kind" => 7, "group" => 2, "group_edge" => 1,
-      "unit" => 2, "symbol" => 2, "edge" => 2, "unresolved" => 0}`.
-   3. In "phases source records the other phases skipped and stores the
-      run", keep the existing assertions and add that the `xref` phase is
-      `"skipped"` with message `"not requested"`; keep the counts map
-      updated to include `"phase" => 4, "edge_kind" => 0, "edge" => 0`.
-   4. In "an unknown or duplicate phase fails naming the valid phases",
-      update the expected message to XC2 with `source, beam, groups, xref`
-      (the same test values `"xref"`, `"source,source"` and `""` stay).
-   5. In "dependency facts are excluded by default and recorded with
-      include-deps", when the test compares the whole counts map, add
-      `"phase" => 4, "edge_kind" => 7, "edge" => 0` to both the default and
-      include-deps maps (default keeps `"group" => 1, "unresolved" => 1,
-      "unit" => 6`; include-deps keeps `"group" => 2, "group_edge" => 1,
-      "unresolved" => 0, "unit" => 7, "symbol" => 10`). When it asserts
-      individual count keys, keep those assertions and add assertions that
-      `counts["phase"] == 4`, `counts["edge_kind"] == 7` and `counts["edge"]
-      == 0` for both calls.
-   6. Add this test:
+4. Create `priv/extractors/elixir/xref.ex` with exactly this content.
+   `collect/2` puts the current process in `:persistent_term` so the
+   tracer can find it, recompiles the target with the public `--tracer`
+   flag of `mix compile` (every argument a string; Mix turns the tracer
+   name into the module), and keeps only edges whose two ends are modules
+   compiled into the recorded groups under `Mix.Project.build_path/0`.
+   Paths are made relative to `File.cwd!()`, never to `--root`: on
+   macOS the compiler reports `/private/var/...` for a `/var/...` root.
+   `keep_recorded/2` runs after the beam phase: an edge whose end is not
+   a written unit becomes an `unresolved` record (XC4), so every stored
+   edge points at a stored unit.
 
 ```elixir
-  test "phases xref implies source and groups and stores the umbrella cycle edges" do
-    root = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(root) end)
-    ElixirProject.umbrella_project(root)
-    ElixirProject.track(root)
+defmodule FactsExtractor.Xref do
+  @moduledoc false
+
+  alias FactsExtractor.Facts
+
+  @kinds [
+    {"alias", false, "an alias of another module; an alias alone creates no dependency"},
+    {"behaviour", true, "a behaviour implemented by a module"},
+    {"import", true, "an imported module"},
+    {"macro", true, "a macro call from another module"},
+    {"remote_call", false, "a call to a function in another module"},
+    {"require", true, "a required module"},
+    {"struct", true, "a struct expansion of another module"}
+  ]
+
+  @collector {__MODULE__, :collector}
+  @compile_args ["--force", "--return-errors", "--tracer", "FactsExtractor.Xref.Tracer"]
+
+  def edge_kinds do
+    for {name, compile_time, meaning} <- @kinds do
+      %{
+        "record" => "edge_kind",
+        "name" => name,
+        "compile_time" => compile_time,
+        "meaning" => meaning
+      }
+    end
+  end
+
+  def collect(cwd, internal) do
+    :persistent_term.put(@collector, self())
+    result = Mix.Task.run("compile", @compile_args)
+    events = drain([])
+    :persistent_term.erase(@collector)
+
+    if compiled?(result) do
+      project = project_modules(internal)
+      {:ok, events |> Enum.flat_map(&edge(&1, cwd, project)) |> Facts.references()}
+    else
+      {:error, failure(result)}
+    end
+  end
+
+  def keep_recorded(edges, units) do
+    names = MapSet.new(units, & &1["name"])
+
+    {kept, dropped} =
+      Enum.split_with(edges, fn edge ->
+        MapSet.member?(names, edge["from_unit"]) and MapSet.member?(names, edge["to_unit"])
+      end)
+
+    {kept, Enum.map(dropped, &unresolved(&1, names))}
+  end
+
+  defp drain(events) do
+    receive do
+      {:gamio_xref_event, event} -> drain([event | events])
+    after
+      0 -> Enum.reverse(events)
+    end
+  end
+
+  defp compiled?(result) when result in [:ok, :noop], do: true
+  defp compiled?({status, _diagnostics}) when status in [:ok, :noop], do: true
+  defp compiled?(_result), do: false
+
+  defp failure({:error, diagnostics}) when is_list(diagnostics) do
+    "Recompiling the project failed: " <> Enum.map_join(diagnostics, "; ", &message/1) <> "."
+  end
+
+  defp failure(result), do: "Recompiling the project failed: " <> inspect(result) <> "."
+
+  defp message(%{message: text}), do: text |> IO.chardata_to_string() |> String.trim()
+  defp message(other), do: inspect(other)
+
+  defp edge(%{from_unit: same, to_unit: same}, _cwd, _project), do: []
+
+  defp edge(event, cwd, project) do
+    if MapSet.member?(project, event.from_unit) and MapSet.member?(project, event.to_unit) do
+      [
+        %{
+          "record" => "edge",
+          "kind" => event.kind,
+          "from_unit" => event.from_unit,
+          "from_symbol" => nil,
+          "to_unit" => event.to_unit,
+          "to_symbol" => event.to_symbol,
+          "file" => Path.relative_to(event.file, cwd),
+          "line" => event.line
+        }
+      ]
+    else
+      []
+    end
+  end
+
+  defp unresolved(edge, names) do
+    ref = if MapSet.member?(names, edge["to_unit"]), do: edge["from_unit"], else: edge["to_unit"]
+
+    %{
+      "record" => "unresolved",
+      "phase" => "xref",
+      "ref" => ref,
+      "reason" => "module not found in the recorded units",
+      "file" => edge["file"],
+      "line" => edge["line"]
+    }
+  end
+
+  defp project_modules(internal) do
+    build = Mix.Project.build_path()
+
+    internal["groups"]
+    |> Enum.flat_map(&Path.wildcard(Path.join([build, "lib", &1["name"], "ebin", "*.beam"])))
+    |> MapSet.new(&(&1 |> Path.basename(".beam") |> String.replace_prefix("Elixir.", "")))
+  end
+end
+```
+
+5. Replace the whole content of `priv/extractors/elixir/extractor.exs`
+   with the block below. Compared with 002 (its §6): the require list and
+   the alias gain `tracer.ex`/`xref.ex` and `Xref`; the source phase
+   also runs when only `xref` is requested (message XC5); `run_xref/4`
+   runs after source and before beam, so a fresh target gains beam facts
+   from the same compile; `xref_counts/4` fills the xref counts after
+   `Xref.keep_recorded/2`; `Facts.write/3` gets the two new lists.
+
+```elixir
+for file <- ["facts.ex", "groups.ex", "source.ex", "beam.ex", "tracer.ex", "xref.ex"] do
+  Code.require_file(file, __DIR__)
+end
+
+defmodule FactsExtractor.Main do
+  @moduledoc false
+
+  alias FactsExtractor.{Beam, Facts, Groups, Source, Xref}
+
+  def run(argv) do
+    args = parse_args(argv, %{})
+    cwd = File.cwd!()
+    requested = String.split(args["phases"], ",")
+
+    {groups_phase, internal, {groups, group_edges, groups_unresolved}} =
+      run_groups(cwd, requested, args["include-deps"] == "true")
+
+    {source_phase, source_units, symbols, source_unresolved} =
+      run_source(cwd, requested, internal)
+
+    {xref_phase, edge_kinds, traced} = run_xref(cwd, requested, internal, source_phase)
+    {beam_phase, units, beam_unresolved} = run_beam(cwd, requested, internal, source_units)
+    {edges, xref_unresolved} = Xref.keep_recorded(traced, units)
+
+    Facts.write(args["out"], Facts.header(args["root"], args["extractor-version"]), %{
+      "phases" => [
+        groups_phase,
+        source_phase,
+        xref_counts(xref_phase, edge_kinds, edges, xref_unresolved),
+        beam_phase
+      ],
+      "edge_kinds" => edge_kinds,
+      "groups" => groups,
+      "group_edges" => group_edges,
+      "units" => units,
+      "symbols" => symbols,
+      "edges" => edges,
+      "unresolved" => groups_unresolved ++ source_unresolved ++ xref_unresolved ++ beam_unresolved
+    })
+  end
+
+  defp parse_args(["--" <> key, value | rest], acc),
+    do: parse_args(rest, Map.put(acc, key, value))
+
+  defp parse_args([], acc), do: acc
+
+  defp run_groups(cwd, requested, include_deps) do
+    {internal, groups, edges, unresolved} = Groups.collect(cwd, include_deps)
+    message = if "groups" in requested, do: nil, else: "recorded to support the requested phases"
+
+    counts =
+      Facts.counts([
+        {"group", length(groups)},
+        {"group_edge", length(edges)},
+        {"unresolved", length(unresolved)}
+      ])
+
+    {Facts.phase("groups", "ok", message, counts), internal, {groups, edges, unresolved}}
+  rescue
+    error ->
+      {Facts.phase("groups", "failed", Exception.message(error), %{}), nil, {[], [], []}}
+  end
+
+  defp run_source(_cwd, _requested, nil) do
+    {Facts.phase("source", "skipped", "groups phase failed", %{}), [], [], []}
+  end
+
+  defp run_source(cwd, requested, internal) do
+    if "source" in requested or "xref" in requested do
+      {units, symbols, unresolved} = Source.collect(cwd, internal)
+
+      message =
+        if "source" in requested, do: nil, else: "recorded to support the requested phases"
+
+      counts =
+        Facts.counts([
+          {"unit", length(units)},
+          {"symbol", length(symbols)},
+          {"unresolved", length(unresolved)}
+        ])
+
+      {Facts.phase("source", "ok", message, counts), units, symbols, unresolved}
+    else
+      {Facts.phase("source", "skipped", "not requested", %{}), [], [], []}
+    end
+  rescue
+    error -> {Facts.phase("source", "failed", Exception.message(error), %{}), [], [], []}
+  end
+
+  defp run_xref(_cwd, _requested, nil, _source_phase) do
+    {Facts.phase("xref", "skipped", "groups phase failed", %{}), [], []}
+  end
+
+  defp run_xref(_cwd, _requested, _internal, %{"status" => "failed"}) do
+    {Facts.phase("xref", "skipped", "source phase failed", %{}), [], []}
+  end
+
+  defp run_xref(cwd, requested, internal, _source_phase) do
+    if "xref" in requested do
+      case Xref.collect(cwd, internal) do
+        {:ok, edges} ->
+          {Facts.phase("xref", "ok", "recompiled the project", %{}), Xref.edge_kinds(), edges}
+
+        {:error, message} ->
+          {Facts.phase("xref", "failed", message, %{}), [], []}
+      end
+    else
+      {Facts.phase("xref", "skipped", "not requested", %{}), [], []}
+    end
+  rescue
+    error -> {Facts.phase("xref", "failed", Exception.message(error), %{}), [], []}
+  end
+
+  defp xref_counts(%{"status" => "ok"} = phase, edge_kinds, edges, unresolved) do
+    counts =
+      Facts.counts([
+        {"edge_kind", length(edge_kinds)},
+        {"edge", length(edges)},
+        {"unresolved", length(unresolved)}
+      ])
+
+    %{phase | "counts" => counts}
+  end
+
+  defp xref_counts(phase, _edge_kinds, _edges, _unresolved), do: phase
+
+  defp run_beam(_cwd, _requested, nil, source_units) do
+    {Facts.phase("beam", "skipped", "groups phase failed", %{}), source_units, []}
+  end
+
+  defp run_beam(cwd, requested, internal, source_units) do
+    files = Beam.beam_files(internal)
+
+    cond do
+      "beam" not in requested ->
+        {Facts.phase("beam", "skipped", "not requested", %{}), source_units, []}
+
+      files == [] ->
+        {Facts.phase("beam", "skipped", "compiled files are missing", %{}), source_units, []}
+
+      true ->
+        {units, touched, unresolved} = Beam.collect(cwd, files, source_units)
+        counts = Facts.counts([{"unit", touched}, {"unresolved", length(unresolved)}])
+        {Facts.phase("beam", "ok", nil, counts), units, unresolved}
+    end
+  rescue
+    error -> {Facts.phase("beam", "failed", Exception.message(error), %{}), source_units, []}
+  end
+end
+
+FactsExtractor.Main.run(System.argv())
+```
+
+6. In `lib/gamio/extract/builtin_elixir.ex` make exactly these three
+   changes:
+   1. replace `  @default_phases ["source", "beam", "groups"]` with
+      `  @default_phases ["source", "beam", "groups", "xref"]`;
+   2. replace the `@files` line with:
+
+```elixir
+  @files [
+    "extractor.exs",
+    "facts.ex",
+    "groups.ex",
+    "source.ex",
+    "beam.ex",
+    "tracer.ex",
+    "xref.ex"
+  ]
+```
+
+   3. in the `@doc` of `run/3`, replace `(list of phase names, default all three)`
+      with `(list of phase names, default all four)`.
+
+**Red check:** Do.2 — before Do.3, six tests of
+`test/gamio/extract/builtin_elixir_test.exs` fail.
+**Validate:** `mix test test/gamio/extract/builtin_elixir_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict`
+**Expect:** exit 0; `14 tests, 0 failures`; Credo's last line reads
+`found no issues.` Do not run the full suite here: `collect_test.exs`
+fails until Step 3.
+**If it fails:** a message starting `The extractor for "elixir" (mix) exited with status`
+carries the whole Mix output: read it for the failing extractor file and
+line, and compare that file with its block in this step. An edge missing
+from the xref test: print `records_named(records, "edge")` in a scratch
+copy of the test and stop and report the actual list; do not invent a
+tracer event. An edge `file` that starts with `/` means `xref.ex` differs
+from Do.4. A golden difference only in an `exports` list (another
+toolchain): stop and report both lists. Any other golden difference:
+compare the file with the block in Do.1.5 first, then stop and report.
+
+### Step 3 — Collect integration: the xref phase in collect and help
+
+**Covers:** AC1, AC3 (collection side)
+
+**Files:**
+- edit `lib/gamio/commands/collect.ex` — the `@phases` line and `o8/1` only
+- edit `lib/gamio/api.ex` — the `phases` option of the `collect` entry in `commands/0`
+- edit `test/golden/help.json` — the same `phases` option
+- edit `test/support/elixir_project.ex` — the umbrella `apps/sample_a/lib/sample_a.ex` content
+- edit `test/gamio/commands/collect_test.exs` — four edits and one new test
+
+**Do:**
+1. Tests first.
+   1. In `test/support/elixir_project.ex`, inside `@umbrella_files`,
+      replace the value of `"apps/sample_a/lib/sample_a.ex"` with:
+
+```elixir
+    "apps/sample_a/lib/sample_a.ex" => ~S"""
+    defmodule SampleA do
+      @moduledoc "Sample A."
+
+      def hello do
+        SampleB.hello()
+      end
+    end
+    """,
+```
+
+      `SampleB` already calls `SampleA.hello()`, so the two apps now call
+      each other: one `remote_call` edge each way, both on line 5. The
+      file still has seven lines; `mix compile` prints a warning for
+      `SampleB.hello/0` (sample_a compiles first) and exits 0.
+   2. In `test/gamio/commands/collect_test.exs`, in the test
+      `"collect runs the built-in elixir extractor on a generated project and stores the run"`,
+      replace the `assert data["counts"] == %{...}` assertion and the
+      `Enum.map(source["phases"], ...)` assertion with:
+
+```elixir
+    assert data["counts"] == %{
+             "phase" => 4,
+             "edge_kind" => 7,
+             "group" => 1,
+             "group_edge" => 0,
+             "unit" => 6,
+             "symbol" => 9,
+             "edge" => 0,
+             "unresolved" => 0
+           }
+
+    [source] = data["sources"]
+    assert Enum.map(source["phases"], & &1["status"]) == ["ok", "ok", "ok", "ok"]
+```
+
+   3. In the test `"phases source records the other phases skipped and stores the run"`,
+      replace the `Map.new(source["phases"], ...)` assertion with:
+
+```elixir
+    assert Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}}) == %{
+             "groups" => {"ok", "recorded to support the requested phases"},
+             "source" => {"ok", nil},
+             "xref" => {"skipped", "not requested"},
+             "beam" => {"skipped", "not requested"}
+           }
+```
+
+   4. In the test `"an unknown or duplicate phase fails naming the valid phases"`,
+      replace the `for` line and the expected message so the loop reads
+      (`xref` is a valid phase now, so `bogus` takes its place):
+
+```elixir
+    for value <- ["bogus", "source,source", ""] do
+      assert call(root, %{"phases" => value}) ==
+               {:error,
+                ~s(Option --phases needs a comma-separated subset of source, beam, groups, xref, got "#{value}".)}
+    end
+```
+
+   5. Add this test at the end of the module (before its final `end`):
+
+```elixir
+
+  test "phases xref implies source and groups and stores the umbrella's cross-app edges" do
+    root = generated(:umbrella_project, false)
 
     assert {:ok, %{data: data}} = call(root, %{"phases" => "xref"})
+
     assert data["counts"] == %{
              "phase" => 4,
              "edge_kind" => 7,
@@ -689,55 +1159,57 @@ end
              "unresolved" => 0
            }
 
-    phases = hd(data["sources"])["phases"] |> Map.new(&{&1["name"], &1})
-    assert phases["xref"]["status"] == "ok"
-    assert phases["xref"]["message"] == "recompiled the project"
-    assert phases["source"]["status"] == "ok"
-    assert phases["source"]["message"] == "recorded to support the requested phases"
-    assert phases["groups"]["status"] == "ok"
-    assert phases["groups"]["message"] == "recorded to support the requested phases"
-    assert phases["beam"]["status"] == "skipped"
-    assert phases["beam"]["message"] == "not requested"
+    [source] = data["sources"]
+
+    assert Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}}) == %{
+             "groups" => {"ok", "recorded to support the requested phases"},
+             "source" => {"ok", "recorded to support the requested phases"},
+             "xref" => {"ok", "recompiled the project"},
+             "beam" => {"skipped", "not requested"}
+           }
   end
 ```
 
-      This test assumes the existing `call/2` helper in `CollectTest` accepts
-      `(root, opts)`; use the file's existing call shape and pass
-      `%{"phases" => "xref"}` through its options argument.
-5. In `test/gamio/extract/elixir_test.exs`, in the test that calls
-   `Gamio.Extract.Elixir.run(root, out)` with no `phases:` option, update
-   its phase assertions so all four phases are `"ok"` and the xref phase
-   message is `"recompiled the project"`; if the test asserted exact phase
-   count or names, include `"xref"`. Do not change its other assertions.
-6. Regenerate `test/golden/elixir_single.jsonl` through a scratch probe
-   test, never by hand: create
-   `test/gamio/extract/golden_probe_test.exs` with module
-   `Gamio.Extract.GoldenProbeTest` (`use ExUnit.Case`) that generates
-   `single_project` in a tmp root, calls `ElixirProject.compile_project`,
-   runs `Gamio.Extract.Elixir.run(root, out)` with default options, decodes
-   each line, applies the existing `normalize/1` rules (header `root`
-   `"/fixture/root"`, toolchain `%{"elixir" => "0.0.0", "otp" => "0"}`,
-   `created_at` `"2000-01-01T00:00:00Z"`), encodes each map with
-   `Jason.encode!/1`, joins with `"\n"` plus trailing `"\n"`, and writes it
-   to `Path.expand("test/golden/elixir_single.jsonl")`. In the probe test
-   assert the decoded golden has four phase records named `beam`, `groups`,
-   `source`, `xref`; seven `edge_kind` records; six `unit` records; nine
-   `symbol` records; zero `edge` records; zero `unresolved` records. Run
-   `mix test test/gamio/extract/golden_probe_test.exs` once, then delete
-   the probe file.
-7. Format every edited file.
+   6. Change no other test. The umbrella test
+      `"collect stores an umbrella project's groups"` keeps its four
+      assertions; the dependency test keeps its counts (the path
+      dependency calls nothing in the project).
+2. In `test/golden/help.json`, in the `collect` object, replace
+   `"default": "source,beam,groups"` with
+   `"default": "source,beam,groups,xref"` (the `phases` option; nothing
+   else changes).
+3. Run `mix test test/gamio/commands/collect_test.exs test/gamio/interface/cli_test.exs`;
+   the edited and new collect tests and the help golden test fail. That
+   is the red check.
+4. In `lib/gamio/commands/collect.ex`:
+   1. replace `  @phases ["source", "beam", "groups"]` with
+      `  @phases ["source", "beam", "groups", "xref"]`;
+   2. replace the whole `o8/1` function with (message XC2):
 
-**Red check:** before Do.2–Do.3, the updated collect/extractor tests fail
-on the old three-phase default and missing xref validation.
-**Validate:** `mix test test/gamio/commands/collect_test.exs test/gamio/extract/elixir_test.exs test/support/elixir_project_test.exs`
-**Expect:** exit 0, `0 failures`.
-**If it fails:** if the umbrella edge count is not 2, print the decoded
-`edge` records for the fixture and check `sample_a` line 5 (
-`SampleB.hello()`) and `sample_b` line 5 (`SampleA.hello()`) are both
-traced as `remote_call` between units `SampleA` and `SampleB`; stop and
-report the actual edges if another project edge appears. If a count map
-differs in `phase` or `edge_kind`, the launcher default was not updated or
-the xref phase was not counted; recheck Do.2 and Do.3.
+```elixir
+  defp o8(value) do
+    ~s(Option --phases needs a comma-separated subset of source, beam, groups, xref, got "#{value}".)
+  end
+```
+
+5. In `lib/gamio/api.ex`, in the `collect` entry of `commands/0`, the
+   `option(` call whose first argument is `"phases"` spans several lines;
+   replace its line `"source,beam,groups",` with `"source,beam,groups,xref",`
+   (same indentation). `grep -n '"source,beam,groups",' lib/gamio/api.ex`
+   must print exactly one line before the edit and none after it; if not,
+   stop and report the entry.
+6. Run `mix format` on the three edited `.ex`/`.exs` files.
+
+**Red check:** Do.3 — before Do.4, the edited and new collect tests and
+the help golden test fail.
+**Validate:** `mix format --check-formatted && mix compile --warnings-as-errors && mix test && mix credo --strict`
+**Expect:** exit 0; `mix test` reports `0 failures`; Credo's last line
+reads `found no issues.` This is the last step of PR 1.
+**If it fails:** an umbrella `edge` count other than 2: check Do.1.1
+(`sample_a.ex` line 5 is `SampleB.hello()`), then stop and report the
+decoded `edge` records. A help golden mismatch: compare the `collect`
+entry of `commands/0` with `help.json` option by option. A `phase`
+count of 3: Step 2's `extractor.exs` is not in place.
 
 ### Step 4 — Pure DSM and degree centrality
 
@@ -786,6 +1258,13 @@ defmodule Gamio.DSMTest do
            ) == %{order: ["A", "B", "C", "D"], groups: [["A", "B"], ["C", "D"]]}
   end
 
+  test "triangularize/2 orders the members of a cycle by in-group out-degree minus in-degree" do
+    assert DSM.triangularize(
+             ["A", "B", "C"],
+             [{"A", "B"}, {"B", "A"}, {"B", "C"}, {"C", "A"}]
+           ) == %{order: ["A", "C", "B"], groups: [["A", "B", "C"]]}
+  end
+
   test "triangularize/2 handles an empty graph" do
     assert DSM.triangularize([], []) == %{order: [], groups: []}
   end
@@ -826,45 +1305,198 @@ end
 
 2. Run `mix test test/gamio/domain/dsm_test.exs test/gamio/domain/centrality_test.exs`;
    both fail with an undefined-module error. That is the red check.
-3. Create `lib/gamio/domain/dsm.ex` with module `Gamio.DSM`,
-   `@moduledoc`, one public function with `@doc` and `@spec`:
-   `triangularize(vertices, edges)` returning
-   `%{order: [String.t()], groups: [[String.t()]]}`. Include these two
-   `iex>` examples in the `@doc` exactly, because they run as doctests:
+3. Create `lib/gamio/domain/dsm.ex` with exactly this code (Tarjan's
+   strongly connected components, then Kahn's order over the
+   condensation; inside a cyclic group, members are ordered by in-group
+   out-degree minus in-group in-degree, smallest first, then by name, so
+   the modules the others depend on come first):
 
 ```elixir
-    iex> Gamio.DSM.triangularize(["A", "B", "C"], [{"A", "B"}, {"B", "C"}])
-    %{order: ["C", "B", "A"], groups: []}
+defmodule Gamio.DSM do
+  @moduledoc """
+  DSM triangularization of a directed graph whose vertices are strings.
 
-    iex> Gamio.DSM.triangularize(["B", "A"], [{"A", "B"}, {"B", "A"}, {"A", "A"}])
-    %{order: ["A", "B"], groups: [["A", "B"]]}
+  An edge `{from, to}` means `from` depends on `to`. The result orders
+  dependencies before their dependents and lists the cyclic groups. It is
+  a pure function: the same graph, in any input order, gives the same
+  result.
+  """
+
+  @doc """
+  Orders `vertices` so that dependencies come before dependents, and
+  returns every strongly connected component with more than one member as
+  a sorted list in `groups` (sorted by first member).
+
+  Self-edges, duplicate edges and edges to unknown vertices are ignored.
+  Inside a cyclic group, `order` lists the members by in-group out-degree
+  minus in-group in-degree (smallest first), then by name.
+
+  ## Examples
+
+      iex> Gamio.DSM.triangularize(["A", "B", "C"], [{"A", "B"}, {"B", "C"}])
+      %{order: ["C", "B", "A"], groups: []}
+
+      iex> Gamio.DSM.triangularize(["B", "A"], [{"A", "B"}, {"B", "A"}, {"A", "A"}])
+      %{order: ["A", "B"], groups: [["A", "B"]]}
+  """
+  @spec triangularize([String.t()], [{String.t(), String.t()}]) ::
+          %{order: [String.t()], groups: [[String.t()]]}
+  def triangularize(vertices, edges) do
+    vertices = vertices |> Enum.uniq() |> Enum.sort()
+    known = MapSet.new(vertices)
+
+    edges =
+      edges
+      |> Enum.filter(fn {from, to} ->
+        from != to and MapSet.member?(known, from) and MapSet.member?(known, to)
+      end)
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    components =
+      vertices
+      |> strong_components(adjacency(vertices, edges))
+      |> Enum.map(&Enum.sort/1)
+      |> Enum.sort()
+
+    groups = Enum.filter(components, &match?([_, _ | _], &1))
+    order = components |> condensation_order(edges) |> Enum.flat_map(&layer(&1, edges))
+    %{order: order, groups: groups}
+  end
+
+  defp adjacency(vertices, edges) do
+    empty = Map.new(vertices, &{&1, []})
+
+    edges
+    |> Enum.reduce(empty, fn {from, to}, acc -> Map.update!(acc, from, &[to | &1]) end)
+    |> Map.new(fn {vertex, targets} -> {vertex, Enum.sort(targets)} end)
+  end
+
+  defp strong_components(vertices, adjacency) do
+    state = %{
+      index: 0,
+      indices: %{},
+      lowlinks: %{},
+      stack: [],
+      on_stack: MapSet.new(),
+      components: []
+    }
+
+    vertices
+    |> Enum.reduce(state, fn vertex, acc ->
+      if Map.has_key?(acc.indices, vertex), do: acc, else: connect(vertex, adjacency, acc)
+    end)
+    |> Map.fetch!(:components)
+  end
+
+  defp connect(vertex, adjacency, state) do
+    state = %{
+      state
+      | index: state.index + 1,
+        indices: Map.put(state.indices, vertex, state.index),
+        lowlinks: Map.put(state.lowlinks, vertex, state.index),
+        stack: [vertex | state.stack],
+        on_stack: MapSet.put(state.on_stack, vertex)
+    }
+
+    state = Enum.reduce(Map.fetch!(adjacency, vertex), state, &visit(vertex, &1, adjacency, &2))
+
+    if Map.fetch!(state.lowlinks, vertex) == Map.fetch!(state.indices, vertex) do
+      pop_component(vertex, state, [])
+    else
+      state
+    end
+  end
+
+  defp visit(vertex, next, adjacency, state) do
+    cond do
+      not Map.has_key?(state.indices, next) ->
+        state = connect(next, adjacency, state)
+        lower(state, vertex, Map.fetch!(state.lowlinks, next))
+
+      MapSet.member?(state.on_stack, next) ->
+        lower(state, vertex, Map.fetch!(state.indices, next))
+
+      true ->
+        state
+    end
+  end
+
+  defp lower(state, vertex, value) do
+    %{state | lowlinks: Map.update!(state.lowlinks, vertex, &min(&1, value))}
+  end
+
+  defp pop_component(root, %{stack: [top | rest]} = state, members) do
+    state = %{state | stack: rest, on_stack: MapSet.delete(state.on_stack, top)}
+
+    if top == root do
+      %{state | components: [[top | members] | state.components]}
+    else
+      pop_component(root, state, [top | members])
+    end
+  end
+
+  defp condensation_order(components, edges) do
+    owner = for component <- components, member <- component, into: %{}, do: {member, component}
+
+    dependencies =
+      edges
+      |> Enum.map(fn {from, to} -> {Map.fetch!(owner, from), Map.fetch!(owner, to)} end)
+      |> Enum.reject(fn {from, to} -> from == to end)
+      |> Enum.uniq()
+
+    remaining =
+      Map.new(components, fn component ->
+        {component, Enum.count(dependencies, fn {from, _to} -> from == component end)}
+      end)
+
+    dependents = Enum.group_by(dependencies, fn {_from, to} -> to end, fn {from, _to} -> from end)
+    ready = for {component, 0} <- remaining, do: component
+    kahn(Enum.sort(ready), remaining, dependents, [])
+  end
+
+  defp kahn([], _remaining, _dependents, done), do: Enum.reverse(done)
+
+  defp kahn([next | ready], remaining, dependents, done) do
+    {ready, remaining} =
+      dependents
+      |> Map.get(next, [])
+      |> Enum.reduce({ready, remaining}, &release/2)
+
+    kahn(Enum.sort(ready), remaining, dependents, [next | done])
+  end
+
+  defp release(dependent, {ready, remaining}) do
+    remaining = Map.update!(remaining, dependent, &(&1 - 1))
+
+    if Map.fetch!(remaining, dependent) == 0 do
+      {[dependent | ready], remaining}
+    else
+      {ready, remaining}
+    end
+  end
+
+  defp layer([_single] = component, _edges), do: component
+
+  defp layer(component, edges) do
+    members = MapSet.new(component)
+
+    inner =
+      Enum.filter(edges, fn {from, to} ->
+        MapSet.member?(members, from) and MapSet.member?(members, to)
+      end)
+
+    Enum.sort_by(component, fn member ->
+      out_degree = Enum.count(inner, fn {from, _to} -> from == member end)
+      in_degree = Enum.count(inner, fn {_from, to} -> to == member end)
+      {out_degree - in_degree, member}
+    end)
+  end
+end
 ```
 
-   Numbered behaviour:
-   1. `vertices` is uniqed and sorted ascending. Keep an edge from `edges`
-      only when both endpoints are in the vertex set and `from != to`;
-      uniq and sort the remaining edges as `{from, to}`.
-   2. Compute strongly connected components with Tarjan's algorithm over
-      the adjacency map from each vertex to its sorted out-neighbors
-      (`from -> to` edges). Visit vertices in sorted order and each
-      adjacency list in sorted order. Sort each component's members
-      ascending.
-   3. `groups` is every component with more than one member, sorted by
-      `List.first/1`; keep the same component list for ordering.
-   4. Build the condensation DAG: each sorted component is one node,
-      ordered by its first member; for every edge whose endpoints are in
-      different components add a directed dependency from the from
-      component to the to component (uniq and sort). Compute each
-      component's remaining out-degree (distinct dependency components).
-   5. Kahn's loop over the condensation: repeatedly choose, among
-      components with remaining out-degree zero, the component with the
-      lexicographically smallest first member; append its sorted members
-      to `order`; for every component that depends on it decrement that
-      component's remaining out-degree and add it to the ready set when it
-      reaches zero. Stop when every component is appended.
-   6. Return `%{order: order, groups: groups}`. No input map/list is
-      mutated; repeated calls with different input orders return equal
-      maps.
+   Copy it as written; it is the decision this step carries. Run
+   `mix format` on it.
 4. Create `lib/gamio/domain/centrality.ex` with module `Gamio.Centrality`,
    `@moduledoc`, one public function with `@doc` and `@spec`:
    `degree_centrality(vertices, edges)` returning
@@ -889,12 +1521,12 @@ end
 
 **Red check:** before Do.3 and Do.4, both test files fail with an
 undefined-module error.
-**Validate:** `mix test test/gamio/domain/dsm_test.exs test/gamio/domain/centrality_test.exs`
-**Expect:** exit 0, `0 failures` (the doctests and the listed tests pass).
-**If it fails:** if a doctest map differs only in `order`, the condensation
-tie-break or the `from -> to` dependency direction is reversed: an edge
-`from -> to` means `from` depends on `to`, so `to` must appear before
-`from` in `order`. Do not change the doctest expectations.
+**Validate:** `mix test test/gamio/domain/dsm_test.exs test/gamio/domain/centrality_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures` (the doctests and the listed tests pass).
+**If it fails:** `Gamio.DSM` is given as exact code: compare the file with
+Do.3 line by line before anything else. For `Gamio.Centrality`, an edge
+`from -> to` adds 1 to `out_degree` of `from` and 1 to `in_degree` of
+`to`. Do not change the doctest expectations.
 
 ### Step 5 — Analysis behaviour and finding builder
 
@@ -951,7 +1583,7 @@ defmodule Gamio.Analysis.FindingTest do
     assert finding["severity"] == "medium"
     assert finding["title"] == "A title"
     assert finding["subject"] == "A subject"
-    assert finding["metrics"] == %{"count" => 2}
+    assert finding["metrics"] == %{"count" => 2, "evidence_total" => 3}
     assert finding["rationale"] == "A rationale."
 
     assert finding["evidence"] == [
@@ -959,6 +1591,16 @@ defmodule Gamio.Analysis.FindingTest do
              %{"file" => "a.ex", "line" => nil},
              %{"file" => "b.ex", "line" => 2}
            ]
+  end
+
+  test "new/7 keeps the first 20 evidence entries and counts them all" do
+    evidence = for line <- 25..1//-1, do: %{"file" => "a.ex", "line" => line}
+    finding = Finding.new("id", "low", "Title", "Subject", %{}, evidence, "Reason")
+
+    assert length(finding["evidence"]) == 20
+    assert hd(finding["evidence"]) == %{"file" => "a.ex", "line" => 1}
+    assert List.last(finding["evidence"]) == %{"file" => "a.ex", "line" => 20}
+    assert finding["metrics"] == %{"evidence_total" => 25}
   end
 
   test "new/7 rejects an unknown severity naming the value" do
@@ -981,7 +1623,11 @@ end
      metadata maps as produced by `Gamio.Analysis.Params`);
    - `@callback languages() :: [String.t()]` — a list of language ids or
      `["*"]`;
-   - `@callback run(run_data(), map()) :: {:ok, [finding()]} | {:error, String.t()}`.
+   - `@callback run(run_data(), map()) :: {:ok, [finding()]} | {:error, String.t()}`
+     — returns every finding in the analysis's deterministic order. An
+     analysis accepts the `"limit"` key in its parameters but never
+     applies it: `gamio analyze` applies the limit and reports `total`
+     and `truncated` (Step 15). Write this in the callback's `@doc`.
 4. Create `lib/gamio/analysis/finding.ex` defining `Gamio.Analysis.Finding`
    with `@moduledoc` and one public function:
    `@spec new(String.t(), String.t(), String.t(), String.t(), map(),
@@ -993,17 +1639,23 @@ end
       `%{"file" => file, "line" => Map.get(entry, "line")}`; uniq the list;
       sort by `{file, line_sort}` where `line_sort` is `{0, line}` for an
       integer line and `{1, 0}` when the line is `nil` or any other term.
-   3. Return a map with exactly the string keys `"id"`, `"severity"`,
-      `"title"`, `"subject"`, `"metrics"`, `"evidence"` (the sorted list)
-      and `"rationale"`, holding the seven arguments in that order.
+   3. `evidence_total` is the length of that sorted list; the kept
+      evidence is its first 20 entries (`Enum.take(sorted, 20)`); the
+      returned metrics are `Map.put(metrics, "evidence_total",
+      evidence_total)`.
+   4. Return a map with exactly the string keys `"id"`, `"severity"`,
+      `"title"`, `"subject"`, `"metrics"` (with `"evidence_total"`),
+      `"evidence"` (the kept list) and `"rationale"`, holding the seven
+      arguments in that order.
 
 **Red check:** before Do.3 and Do.4, both test files fail with undefined
 modules.
-**Validate:** `mix test test/gamio/analysis/analysis_test.exs test/gamio/analysis/finding_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/analysis_test.exs test/gamio/analysis/finding_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures`.
 **If it fails:** `behaviour_info/1` returning a different order means the
 test's `Enum.sort` is missing; do not change the callback list. An evidence
-order difference means the line sort put `nil` first instead of last.
+order difference means the line sort put `nil` first instead of last. A
+missing `"evidence_total"` means rule 3 put it on the wrong map.
 
 ### Step 6 — Shared analysis parameter decoding and validation
 
@@ -1034,8 +1686,9 @@ defmodule Gamio.Analysis.ParamsTest do
   test "validate_keys/3 names the first unknown parameter in sorted order" do
     assert Params.validate_keys(%{"scope" => "Shop"}, "a.id", ["scope", "limit"]) == :ok
 
-    assert Params.validate_keys(%{"zeta" => 1, "alpha" => 2}, "a.id", ["scope"]) ==
-             {:error, ~s{Unknown parameter "alpha" for analysis "a.id".}}
+    assert Params.validate_keys(%{"zeta" => 1, "alpha" => 2}, "a.id", ["scope", "limit"]) ==
+             {:error,
+              ~s{Unknown parameter "alpha" for analysis "a.id". Valid parameters: scope, limit.}}
   end
 
   test "scope/2 defaults to nil and requires a non-empty string" do
@@ -1164,9 +1817,10 @@ end
      `{:error, "Option --params needs a JSON object."}`.
    - `validate_keys(params, analysis_id, allowed)` returning
      `:ok | {:error, String.t()}`: sort the keys of `params`; the first key
-     not in `allowed` returns
-     `{:error, "Unknown parameter \"#{key}\" for analysis \"#{analysis_id}\"."}`;
-     when every key is in `allowed` return `:ok`.
+     not in `allowed` returns PA11:
+     `{:error, "Unknown parameter \"#{key}\" for analysis \"#{analysis_id}\". Valid parameters: #{Enum.join(allowed, ", ")}."}`
+     (`allowed` joined in the order given, not sorted); when every key is
+     in `allowed` return `:ok`.
    - `scope(params, analysis_id)` returning `{:ok, nil | String.t()} | {:error, String.t()}`:
      absent key → `{:ok, nil}`; a non-empty binary → `{:ok, value}`; every
      other value → PA2 with the analysis id.
@@ -1222,10 +1876,10 @@ end
    in it calls `Jason`.
 
 **Red check:** before Do.3, the test file fails with an undefined module.
-**Validate:** `mix test test/gamio/analysis/params_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/params_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures`.
 **If it fails:** a message mismatch means one of PA1–PA11 has a different
-word order or punctuation; copy the exact text from §2.5. If
+word order or punctuation; copy the exact text from §2.6. If
 `in_scope?("Food", "Foo")` returns true, the prefix comparison omitted the
 dot.
 
@@ -1318,8 +1972,8 @@ end
 ```
 
 **Red check:** before Do.3, the test fails with an undefined module.
-**Validate:** `mix test test/support/analysis_data_test.exs`
-**Expect:** exit 0, `1 test, 0 failures`.
+**Validate:** `mix test test/support/analysis_data_test.exs && mix format --check-formatted && mix compile --warnings-as-errors && mix test && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; the full suite reports `0 failures`. This is the last step of PR 2; exit 0, `1 test, 0 failures`.
 **If it fails:** compare the requested key against the map above; a missing
 `"language"` key or a different count is a transcription error.
 
@@ -1358,17 +2012,17 @@ defmodule Gamio.Analysis.SizeLargestModulesTest do
              "severity" => "high",
              "title" => "Large module",
              "subject" => "Shop.Accounts",
-             "metrics" => %{"loc" => 520, "symbols" => 2},
+             "metrics" => %{"loc" => 520, "symbols" => 2, "evidence_total" => 1},
              "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 1}],
              "rationale" => "Ranked by lines of code; 520 lines across 2 symbols."
            }
 
     second = Enum.at(findings, 1)
     assert second["severity"] == "medium"
-    assert second["metrics"] == %{"loc" => 210, "symbols" => 2}
+    assert second["metrics"] == %{"loc" => 210, "symbols" => 2, "evidence_total" => 1}
   end
 
-  test "scope matches the namespace boundary and limit truncates" do
+  test "scope matches the namespace boundary and the limit key is accepted but not applied" do
     assert {:ok, findings} =
              SizeLargestModules.run(AnalysisData.sample(), %{"scope" => "Shop.Accounts"})
 
@@ -1378,17 +2032,14 @@ defmodule Gamio.Analysis.SizeLargestModulesTest do
     assert SizeLargestModules.run(AnalysisData.sample(), %{"scope" => "Shop.Acc"}) ==
              {:ok, []}
 
-    assert {:ok, [only]} = SizeLargestModules.run(AnalysisData.sample(), %{"limit" => 1})
-    assert only["subject"] == "Shop.Accounts"
+    assert {:ok, all} = SizeLargestModules.run(AnalysisData.sample(), %{"limit" => 1})
+    assert length(all) == 4
   end
 
-  test "invalid parameters are refused with exact messages" do
-    assert SizeLargestModules.run(AnalysisData.sample(), %{"limit" => 0}) ==
-             {:error,
-              ~s{Analysis "size.largest_modules" parameter "limit" needs a positive integer no larger than 1000.}}
-
+  test "an unknown parameter is refused naming the valid parameters" do
     assert SizeLargestModules.run(AnalysisData.sample(), %{"nope" => 1}) ==
-             {:error, ~s{Unknown parameter "nope" for analysis "size.largest_modules".}}
+             {:error,
+              ~s{Unknown parameter "nope" for analysis "size.largest_modules". Valid parameters: scope, limit.}}
   end
 
   test "catalog metadata declares the question, parameters and languages" do
@@ -1427,7 +2078,8 @@ defmodule Gamio.Analysis.ComplexityHotspotsTest do
                "complexity" => 12,
                "loc" => 17,
                "line_start" => 4,
-               "line_end" => 20
+               "line_end" => 20,
+               "evidence_total" => 1
              },
              "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 4}],
              "rationale" => "Cyclomatic complexity 12; 17 lines from line 4 to line 20."
@@ -1437,17 +2089,19 @@ defmodule Gamio.Analysis.ComplexityHotspotsTest do
     assert Enum.at(findings, 2)["severity"] == "low"
   end
 
-  test "scope, limit and invalid parameters are enforced" do
+  test "scope, the complexity floor and invalid parameters are enforced" do
+    # Shop.Billing.unused/0 has complexity 1, below the floor of 2.
     assert {:ok, findings} =
              ComplexityHotspots.run(AnalysisData.sample(), %{"scope" => "Shop.Billing"})
 
     assert Enum.map(findings, & &1["subject"]) == ["Shop.Billing.charge/2"]
 
-    assert {:ok, one} = ComplexityHotspots.run(AnalysisData.sample(), %{"limit" => 1})
-    assert length(one) == 1
+    assert {:ok, all} = ComplexityHotspots.run(AnalysisData.sample(), %{"limit" => 1})
+    assert length(all) == 3
 
     assert ComplexityHotspots.run(AnalysisData.sample(), %{"nope" => 1}) ==
-             {:error, ~s{Unknown parameter "nope" for analysis "complexity.hotspots".}}
+             {:error,
+              ~s{Unknown parameter "nope" for analysis "complexity.hotspots". Valid parameters: scope, limit.}}
   end
 
   test "catalog metadata declares the question, parameters and languages" do
@@ -1470,10 +2124,10 @@ end
      `%{"question" => "Where is the bulk of the code?", "parameters" =>
      [Params.scope_meta(), Params.limit_meta(10)]}`.
    - `run/2`: validate keys `["scope", "limit"]`; `scope` via
-     `Params.scope/2`; `limit` via `Params.limit/3` with default 10. Count
-     symbols per unit from `data["symbols"]` (`"unit"` key); keep units
-     whose `"name"` is `Params.in_scope?(name, scope)`; sort by
-     `{-loc, name}`; take `limit`. Build one finding per unit:
+     `Params.scope/2`; do not parse or apply `limit` (the command does).
+     Count symbols per unit from `data["symbols"]` (`"unit"` key); keep
+     units whose `"name"` is `Params.in_scope?(name, scope)`; sort by
+     `{-loc, name}`. Build one finding per unit:
      id `"size.largest_modules:" <> name`, title `"Large module"`,
      subject `name`, metrics `%{"loc" => loc, "symbols" => symbol_count}`,
      evidence `[%{"file" => file, "line" => unit["line"]}]` when
@@ -1489,11 +2143,12 @@ end
      `["*"]`; `describe/0` returns
      `%{"question" => "Which functions are the most complex?",
      "parameters" => [Params.scope_meta(), Params.limit_meta(10)]}`.
-   - `run/2`: validate keys `["scope", "limit"]`; parse scope and limit
-     (default 10). Keep symbols whose `"complexity"` is an integer and
-     whose `"unit"` is `Params.in_scope?(unit, scope)`. Sort by
-     `{-complexity, -loc, unit, name, arity_or_minus_one, kind}`. Take
-     `limit`. Label each symbol `"#{unit}.#{name}/#{arity}"` when
+   - `run/2`: validate keys `["scope", "limit"]`; parse scope; do not
+     parse or apply `limit`. Keep symbols whose `"complexity"` is an
+     integer greater than or equal to 2 (a function with complexity 1 has
+     no branch and is never a hotspot) and whose `"unit"` is
+     `Params.in_scope?(unit, scope)`. Sort by
+     `{-complexity, -loc, unit, name, arity_or_minus_one, kind}`. Label each symbol `"#{unit}.#{name}/#{arity}"` when
      `arity` is an integer, else `"#{unit}.#{name}"`. Build findings with
      id `"complexity.hotspots:" <> label`, title `"Complex function"`,
      subject `label`, metrics `%{"complexity" => complexity, "loc" => loc,
@@ -1506,8 +2161,8 @@ end
 
 **Red check:** before Do.3 and Do.4, both test files fail with undefined
 modules.
-**Validate:** `mix test test/gamio/analysis/size_largest_modules_test.exs test/gamio/analysis/complexity_hotspots_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/size_largest_modules_test.exs test/gamio/analysis/complexity_hotspots_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures`.
 **If it fails:** a second-place order difference means the tie-breaker
 inside the sort key is missing; the sort keys in Do.3 and Do.4 are exact.
 A finding key mismatch means a `Finding.new/7` argument was reordered;
@@ -1548,7 +2203,12 @@ defmodule Gamio.Analysis.CouplingHubsTest do
              "severity" => "low",
              "title" => "Hub module",
              "subject" => "Shop.Accounts",
-             "metrics" => %{"in_degree" => 1, "out_degree" => 2, "degree" => 3},
+             "metrics" => %{
+               "in_degree" => 1,
+               "out_degree" => 2,
+               "degree" => 3,
+               "evidence_total" => 4
+             },
              "evidence" => [
                %{"file" => "lib/shop/accounts.ex", "line" => 8},
                %{"file" => "lib/shop/accounts.ex", "line" => 9},
@@ -1569,13 +2229,23 @@ defmodule Gamio.Analysis.CouplingHubsTest do
              "Shop.Ledger"
            ]
 
-    assert hd(findings)["metrics"] == %{"in_degree" => 1, "out_degree" => 1, "degree" => 2}
+    assert hd(findings)["metrics"] == %{
+             "in_degree" => 1,
+             "out_degree" => 1,
+             "degree" => 2,
+             "evidence_total" => 2
+           }
 
     assert {:ok, [only]} =
              CouplingHubs.run(AnalysisData.sample(), %{"scope" => "Shop.Billing"})
 
     assert only["subject"] == "Shop.Billing"
-    assert only["metrics"] == %{"in_degree" => 1, "out_degree" => 2, "degree" => 3}
+    assert only["metrics"] == %{
+             "in_degree" => 1,
+             "out_degree" => 2,
+             "degree" => 3,
+             "evidence_total" => 4
+           }
   end
 
   test "invalid parameters are refused with exact messages" do
@@ -1584,7 +2254,8 @@ defmodule Gamio.Analysis.CouplingHubsTest do
               ~s{Unknown edge kind "bogus" for analysis "coupling.hubs". Declared edge kinds: macro, remote_call.}}
 
     assert CouplingHubs.run(AnalysisData.sample(), %{"nope" => 1}) ==
-             {:error, ~s{Unknown parameter "nope" for analysis "coupling.hubs".}}
+             {:error,
+              ~s{Unknown parameter "nope" for analysis "coupling.hubs". Valid parameters: scope, edge_kinds, limit.}}
   end
 
   test "catalog metadata declares the question, parameters and languages" do
@@ -1604,7 +2275,7 @@ defmodule Gamio.Analysis.CouplingCyclesTest do
   alias Gamio.Analysis.CouplingCycles
   alias Gamio.Test.AnalysisData
 
-  test "lists each cyclic group with members, suggested layering and closing edge evidence" do
+  test "lists each cyclic group with members, suggested layering, break edges and edge evidence" do
     assert {:ok, findings} = CouplingCycles.run(AnalysisData.sample(), %{})
 
     assert findings == [
@@ -1616,7 +2287,18 @@ defmodule Gamio.Analysis.CouplingCyclesTest do
                "metrics" => %{
                  "size" => 2,
                  "members" => ["Shop.Accounts", "Shop.Billing"],
-                 "layering" => ["Shop.Accounts", "Shop.Billing"]
+                 "layering" => ["Shop.Accounts", "Shop.Billing"],
+                 "break_edges" => [
+                   %{
+                     "from" => "Shop.Accounts",
+                     "to" => "Shop.Billing",
+                     "kind" => "remote_call",
+                     "file" => "lib/shop/accounts.ex",
+                     "line" => 8
+                   }
+                 ],
+                 "break_edges_total" => 1,
+                 "evidence_total" => 3
                },
                "evidence" => [
                  %{"file" => "lib/shop/accounts.ex", "line" => 8},
@@ -1624,7 +2306,7 @@ defmodule Gamio.Analysis.CouplingCyclesTest do
                  %{"file" => "lib/shop/billing.ex", "line" => 7}
                ],
                "rationale" =>
-                 "These 2 modules form a cycle. Suggested layering (dependencies first): Shop.Accounts, Shop.Billing; remove the references from an earlier module to a later one."
+                 "These 2 modules form a cycle. Suggested layering (dependencies first): Shop.Accounts, Shop.Billing. Removing the 1 reference(s) in break_edges, each from an earlier module to a later one, breaks the cycle."
              }
            ]
   end
@@ -1675,14 +2357,15 @@ end
      the run declares."), Params.limit_meta(10)]}`.
    - `run/2`: validate keys `["scope", "edge_kinds", "limit"]`; parse
      scope; parse `edge_kinds` with the declared names
-     `data["edge_kinds"] |> Enum.map(& &1["name"])`; parse limit default
-     10. Vertices are all unit names from `data["units"]`. Keep edges
+     `data["edge_kinds"] |> Enum.map(& &1["name"])`; do not parse or apply
+     `limit` (the command does). Vertices are all unit names from
+     `data["units"]`. Keep edges
      whose `"kind"` is in the chosen kinds, whose `"from_unit"` and
      `"to_unit"` are both vertices, and whose endpoints differ. Call
      `Gamio.Centrality.degree_centrality(vertices, pairs)` where pairs
      are `{from_unit, to_unit}` from the kept edges. Keep vertices whose
      name is `Params.in_scope?(name, scope)` and whose `degree > 0`; sort
-     by `{-degree, name}`; take `limit`. For each vertex, incident edges
+     by `{-degree, name}`. For each vertex, incident edges
      are the kept edges whose `"from_unit"` or `"to_unit"` equals the
      vertex; evidence is their `"file"`/`"line"` pairs through
      `Finding.new/7` (which sorts and dedupes). Build findings with id
@@ -1702,35 +2385,48 @@ end
      Params.edge_kinds_meta("Edge kinds to include; default: every kind
      the run declares."), Params.limit_meta(100)]}`.
    - `run/2`: validate keys `["scope", "edge_kinds", "limit"]`; parse
-     scope, edge kinds against declared names, limit default 100. Vertices
-     are all unit names; keep edges with chosen kind, both endpoints in
-     vertices, endpoints distinct. Call
-     `Gamio.DSM.triangularize(vertices, pairs)`. For each cyclic group in
-     `groups` (already sorted): when any member satisfies
-     `Params.in_scope?(member, scope)`, build a finding in group order.
-     `members` is the group sorted ascending (the DSM result already
-     sorts members); `layering` is `order` filtered to members of the
-     group, preserving `order`. Evidence is every kept edge whose
-     `"from_unit"` and `"to_unit"` are both in the group (all cycle
-     edges, including closing ones), passed to `Finding.new/7`. Build id
-     `"coupling.cycles:" <> Enum.join(members, ",")`, title
-     `"Dependency cycle"`, subject `Enum.join(members, ", ")`, metrics
-     `%{"size" => length(members), "members" => members, "layering" =>
-     layering}`, rationale `"These #{length(members)} modules form a
-     cycle. Suggested layering (dependencies first): #{Enum.join(layering,
-     ", ")}; remove the references from an earlier module to a later
-     one."`, severity `"high"` when size >= 5, `"medium"` when size >= 3,
-     else `"low"`. Take `limit` cyclic groups and return `{:ok, findings}`.
+     scope and edge kinds against declared names; do not parse or apply
+     `limit`. Vertices are all unit names; keep edges with chosen kind,
+     both endpoints in vertices, endpoints distinct. Call
+     `Gamio.DSM.triangularize(vertices, pairs)` where pairs are
+     `{from_unit, to_unit}` of the kept edges. For each cyclic group in
+     `groups` (already sorted), when any member satisfies
+     `Params.in_scope?(member, scope)`, build one finding, in group order:
+     1. `members` is the group (already sorted ascending).
+     2. `layering` is the DSM `order` filtered to the group's members,
+        preserving `order` (do not re-sort it).
+     3. Inner edges are the kept edges whose `"from_unit"` and `"to_unit"`
+        are both in the group. Evidence is their `"file"`/`"line"` pairs,
+        passed to `Finding.new/7`.
+     4. Break edges are the inner edges whose `"from_unit"` comes before
+        their `"to_unit"` in `layering`. Map each to
+        `%{"from" => from_unit, "to" => to_unit, "kind" => kind, "file" =>
+        file, "line" => line}`, uniq, sort by
+        `{from, to, kind, file, line_sort}` (`line_sort` as in
+        `Finding.new/7`); `break_edges_total` is the length;
+        `break_edges` is the first 20.
+     5. Build id `"coupling.cycles:" <> Enum.join(members, ",")`, title
+        `"Dependency cycle"`, subject `Enum.join(members, ", ")`, metrics
+        `%{"size" => length(members), "members" => members, "layering" =>
+        layering, "break_edges" => break_edges, "break_edges_total" =>
+        break_edges_total}`, rationale `"These #{length(members)} modules
+        form a cycle. Suggested layering (dependencies first):
+        #{Enum.join(layering, ", ")}. Removing the #{break_edges_total}
+        reference(s) in break_edges, each from an earlier module to a
+        later one, breaks the cycle."`, severity `"high"` when size >= 5,
+        `"medium"` when size >= 3, else `"low"`.
+     Return `{:ok, findings}`.
 
 **Red check:** before Do.3 and Do.4, both test files fail with undefined
 modules.
-**Validate:** `mix test test/gamio/analysis/coupling_hubs_test.exs test/gamio/analysis/coupling_cycles_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/coupling_hubs_test.exs test/gamio/analysis/coupling_cycles_test.exs && mix format --check-formatted && mix compile --warnings-as-errors && mix test && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; the full suite reports `0 failures`. This is the last step of PR 3; exit 0, `0 failures`.
 **If it fails:** if hub evidence is missing a duplicate edge line or has
 unrelated edges, filter incident edges by the vertex before passing them
-to `Finding.new/7`. If a cycle finding's layering differs from members,
-filter the DSM `order` list for the group's members instead of re-sorting
-the members.
+to `Finding.new/7`. If a cycle finding's layering is wrong, filter the
+DSM `order` list for the group's members instead of re-sorting them. If
+`break_edges` is empty, the comparison of positions in `layering` is
+reversed: a break edge goes from an earlier module to a later one.
 
 ### Step 10 — Compile-time chains and cross-application boundaries
 
@@ -1752,28 +2448,43 @@ defmodule Gamio.Analysis.CouplingCompileTimeChainsTest do
   alias Gamio.Analysis.CouplingCompileTimeChains
   alias Gamio.Test.AnalysisData
 
-  test "ranks modules by transitively affected dependents" do
+  test "ranks modules by compile-connected dependents" do
     assert {:ok, findings} = CouplingCompileTimeChains.run(AnalysisData.sample(), %{})
 
-    assert Enum.map(findings, & &1["subject"]) == ["Shop.Ledger", "Shop.Accounts"]
+    assert Enum.map(findings, & &1["subject"]) == [
+             "Shop.Ledger",
+             "Shop.Accounts",
+             "Shop.Accounts.Internal.Cache"
+           ]
 
     assert hd(findings) == %{
              "id" => "coupling.compile_time_chains:Shop.Ledger",
              "severity" => "low",
              "title" => "Wide compile-time dependency",
              "subject" => "Shop.Ledger",
-             "metrics" => %{"affected" => 3, "direct" => 1},
+             "metrics" => %{"affected" => 3, "direct" => 1, "evidence_total" => 2},
              "evidence" => [
                %{"file" => "lib/shop/accounts.ex", "line" => 9},
                %{"file" => "lib/shop/billing.ex", "line" => 7}
              ],
-             "rationale" => "Changing Shop.Ledger forces 3 modules to recompile transitively (1 directly)."
+             "rationale" =>
+               "Changing Shop.Ledger recompiles 3 modules, itself included; 1 module(s) reference it directly at compile time."
            }
 
-    assert Enum.at(findings, 1)["metrics"] == %{"affected" => 2, "direct" => 1}
+    assert Enum.at(findings, 1)["metrics"] == %{
+             "affected" => 2,
+             "direct" => 1,
+             "evidence_total" => 1
+           }
+
+    # Shop.Billing references Shop.Accounts at compile time (macro) and
+    # Shop.Accounts reaches the cache at runtime through Shop.Billing.
+    cache = Enum.at(findings, 2)
+    assert cache["metrics"] == %{"affected" => 2, "direct" => 0, "evidence_total" => 1}
+    assert cache["evidence"] == [%{"file" => "lib/shop/billing.ex", "line" => 7}]
   end
 
-  test "edge_kinds is intersected with compile-time kinds and scope selects subjects" do
+  test "only included compile-time kinds start a chain and scope selects subjects" do
     assert CouplingCompileTimeChains.run(AnalysisData.sample(), %{"edge_kinds" => ["remote_call"]}) ==
              {:ok, []}
 
@@ -1782,10 +2493,10 @@ defmodule Gamio.Analysis.CouplingCompileTimeChainsTest do
 
     assert Enum.map(macro_findings, & &1["subject"]) == ["Shop.Ledger", "Shop.Accounts"]
 
-    assert {:ok, [only]} =
+    assert {:ok, scoped} =
              CouplingCompileTimeChains.run(AnalysisData.sample(), %{"scope" => "Shop.Accounts"})
 
-    assert only["subject"] == "Shop.Accounts"
+    assert Enum.map(scoped, & &1["subject"]) == ["Shop.Accounts", "Shop.Accounts.Internal.Cache"]
 
     assert CouplingCompileTimeChains.run(AnalysisData.sample(), %{"scope" => "Shop.Billing"}) ==
              {:ok, []}
@@ -1798,7 +2509,7 @@ defmodule Gamio.Analysis.CouplingCompileTimeChainsTest do
     assert desc["question"] == "Which modules cause wide recompilations?"
     assert Enum.map(desc["parameters"], & &1["name"]) == ["scope", "edge_kinds", "limit"]
     assert Enum.at(desc["parameters"], 1)["description"] =~
-             "compile_time is true"
+             "whose compile_time is true start a recompile"
   end
 end
 ```
@@ -1823,11 +2534,12 @@ defmodule Gamio.Analysis.BoundariesCrossAppTest do
                  "from" => "web",
                  "to" => "shop",
                  "kind" => "dependency",
-                 "language" => "elixir"
+                 "language" => "elixir",
+                 "evidence_total" => 0
                },
                "evidence" => [],
                "rationale" =>
-                 "Group web depends on shop (dependency), which is neither an external group nor listed in allowed."
+                 "Group web depends on shop (dependency), which is neither an external group nor listed in allowed. The dependency is declared in the build file of group web, at path apps/web."
              }
            ]
   end
@@ -1877,30 +2589,41 @@ end
      returns `["elixir"]`; `describe/0` returns
      `%{"question" => "Which modules cause wide recompilations?",
      "parameters" => [Params.scope_meta(),
-     Params.edge_kinds_meta("Edge kinds to include; default: the declared
-     kinds whose compile_time is true; an explicit list is intersected
-     with them."), Params.limit_meta(10)]}`.
+     Params.edge_kinds_meta("Edge kinds to include; default: every kind the
+     run declares. Only included kinds whose compile_time is true start a
+     recompile; every included kind carries it on."),
+     Params.limit_meta(10)]}`. The description is one line of text in
+     the code; it is wrapped here only for reading.
    - `run/2`: validate keys `["scope", "edge_kinds", "limit"]`; parse
-     scope; parse `edge_kinds` against declared names; compute compile
-     kinds as the sorted names of `data["edge_kinds"]` records whose
-     `"compile_time"` equals `true`; selected kinds are the parsed list
-     filtered to compile kinds; parse limit default 10. Vertices are all
-     unit names; keep edges whose kind is selected and both endpoints are
-     vertices and endpoints differ. Build incoming adjacency from
-     `to_unit` to list of `from_unit` (dependents). For every vertex,
-     compute the transitive set of dependents by repeatedly following
-     incoming edges, starting with the vertex itself; `affected` is that
-     set's size and `direct` is `length(incoming[vertex])`. Keep vertices
-     with `affected > 1` and `Params.in_scope?(name, scope)`; sort by
-     `{-affected, name}`; take `limit`. Evidence is every selected edge
-     whose `"from_unit"` and `"to_unit"` are both in the vertex's affected
-     set. Build id `"coupling.compile_time_chains:" <> name`, title
-     `"Wide compile-time dependency"`, subject `name`, metrics
-     `%{"affected" => affected, "direct" => direct}`, rationale
-     `"Changing #{name} forces #{affected} modules to recompile
-     transitively (#{direct} directly)."`, severity `"high"` when affected
-     >= 10, `"medium"` when affected >= 5, else `"low"`. Return
-     `{:ok, findings}`.
+     scope; parse `edge_kinds` against declared names; do not parse or
+     apply `limit`. This follows Mix's "compile-connected" rule: a module
+     A recompiles when X changes if A has a compile-time reference to some
+     module B and B reaches X through zero or more references of any kind.
+     1. Compile kinds are the parsed kinds whose `data["edge_kinds"]`
+        record has `"compile_time" == true`.
+     2. Vertices are all unit names. Kept edges are the edges whose kind
+        is a parsed kind, whose endpoints are both vertices and differ.
+        Compile edges are the kept edges whose kind is a compile kind.
+     3. Build `incoming`, a map from each `to_unit` to the list of
+        `from_unit` of the kept edges.
+     4. For every vertex X: `reach` is the set of X plus every vertex that
+        reaches X, found by following `incoming` from X until no new
+        vertex appears. `chain_edges` are the compile edges whose
+        `"to_unit"` is in `reach`. `affected` is the size of the set
+        `{X}` united with the `"from_unit"` of every chain edge. `direct`
+        is the number of distinct `"from_unit"` of compile edges whose
+        `"to_unit"` is X.
+     5. Keep vertices with `affected > 1` and
+        `Params.in_scope?(name, scope)` (compute `reach` over the whole
+        graph first, then filter by scope); sort by `{-affected, name}`.
+     6. Evidence is the `"file"`/`"line"` pairs of `chain_edges`. Build
+        id `"coupling.compile_time_chains:" <> name`, title
+        `"Wide compile-time dependency"`, subject `name`, metrics
+        `%{"affected" => affected, "direct" => direct}`, rationale
+        `"Changing #{name} recompiles #{affected} modules, itself
+        included; #{direct} module(s) reference it directly at compile
+        time."`, severity `"high"` when affected >= 10, `"medium"` when
+        affected >= 5, else `"low"`. Return `{:ok, findings}`.
 4. Create `lib/gamio/analysis/boundaries_cross_app.ex` defining
    `Gamio.Analysis.BoundariesCrossApp` with `@behaviour Gamio.Analysis`,
    `@moduledoc` and `@impl true` callbacks:
@@ -1911,7 +2634,7 @@ end
      Params.limit_meta(100)]}`.
    - `run/2`: validate keys `["scope", "allowed", "limit"]`; parse scope;
      group names from `data["groups"]`; parse `allowed` with those group
-     names; parse limit default 100. External group names are the names of
+     names; do not parse or apply `limit`. External group names are the names of
      groups whose `"external"` equals `true`. Keep group edges whose
      `"from"` is `Params.in_scope?(from, scope)`. An edge is allowed when
      its `"to"` is in external names or when `allowed[from]` is a list
@@ -1921,17 +2644,22 @@ end
      metrics `%{"from" => from, "to" => to, "kind" => kind, "language" =>
      language}`, evidence `[]`, rationale `"Group #{from} depends on #{to}
      (#{kind}), which is neither an external group nor listed in
-     allowed."`, severity `"high"`. Sort by
-     `{from, to, kind, language}`; take `limit`; return `{:ok, findings}`.
+     allowed. The dependency is declared in the build file of group
+     #{from}, at path #{path}."` where `path` is the `"path"` of the
+     `data["groups"]` record named `from` (design rule 7: a finding
+     without a source location names its evidence in `rationale`),
+     severity `"high"`. Sort by `{from, to, kind, language}`; return
+     `{:ok, findings}`.
 
 **Red check:** before Do.3 and Do.4, both test files fail with undefined
 modules.
-**Validate:** `mix test test/gamio/analysis/coupling_compile_time_chains_test.exs test/gamio/analysis/boundaries_cross_app_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/coupling_compile_time_chains_test.exs test/gamio/analysis/boundaries_cross_app_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures`.
 **If it fails:** if the compile-time test finds `Shop.Accounts` first, the
 sort key dropped the negative `-affected` or the scope filter ran before
-counting affected; compute the closure over the full graph, then filter
-subjects by scope. If a cross-app edge to an external target is flagged,
+counting affected; compute `reach` over the full graph, then filter
+subjects by scope. If `Shop.Accounts.Internal.Cache` is missing, `reach`
+followed only compile edges; it follows every kept edge. If a cross-app edge to an external target is flagged,
 the external-name check is missing.
 
 ### Step 11 — Namespace leak and undocumented-public analyses
@@ -1963,7 +2691,12 @@ defmodule Gamio.Analysis.BoundariesNamespaceLeaksTest do
                "severity" => "low",
                "title" => "Namespace leak into internal module",
                "subject" => "Shop.Accounts.Internal.Cache",
-               "metrics" => %{"leaks" => 1, "callers" => 1, "namespace" => "Shop.Accounts"},
+               "metrics" => %{
+                 "leaks" => 1,
+                 "callers" => 1,
+                 "namespace" => "Shop.Accounts",
+                 "evidence_total" => 1
+               },
                "evidence" => [%{"file" => "lib/shop/billing.ex", "line" => 10}],
                "rationale" =>
                  "1 reference(s) from outside Shop.Accounts reach Shop.Accounts.Internal.Cache."
@@ -2012,7 +2745,12 @@ defmodule Gamio.Analysis.BoundariesNamespaceLeaksTest do
              BoundariesNamespaceLeaks.run(data, %{"internal_segment" => "Secret"})
 
     assert finding["subject"] == "Foo.Secret.Bar"
-    assert finding["metrics"] == %{"leaks" => 1, "callers" => 1, "namespace" => "Foo"}
+    assert finding["metrics"] == %{
+             "leaks" => 1,
+             "callers" => 1,
+             "namespace" => "Foo",
+             "evidence_total" => 1
+           }
   end
 
   test "catalog metadata declares the question, parameters and languages" do
@@ -2052,7 +2790,8 @@ defmodule Gamio.Analysis.HygieneUndocumentedPublicTest do
                "documented" => false,
                "specced" => false,
                "loc" => 17,
-               "complexity" => 12
+               "complexity" => 12,
+               "evidence_total" => 1
              },
              "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 4}],
              "rationale" => "Public function has neither documentation nor a type spec."
@@ -2101,12 +2840,12 @@ defmodule Gamio.Analysis.HygieneUndocumentedPublicTest do
 
     assert HygieneUndocumentedPublic.run(sample, %{"scope" => "Shop.Billing"}) == {:ok, []}
 
-    assert {:ok, [only]} = HygieneUndocumentedPublic.run(sample, %{"limit" => 1})
-    assert only["subject"] == "Shop.Accounts.create_user/1"
+    assert {:ok, all} = HygieneUndocumentedPublic.run(sample, %{"limit" => 1})
+    assert length(all) == 2
 
     assert HygieneUndocumentedPublic.run(sample, %{"nope" => 1}) ==
              {:error,
-              ~s{Unknown parameter "nope" for analysis "hygiene.undocumented_public".}}
+              ~s{Unknown parameter "nope" for analysis "hygiene.undocumented_public". Valid parameters: scope, limit.}}
   end
 
   test "catalog metadata declares the question, parameters and languages" do
@@ -2134,7 +2873,8 @@ end
      Params.limit_meta(100)]}`.
    - `run/2`: validate keys `["scope", "edge_kinds", "internal_segment",
      "limit"]`; parse scope; parse edge kinds against declared names;
-     parse internal segment default `"Internal"`; parse limit default 100.
+     parse internal segment default `"Internal"`; do not parse or apply
+     `limit`.
      For each unit, split its `"name"` on `"."`; find the first segment
      equal to the internal segment at an index greater than 0; an internal
      unit's namespace is the segments before that index joined with `"."`;
@@ -2152,8 +2892,8 @@ end
      `%{"leaks" => leaks, "callers" => callers, "namespace" => prefix}`,
      rationale `"#{leaks} reference(s) from outside #{prefix} reach
      #{target}."`, severity `"high"` when leaks >= 5, `"medium"` when
-     leaks >= 2, else `"low"`. Sort targets by `{-leaks, target}`; take
-     `limit`; return `{:ok, findings}`.
+     leaks >= 2, else `"low"`. Sort targets by `{-leaks, target}`; return
+     `{:ok, findings}`.
 4. Create `lib/gamio/analysis/hygiene_undocumented_public.ex` defining
    `Gamio.Analysis.HygieneUndocumentedPublic` with `@behaviour
    Gamio.Analysis`, `@moduledoc` and `@impl true` callbacks:
@@ -2162,12 +2902,11 @@ end
      `%{"question" => "Which public functions have no documentation or
      spec?", "parameters" => [Params.scope_meta(),
      Params.limit_meta(100)]}`.
-   - `run/2`: validate keys `["scope", "limit"]`; parse scope and limit
-     default 100. Keep symbols whose `"public"` is `true`, whose `"unit"`
+   - `run/2`: validate keys `["scope", "limit"]`; parse scope; do not
+     parse or apply `limit`. Keep symbols whose `"public"` is `true`, whose `"unit"`
      satisfies `Params.in_scope?(unit, scope)`, and where `"documented"`
      is `false` or `"specced"` is `false`. Sort by
-     `{unit, file, line_start, name, arity_or_minus_one, kind}`; take
-     `limit`. Build label with the same arity rule as complexity hotspots.
+     `{unit, file, line_start, name, arity_or_minus_one, kind}`. Build label with the same arity rule as complexity hotspots.
      Rationale: when both `documented` is `false` and `specced` is
      `false`, `"Public function has neither documentation nor a type
      spec."`; when only `documented` is `false`,
@@ -2183,8 +2922,8 @@ end
 
 **Red check:** before Do.3 and Do.4, both test files fail with undefined
 modules.
-**Validate:** `mix test test/gamio/analysis/boundaries_namespace_leaks_test.exs test/gamio/analysis/hygiene_undocumented_public_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/boundaries_namespace_leaks_test.exs test/gamio/analysis/hygiene_undocumented_public_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures`.
 **If it fails:** if `Foo.Secret.Bar` is not internal, check the segment
 search starts after index 0 and uses the parsed `internal_segment` rather
 than the literal `"Internal"`. If a `specced` nil symbol appears in
@@ -2221,7 +2960,7 @@ defmodule Gamio.Analysis.HygieneDeadCandidatesTest do
              "severity" => "low",
              "title" => "Public function with no inbound reference",
              "subject" => "Shop.Accounts.validate/1",
-             "metrics" => %{"loc" => 4, "complexity" => 3},
+             "metrics" => %{"loc" => 4, "complexity" => 3, "evidence_total" => 1},
              "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 22}],
              "rationale" => "No recorded edge targets this public symbol from another unit."
            }
@@ -2309,16 +3048,15 @@ end
      Params.edge_kinds_meta("Edge kinds to include; default: every kind
      the run declares."), Params.limit_meta(100)]}`.
    - `run/2`: validate keys `["scope", "edge_kinds", "limit"]`; parse
-     scope; parse edge kinds against declared names; parse limit default
-     100. Build the referenced-symbol set from selected edges whose
+     scope; parse edge kinds against declared names; do not parse or
+     apply `limit`. Build the referenced-symbol set from selected edges whose
      `"from_unit"` differs from `"to_unit"` and whose `"to_symbol"` is a
      map: each entry is `{edge["to_unit"], to_symbol["name"],
      to_symbol["arity"]}`. Keep public symbols
      (`symbol["public"] == true`) whose `"unit"` satisfies
      `Params.in_scope?(unit, scope)` and whose
      `{unit, name, arity}` is not in the referenced set. Sort by
-     `{unit, file, line_start, name, arity_or_minus_one, kind}`; take
-     `limit`. Build label with the same arity rule as complexity hotspots;
+     `{unit, file, line_start, name, arity_or_minus_one, kind}`. Build label with the same arity rule as complexity hotspots;
      id `"hygiene.dead_candidates:" <> label`; severity `"low"`; title
      `"Public function with no inbound reference"`; subject label;
      metrics `%{"loc" => loc, "complexity" => complexity}`; evidence
@@ -2327,8 +3065,8 @@ end
      unit."`. Return `{:ok, findings}`.
 
 **Red check:** before Do.3, the test file fails with an undefined module.
-**Validate:** `mix test test/gamio/analysis/hygiene_dead_candidates_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/hygiene_dead_candidates_test.exs && mix format --check-formatted && mix compile --warnings-as-errors && mix test && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; the full suite reports `0 failures`. This is the last step of PR 4; exit 0, `0 failures`.
 **If it fails:** if `validate/1` disappears from dead candidates when the
 self-reference is added, the `from_unit != to_unit` condition is missing.
 If the `edge_kinds` filter does not change the result, the referenced set
@@ -2522,7 +3260,7 @@ end
         "languages": ["elixir"],
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
-          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: the declared kinds whose compile_time is true; an explicit list is intersected with them."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares. Only included kinds whose compile_time is true start a recompile; every included kind carries it on."},
           {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
         ]
       },
@@ -2597,8 +3335,8 @@ end
 **Red check:** before Do.4, the updated catalog tests and describe tests
 fail because the catalog is still empty and the analysis modules are not
 referenced.
-**Validate:** `mix test test/gamio/analysis/catalog_test.exs test/gamio/commands/describe_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/analysis/catalog_test.exs test/gamio/commands/describe_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures`.
 **If it fails:** a golden mismatch in one analysis entry means a
 description or parameter order differs from Step 6's metadata helpers or
 the step's module `describe/0`; compare the decoded diff and fix the
@@ -2745,7 +3483,11 @@ elixir-only analysis, its `languages/0` must return `["elixir"]`.
       - `SELECT language, from_group, to_group, kind FROM group_edges WHERE run_id = ? ORDER BY language, from_group, to_group, kind`
         → `"group_edges"`: maps with `"language"`, `"from"` (from
         `from_group`), `"to"` (from `to_group`), `"kind"`.
-   3. Return `{:ok, %{"languages" => ..., "units" => ..., "symbols" =>
+   3. Pass every binary column value through `String.replace_invalid/1`
+      before it goes into a map, so invalid UTF-8 in the store becomes
+      U+FFFD and `Jason.encode!/1` never raises on data. Integers,
+      booleans and `nil` pass unchanged.
+   4. Return `{:ok, %{"languages" => ..., "units" => ..., "symbols" =>
       ..., "edges" => ..., "edge_kinds" => ..., "groups" =>
       ..., "group_edges" => ...}}` when every query succeeds. When any
       query returns `{:error, reason}` close the connection and return
@@ -2754,8 +3496,8 @@ elixir-only analysis, its `languages/0` must return `["elixir"]`.
       other terms.
 
 **Red check:** before Do.3–Do.5, the new reader tests fail with `undef`.
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs`
-**Expect:** exit 0, `0 failures`.
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; exit 0, `0 failures`.
 **If it fails:** a `%{"arity" => nil}` mismatch on `from_symbol` means the
 nil-name rule built a map instead of returning `nil`; a false `"specced"`
 for `nil` means the three-case mapping collapsed `nil` into `false`.
@@ -2768,7 +3510,9 @@ unequal to the first.
 
 **Files:**
 - create `lib/gamio/commands/analyze.ex`
-- edit `lib/gamio/api.ex` — alias, dispatch clause and moduledoc command list
+- edit `lib/gamio/api.ex` — alias, dispatch clause, moduledoc command list and the `analyze` entry of `commands/0`
+- edit `test/golden/help.json` — add the `analyze` entry
+- edit `test/gamio/api_test.exs` — the expected command-name list
 - create `test/gamio/commands/analyze_test.exs`
 - create `test/fixtures/facts/go_v1.jsonl`
 - create `test/golden/analyze_coupling_cycles.json`
@@ -2802,15 +3546,22 @@ unequal to the first.
         "metrics": {
           "size": 2,
           "members": ["SampleA", "SampleB"],
-          "layering": ["SampleA", "SampleB"]
+          "layering": ["SampleA", "SampleB"],
+          "break_edges": [
+            {"from": "SampleA", "to": "SampleB", "kind": "remote_call", "file": "apps/sample_a/lib/sample_a.ex", "line": 5}
+          ],
+          "break_edges_total": 1,
+          "evidence_total": 2
         },
         "evidence": [
           {"file": "apps/sample_a/lib/sample_a.ex", "line": 5},
           {"file": "apps/sample_b/lib/sample_b.ex", "line": 5}
         ],
-        "rationale": "These 2 modules form a cycle. Suggested layering (dependencies first): SampleA, SampleB; remove the references from an earlier module to a later one."
+        "rationale": "These 2 modules form a cycle. Suggested layering (dependencies first): SampleA, SampleB. Removing the 1 reference(s) in break_edges, each from an earlier module to a later one, breaks the cycle."
       }
-    ]
+    ],
+    "total": 1,
+    "truncated": false
   }
 }
 ```
@@ -2924,7 +3675,18 @@ defmodule Gamio.Commands.AnalyzeTest do
                "metrics" => %{
                  "size" => 3,
                  "members" => ["Shop.Accounts", "Shop.Billing", "Shop.Inventory"],
-                 "layering" => ["Shop.Accounts", "Shop.Billing", "Shop.Inventory"]
+                 "layering" => ["Shop.Accounts", "Shop.Inventory", "Shop.Billing"],
+                 "break_edges" => [
+                   %{
+                     "from" => "Shop.Accounts",
+                     "to" => "Shop.Billing",
+                     "kind" => "remote_call",
+                     "file" => "lib/shop/accounts.ex",
+                     "line" => 7
+                   }
+                 ],
+                 "break_edges_total" => 1,
+                 "evidence_total" => 4
                },
                "evidence" => [
                  %{"file" => "lib/shop/accounts.ex", "line" => 7},
@@ -2933,9 +3695,12 @@ defmodule Gamio.Commands.AnalyzeTest do
                  %{"file" => "lib/shop/inventory.ex", "line" => 5}
                ],
                "rationale" =>
-                 "These 3 modules form a cycle. Suggested layering (dependencies first): Shop.Accounts, Shop.Billing, Shop.Inventory; remove the references from an earlier module to a later one."
+                 "These 3 modules form a cycle. Suggested layering (dependencies first): Shop.Accounts, Shop.Inventory, Shop.Billing. Removing the 1 reference(s) in break_edges, each from an earlier module to a later one, breaks the cycle."
              }
            ]
+
+    assert data["total"] == 1
+    assert data["truncated"] == false
   end
 
   test "an unknown analysis id names the id and the valid analyses" do
@@ -2949,13 +3714,28 @@ defmodule Gamio.Commands.AnalyzeTest do
   test "success answers contain only run_id, analysis and findings with the seven fields" do
     {dir, db} = seed()
     assert {:ok, %{data: data, warnings: []}} = call(db, dir, ["size.largest_modules"], %{"run" => "1"})
-    assert Enum.sort(Map.keys(data)) == ["analysis", "findings", "run_id"]
+    assert Enum.sort(Map.keys(data)) == ["analysis", "findings", "run_id", "total", "truncated"]
+    assert data["total"] == 4
+    assert data["truncated"] == false
     assert data["findings"] != []
 
     for finding <- data["findings"] do
       assert Enum.sort(Map.keys(finding)) ==
                ["evidence", "id", "metrics", "rationale", "severity", "subject", "title"]
+
+      assert is_integer(finding["metrics"]["evidence_total"])
     end
+  end
+
+  test "the limit parameter caps findings and reports total and truncated" do
+    {dir, db} = seed()
+
+    assert {:ok, %{data: data}} =
+             call(db, dir, ["size.largest_modules"], %{"run" => "1", "params" => ~s({"limit":1})})
+
+    assert Enum.map(data["findings"], & &1["subject"]) == ["Shop.Accounts"]
+    assert data["total"] == 4
+    assert data["truncated"] == true
   end
 
   test "input errors name the offending option, parameter, format or group" do
@@ -2977,7 +3757,8 @@ defmodule Gamio.Commands.AnalyzeTest do
              {:error, "Option --params needs a JSON object."}
 
     assert call(db, dir, ["size.largest_modules"], %{"params" => ~s({"nope":1})}) ==
-             {:error, ~s{Unknown parameter "nope" for analysis "size.largest_modules".}}
+             {:error,
+              ~s{Unknown parameter "nope" for analysis "size.largest_modules". Valid parameters: scope, limit.}}
 
     assert call(db, dir, ["size.largest_modules"], %{"params" => ~s({"limit":0})}) ==
              {:error,
@@ -3076,21 +3857,80 @@ end
       `Enum.join(run["languages"], ", ")` (or `"none"` when the run list is
       empty) for RUNLANGS.
    8. Load the snapshot with `adapters[:store].analysis_data(context,
-      run["id"])`. Call `module.run(data, params)`; map its result:
-      `{:ok, findings}` → `{:ok, %{data: %{"run_id" => run["id"],
-      "analysis" => id, "findings" => findings}, warnings: []}}`;
-      `{:error, message}` → `{:error, message}`.
+      run["id"])`. Call `module.run(data, params)`; on `{:error, message}`
+      return `{:error, message}`.
+   9. On `{:ok, findings}`, apply the limit: `default` is the `"default"`
+      of the entry named `"limit"` in `module.describe()["parameters"]`,
+      or `100` when no such entry exists; add the clause
+      `{:ok, limit} <- Params.limit(params, id, default)` to the command's
+      `with` chain (its error is PA3, returned as is). Return `{:ok, %{data: %{"run_id" => run["id"], "analysis"
+      => id, "findings" => Enum.take(findings, limit), "total" =>
+      length(findings), "truncated" => length(findings) > limit},
+      warnings: []}}`.
 6. Edit `lib/gamio/api.ex`: add `Analyze` to the command alias list; add a
    `"analyze"` dispatch clause with the same `cwd` check and
    `Analyze.run(args, opts, @adapters)` call as the existing `"describe"`
-   clause; update the `@moduledoc` sentence that lists registered commands
-   to mention the read-only exploration commands and `analyze`.
-7. Format every edited file.
+   clause, placed directly before it. The `@moduledoc` change is in Do.7.
+7. In `lib/gamio/api.ex`, add the `analyze` entry as the first element of
+   the list in `commands/0` (before the `collect` entry), exactly as below.
+   It uses feature 003's private helpers; its options are in name order
+   and equal the allowed list of Do.5.1:
+
+```elixir
+      command(
+        "analyze",
+        "Run one analysis from the catalog and return its findings with file and line evidence.",
+        "gamio analyze ID [--params JSON] [--format json] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option("format", "json", "json", "Output format; only json in this version."),
+          option(
+            "params",
+            "JSON",
+            "{}",
+            "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."
+          ),
+          run_option()
+        ]
+      ),
+```
+
+   Add this object as the first element of the `"commands"` array of
+   `test/golden/help.json` (before the `collect` object):
+
+```json
+      {
+        "name": "analyze",
+        "summary": "Run one analysis from the catalog and return its findings with file and line evidence.",
+        "usage": "gamio analyze ID [--params JSON] [--format json] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "format", "value": "json", "default": "json", "description": "Output format; only json in this version."},
+          {"name": "params", "value": "JSON", "default": "{}", "description": "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+```
+
+   In `test/gamio/api_test.exs`, in the test
+   `"help lists every command sorted by name"`, replace the expected list
+   `["collect", "describe", "find", "graph", "help", "ingest", "module", "query", "runs"]`
+   with
+   `["analyze", "collect", "describe", "find", "graph", "help", "ingest", "module", "query", "runs"]`.
+   In the `@moduledoc` of `lib/gamio/api.ex`, replace
+   `All commands are registered: collect, describe, find, graph, help, ingest, module, query and runs;`
+   with
+   `All commands are registered: analyze, collect, describe, find, graph, help, ingest, module, query and runs;`.
+   Run `mix test test/gamio/api_test.exs test/gamio/interface/cli_test.exs`.
+8. Format every edited file.
 
 **Red check:** before Do.5, `mix test test/gamio/commands/analyze_test.exs`
-fails because `Gamio.API` returns `Unknown command: "analyze".`
-**Validate:** `mix test test/gamio/commands/analyze_test.exs`
-**Expect:** exit 0, `9 tests, 0 failures`.
+fails because `Gamio.API` answers the unknown-command message for
+`"analyze"`.
+**Validate:** `mix test test/gamio/commands/analyze_test.exs && mix test && mix credo --strict`
+**Expect:** exit 0; the analyze file reports `10 tests, 0 failures`; the
+full suite reports `0 failures` (the help golden includes `analyze`);
+Credo's last line reads `found no issues.`
 **If it fails:** a golden mismatch on the umbrella run means the fixture
 edit of Step 3 or the tracer edges are missing; print the decoded actual
 JSON and compare it with the golden's finding count, evidence lines and
@@ -3119,7 +3959,8 @@ the callback implementation to `Gamio.Store.SQLite`.
 4. Re-run all tests after any edit.
 
 **Validate:** `mix format --check-formatted && mix credo --strict && mix compile --warnings-as-errors && mix test`
-**Expect:** exit 0 on every command; `mix test` reports `0 failures`.
+**Expect:** exit 0 on every command; `mix test` reports `0 failures`;
+Credo's last line reads `found no issues.`
 **If it fails:** a Credo violation in a private extractor file is fixed by
 restructuring that file's helper functions while keeping its public
 functions and file name; a Credo complexity violation in an analysis
@@ -3134,9 +3975,12 @@ behaviour describes, without changing messages or orders.
 - edit `.opencode/docs/architecture.md`
 
 **Do:**
+Each edit below names the text to find by its first words, as features
+002 and 003 left it. If one of them is not in the file, stop and report
+the nearest lines; do not reword anything else.
 1. Run `mix test` and note the number `NNN` of tests in the summary line;
-   run `mix test --cover` and note the `Total` percentage `NN.NN` for the
-   substitutions below.
+   run `mix test --cover` and note the `Total` percentage `NN.NN` and
+   today's date `YYYY-MM-DD` for the substitutions below.
 2. In §1's current-state table:
    - replace
      `| Elixir extractor (source, BEAM and app phases) | built |`
@@ -3146,22 +3990,17 @@ behaviour describes, without changing messages or orders.
      `| Cross-references and coupling analyses (\`analyze\`) | not started |`
      with
      `| Cross-references and coupling analyses (\`analyze\`) | built |`.
-3. In §1, replace the "Last reconciled" bullet (the line starting
-   `- Last reconciled: 2026-12-21, at commit \`07b46ad\` plus features 002 and 003`)
-   with exactly:
+3. In §1, replace the whole bullet that starts with `- Last reconciled:`
+   (all its lines) with one line:
+   `- Last reconciled: YYYY-MM-DD, after feature 004 (cross-references and the coupling analyses).`
 
-```
-- Last reconciled: 2026-12-21, at commit `ed593ce` plus features 002, 003 and 004 (the Elixir extractor, the read-only exploration commands and the coupling analyses).
-```
-
-4. In §3 "Domain", replace the command bullet that starts with
-   `- \`Gamio.Commands.Collect\`, \`Gamio.Commands.Ingest\`` and the
-   read-commands bullet, keeping its existing list, so that the command
-   list includes `Gamio.Commands.Analyze`: change the class list to end with
-   `\`Gamio.Commands.Graph\`, \`Gamio.Commands.Analyze\`` (one module per
-   command, under `lib/gamio/commands/`).
-5. In §3 "Domain", after the `Gamio.Analysis` behaviour bullet, add these
-   two bullets:
+4. In §3 "Domain", in the bullet that starts with
+   ``- `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs`,``
+   replace the text ``  `Gamio.Commands.Module`, `Gamio.Commands.Graph` — one module per command,``
+   with ``  `Gamio.Commands.Module`, `Gamio.Commands.Graph`, `Gamio.Commands.Analyze` — one module per command,``.
+5. In §3 "Ports", after the `Gamio.Analysis` bullet paragraph (it starts
+   ``- `Gamio.Analysis` — the behaviour every catalog analysis implements:``
+   and ends `(feature 004).`), add these two bullets:
 
 ```
 - `Gamio.Analysis.Finding` and `Gamio.Analysis.Params` — pure helpers under
@@ -3175,8 +4014,9 @@ behaviour describes, without changing messages or orders.
   `lib/gamio/analysis/`, each implementing `Gamio.Analysis` (feature 004).
 ```
 
-   Then replace the feature-003 `Gamio.Analysis.Catalog` bullet (the one
-   saying it `returns \`[]\` until feature 004 fills it`) with exactly:
+   Then replace the feature-003 `Gamio.Analysis.Catalog` bullet (the line
+   that starts ``- `Gamio.Analysis.Catalog` — lists the analyses matching``)
+   with exactly:
 
 ```
 - `Gamio.Analysis.Catalog` — lists the analyses applicable to a run's
@@ -3185,12 +4025,12 @@ behaviour describes, without changing messages or orders.
   `lib/gamio/analysis/catalog.ex` (feature 004).
 ```
 6. In §3 "Ports", replace the `Gamio.FactStore` bullet text
-   `writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers and graph views).`
+   `module dossiers and graph views with collapsed edges).`
    with
-   `writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers, graph views and analysis data snapshots).`
-7. In §5 "Elixir specifics", replace the Jason bullet beginning
-   `- Jason is called in exactly six modules:` through its end sentence
-   `compared after decoding (section 7).` with:
+   `module dossiers, graph views with collapsed edges and analysis data snapshots).`
+7. In §5 "Elixir specifics", replace the whole Jason bullet (it begins
+   `- Jason is called in exactly` and ends at the end of that bullet)
+   with:
 
 ```
 - Jason is called in exactly seven modules: `Gamio.Facts` decodes
@@ -3200,27 +4040,26 @@ behaviour describes, without changing messages or orders.
   `Gamio.Query.Builder` decodes `--where`, `--fields` and `--order`,
   `Gamio.Analysis.Params` decodes analysis `--params`, and the interface
   edge encodes the output document (decision D-9). No other module calls
-  `Jason`. Do not use Elixir's built-in `JSON` module: it does not exist on
-  Elixir 1.17 (decision D-5). Test code may decode with `Jason.decode!/1`,
+  `Jason`. Do not use Elixir's built-in `JSON` module (decisions D-5 and
+  D-15). Test code may decode with `Jason.decode!/1`,
   because golden outputs are compared after decoding (section 7).
 ```
 
 8. In §6's command-surface table:
-   - in the `collect` row, replace the key-parameters cell
-     `` `phases` (default `source,beam,groups`), `include_deps` (default `false`); both apply to elixir only ``
-     with
-     `` `phases` (default `source,beam,groups,xref`), `include_deps` (default `false`); both apply to elixir only ``;
-   - in the `analyze` row, replace the key-parameters cell
-     `` `id`, `params` `` with
-     `` `id`, `params` (JSON object), `format` (json), `run`, `db` ``.
-9. In §7, replace the existing coverage percentage in the
-   `<number>% on 2026-12-21` phrase (the value written by feature 003)
-   with `NN.NN% on 2026-12-21` using the `Total` percentage read in Do.1.
-   Replace the `Today's suite:` line with:
+   - in the `collect` row, replace the text `source,beam,groups` with
+     `source,beam,groups,xref` (only that text; if it is not there, stop
+     and report);
+   - replace the whole row that starts with ``| `analyze` |`` with:
+     ``| `analyze` | Run one analysis from the catalog | `id`, `params` (JSON object; `limit` among them), `format` (json only), `run` | Findings with evidence (at most 20 per finding, with `metrics.evidence_total`), plus `total` and `truncated` |``
+9. In §7, replace the coverage figure in the sentence that contains
+   `mix test --cover`, ` on ` and a date (written by feature 003 as
+   `NN.NN% on YYYY-MM-DD`) with the `Total` percentage and date read in
+   Do.1. Replace the sentence that starts with `Today's suite:` up to the
+   end of its golden-file list with:
 
 ```
 Today's suite: NNN tests under `test/gamio/` and `test/support/`, plus the
-golden files `test/golden/cli_unknown_command.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json`, `test/golden/query.json`, `test/golden/elixir_single.jsonl` and `test/golden/analyze_coupling_cycles.json`, compared after decoding;
+golden files `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json`, `test/golden/query.json`, `test/golden/elixir_single.jsonl` and `test/golden/analyze_coupling_cycles.json`, compared after decoding;
 ```
 
    where `NNN` is the test count read in Do.1. Keep the rest of that
@@ -3229,8 +4068,8 @@ golden files `test/golden/cli_unknown_command.json`, `test/golden/describe.json`
     ending `says so in its \`phase\` records.`, add on the same paragraph:
     `The xref phase recompiles the project with the public compiler tracer and records that in its phase message.`
 
-**Validate:** `grep -n "Cross-references and coupling analyses.*built" .opencode/docs/architecture.md && grep -n "Elixir extractor (source, BEAM, app and cross-reference phases) | built" .opencode/docs/architecture.md && grep -n "Gamio.Commands.Analyze" .opencode/docs/architecture.md && grep -n "Gamio.Analysis.Finding" .opencode/docs/architecture.md && grep -n "analysis data snapshots" .opencode/docs/architecture.md && grep -n "Jason is called in exactly seven modules" .opencode/docs/architecture.md && grep -n "source,beam,groups,xref" .opencode/docs/architecture.md && grep -n "analyze_coupling_cycles.json" .opencode/docs/architecture.md && grep -n "xref phase recompiles the project" .opencode/docs/architecture.md`
-**Expect:** every grep prints at least one line and the command exits 0.
+**Validate:** `grep -n "Cross-references and coupling analyses.*built" .opencode/docs/architecture.md && grep -n "Elixir extractor (source, BEAM, app and cross-reference phases) | built" .opencode/docs/architecture.md && grep -n "Gamio.Commands.Analyze" .opencode/docs/architecture.md && grep -n "Gamio.Analysis.Finding" .opencode/docs/architecture.md && grep -n "analysis data snapshots" .opencode/docs/architecture.md && grep -n "Jason is called in exactly seven modules" .opencode/docs/architecture.md && grep -n "source,beam,groups,xref" .opencode/docs/architecture.md && grep -n "analyze_coupling_cycles.json" .opencode/docs/architecture.md && grep -n "xref phase recompiles the project" .opencode/docs/architecture.md && mix format --check-formatted && mix compile --warnings-as-errors && mix test && mix credo --strict`
+**Expect:** Credo's last line reads `found no issues.`; the full suite reports `0 failures`. This is the last step of PR 5; every grep prints at least one line and the command exits 0.
 **If it fails:** stop and report the surrounding lines that differ; do not
 reword architecture beyond the edits above.
 
@@ -3242,7 +4081,7 @@ summary line of each.
 | # | Command | Expect |
 | --- | --- | --- |
 | 1 | `mix format --check-formatted` | exit 0 |
-| 2 | `mix credo --strict` | exit 0, no violations |
+| 2 | `mix credo --strict` | exit 0; the last line reads `found no issues.` |
 | 3 | `mix compile --warnings-as-errors` | exit 0 |
 | 4 | `mix test` | exit 0, `0 failures` |
 | 5 | `mix test --cover` | prints a `Total` line at least the baseline recorded in Preconditions (read the `Total` line; the exit status follows ExUnit's 90% threshold rule in architecture §7) |
@@ -3257,20 +4096,20 @@ summary line of each.
 | 14 | `grep -rn "try do" lib/gamio/domain lib/gamio/analysis lib/gamio/commands/analyze.ex` | no lines |
 | 15 | `grep -rn "IO.puts\|IO.write" lib/gamio/commands lib/gamio/analysis lib/gamio/domain priv/extractors` | no lines |
 | 16 | `grep -n "Cross-references and coupling analyses.*built" .opencode/docs/architecture.md` | one line printing |
+| 17 | `./gamio help \| grep -c '"name":"analyze"'` | prints `1` (the help document lists `analyze`) |
 
 Acceptance criteria. Each one must be proven by a check that passed. Same
 mapping as the product doc §3, with the exact commands.
 
 | AC | Proven by | Command | Expect |
 | --- | --- | --- | --- |
-| AC1 | `Gamio.Commands.AnalyzeTest` "collect then analyze coupling.cycles succeeds on a generated app and an umbrella without Gamio" | `mix test test/gamio/commands/analyze_test.exs` | exit 0 |
-| AC2 | `Gamio.Analysis.CouplingCyclesTest` "lists each cyclic group with members, suggested layering and closing edge evidence" and `Gamio.Commands.AnalyzeTest` "coupling.cycles returns cycle findings with evidence on the exploration store" | `mix test test/gamio/analysis/coupling_cycles_test.exs test/gamio/commands/analyze_test.exs` | exit 0 |
+| AC1 | `Gamio.Commands.AnalyzeTest` "collect then analyze coupling.cycles succeeds on a generated app and an umbrella without Gamio", `Gamio.Extract.BuiltinElixirTest` "xref phase records the edge kinds and each kind of cross-reference with file and line" and `Gamio.Commands.CollectTest` "phases xref implies source and groups and stores the umbrella's cross-app edges" | `mix test test/gamio/commands/analyze_test.exs test/gamio/extract/builtin_elixir_test.exs test/gamio/commands/collect_test.exs` | exit 0 |
+| AC2 | `Gamio.Analysis.CouplingCyclesTest` "lists each cyclic group with members, suggested layering, break edges and edge evidence" and `Gamio.Commands.AnalyzeTest` "coupling.cycles returns cycle findings with evidence on the exploration store" | `mix test test/gamio/analysis/coupling_cycles_test.exs test/gamio/commands/analyze_test.exs` | exit 0 |
 | AC3 | `Gamio.Commands.AnalyzeTest` "umbrella fixture coupling.cycles matches the golden file" | `mix test test/gamio/commands/analyze_test.exs` | exit 0 |
 | AC4 | `Gamio.Commands.AnalyzeTest` "an unknown analysis id names the id and the valid analyses" | `mix test test/gamio/commands/analyze_test.exs` | exit 0 |
-| AC5 | `Gamio.Analysis.CatalogTest` "each analysis returns findings with the seven required fields on the sample" and `Gamio.Analysis.FindingTest` "new/7 builds the seven required fields and sorts unique evidence" | `mix test test/gamio/analysis/catalog_test.exs test/gamio/analysis/finding_test.exs` | exit 0 |
+| AC5 | `Gamio.Analysis.CatalogTest` "each analysis returns findings with the seven required fields on the sample", `Gamio.Analysis.FindingTest` "new/7 builds the seven required fields and sorts unique evidence" and "new/7 keeps the first 20 evidence entries and counts them all", and `Gamio.Commands.AnalyzeTest` "the limit parameter caps findings and reports total and truncated" | `mix test test/gamio/analysis/catalog_test.exs test/gamio/analysis/finding_test.exs test/gamio/commands/analyze_test.exs` | exit 0 |
 | AC6 | `Gamio.Analysis.CatalogTest` "each analysis returns identical findings when run twice on the sample" and the ordering assertions in the nine analysis test files | `mix test test/gamio/analysis` | exit 0 |
 | AC7 | `Gamio.Analysis.ParamsTest` "in_scope?/2 matches a namespace and its dotted children only" and scope tests in the analysis test files | `mix test test/gamio/analysis/params_test.exs test/gamio/analysis` | exit 0 |
 | AC8 | `Gamio.DSMTest` and `Gamio.CentralityTest` (each calling `doctest`) | `mix test test/gamio/domain/dsm_test.exs test/gamio/domain/centrality_test.exs` | exit 0 |
-| AC9 | `Gamio.Commands.DescribeTest` "plain describe lists every table, the run's edge kinds and the analysis catalog", its topic test and golden; `Gamio.Analysis.CatalogTest` list/fetch tests | `mix test test/gamio/commands/describe_test.exs test/gamio/analysis/catalog_test.exs` | exit 0 |
+| AC9 | `Gamio.Commands.DescribeTest` "plain describe lists every table, the run's edge kinds and the analysis catalog", its topic test and golden; `Gamio.Analysis.CatalogTest` list/fetch tests; the help golden with the `analyze` entry | `mix test test/gamio/commands/describe_test.exs test/gamio/analysis/catalog_test.exs && ./gamio help \| grep -c '"name":"analyze"'` | exit 0; the grep prints `1` |
 | AC10 | `Gamio.Commands.AnalyzeTest` "a language-specific analysis fails on a run of another language naming its languages" | `mix test test/gamio/commands/analyze_test.exs` | exit 0 |
-

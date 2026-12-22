@@ -8,17 +8,18 @@ standalone CLI, outside the analysed project, which never depends on it (decisio
 Facts enter its store only through a facts file written by a language extractor
 (`.opencode/docs/facts-format.md`, decision D-13); the Elixir extractor is built in and runs
 inside the target with `mix run --no-start` (decision D-14). Today it has the output contract
-(`Gamio.API`), the escript entry (`Gamio.Interface.CLI`) and an empty supervision tree.
+(`Gamio.API`), the escript entry (`Gamio.Interface.CLI`), the facts reader, the SQLite store
+and the `collect`, `ingest` and `runs` commands (feature 001); features 002–006 are drafted.
 Dependencies: `exqlite`, `jason`, `credo` (dev/test) and `ex_doc` (dev). There is no `config/` and no Dialyzer or Sobelow — do not reference tooling
 that isn't wired up.
 
-The full contract (layers, design rules, testing contract, decisions D-1…D-14) is in
+The full contract (layers, design rules, testing contract, decisions D-1…D-16) is in
 `.opencode/docs/architecture.md`. Read it before planning a change; this file is the short
 version.
 
-Toolchain: `elixir: "~> 1.17"` in `mix.exs` (locally 1.20.3 on OTP 29). CI
-(`.github/workflows/ci.yml`) runs Elixir 1.17.3, 1.18.6, 1.19.7 and 1.20.5, so no function
-or option newer than Elixir 1.17 may be used. No `.tool-versions`.
+Toolchain: `elixir: "~> 1.18"` in `mix.exs` (locally 1.20.3 on OTP 29). CI
+(`.github/workflows/ci.yml`) runs Elixir 1.18.6, 1.19.7 and 1.20.5, so no function
+or option newer than Elixir 1.18 may be used (decision D-15). No `.tool-versions`.
 
 ## Commands
 
@@ -27,7 +28,7 @@ mix deps.get
 mix compile --warnings-as-errors          # add --force to recompile everything
 mix format --check-formatted
 mix credo --strict
-mix test                                  # 6 tests in test/gamio/
+mix test                                  # 104 tests in test/gamio/ and test/support/
 mix test test/gamio/api_test.exs:6        # single test by line
 mix test --cover                          # read the "Total" line; it exits 1 below the default 90% threshold
 mix escript.build                         # writes ./gamio
@@ -62,10 +63,11 @@ mix docs
 - `mix compile --warnings-as-errors`: zero warnings, new or old.
 - `mix format --check-formatted`: zero violations.
 - `mix credo --strict`: zero violations (the project is clean today).
+  Build docs run it in every step's validation, not only at the end.
 - `mix test`: passes. Run the tests of the files you changed while working, the full
   suite before you finish.
 - Every new public function or module has tests. Test coverage (the `Total` line of
-  `mix test --cover`, 78.57% today) does not go down, except in a change that only
+  `mix test --cover`, 87.82% on 2026-12-22) does not go down, except in a change that only
   removes code.
 
 ## Git and pull requests
@@ -100,12 +102,14 @@ When the user asks for a style or standard change, decide its scope first:
 - `.formatter.exs` includes `config/**/*.{ex,exs}` in its inputs even though `config/` does
   not exist yet; that is intentional, not a stale path.
 - Stdout belongs to the one JSON document the escript prints. Nothing else writes to it;
-  extractor output is captured. `System.halt/1` appears only in the escript's `main/1`.
+  extractor output is captured. JSON is always the default; text (Markdown, tables) is
+  printed only when the caller passes an explicit `--format` (decision D-16). Strings
+  from outside Gamio pass `String.replace_invalid/1` so `Jason.encode!` never raises. `System.halt/1` appears only in the escript's `main/1`.
 - The core is language-neutral (design rule 15): only `lib/gamio/extract/` and
   `priv/extractors/` may know a language. Anything language-specific in the store is data
   (kinds, `attributes`), never a column.
 - The Elixir extractor (`priv/extractors/elixir/`) runs in the *target's* VM, compiled by the
-  target's Elixir: no dependencies (it carries its own JSON encoder), Elixir 1.17-compatible,
+  target's Elixir: no dependencies (it encodes with Elixir's built-in `JSON`), Elixir 1.18-compatible,
   public Mix APIs only — never the private `Mix.Dep.*` functions archeometer relied on.
 - The escript cannot load exqlite's native library from inside its archive; feature 001
   extracts it to the user cache directory first (decision D-12).

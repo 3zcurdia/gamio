@@ -1,7 +1,7 @@
 # Build: 005 — Importers, report and diff
 
 **Product doc:** `.opencode/docs/features/005-importers-report-and-diff.md`
-**Planned:** 2026-12-21 at commit e31b4c6
+**Planned:** 2026-12-21 at commit e31b4c6; revised 2026-12-22 (shared decisions S1–S13; reconciled with the final 002, 003 and 004 build docs)
 **Steps:** 27
 
 ---
@@ -26,8 +26,8 @@
 9. Stop and report, without guessing, when: an instruction is unclear; an
    instruction conflicts with the code you find; a file, function, column or
    route that the step expects does not exist; a step needs a file or a
-   dependency it does not list; a validation fails 3 times; a step asks for a
-   human check.
+   dependency it does not list; a test this doc writes out contradicts the
+   spec it tests; a validation fails 3 times; a step asks for a human check.
 10. A report gives: the step number, the instruction, what you found (file and
     line, or the command output), and the smallest change that would fix it.
     Then wait for the user.
@@ -40,9 +40,10 @@
 
 Give the owner and the agent optional Elixir importers for exported coverage,
 Credo JSON and Ecto associations, the two analyses that consume them, the
-`report`, `diff` and `analyze` text-format commands, and a custom Credo check
-that enforces Gamio's purity rules. Every new fact stays in the store and
-every read command stays read-only.
+`report` and `diff` commands (JSON by default, text only on request), the
+`analyze` text formats, and a custom Credo check that enforces Gamio's
+purity rules. Every new fact stays in the store and every read command stays
+read-only.
 
 ### 2.2 Read before step 1
 
@@ -64,12 +65,15 @@ every read command stays read-only.
   records, sorting, `:persistent_term`, phase return shape.
 - `priv/extractors/elixir/source.ex` — module-forming AST walk and
   `Code.string_to_quoted/2` with `static_atoms_encoder`.
-- `priv/extractors/elixir/facts.ex` and `priv/extractors/elixir/json.ex` —
-  `write/10`, sort and dedupe rules, own JSON encoder.
-- `priv/extractors/elixir/extractor.exs` — argv parsing, required files,
-  phase dispatch order and rescue rule.
-- `lib/gamio/extract/elixir.ex` — embedded source lists, `mix run` argv,
-  timeout and cleanup.
+- `priv/extractors/elixir/facts.ex` — `write/3` (one map of record lists;
+  a missing key counts as `[]`), `counts/1` (keeps only non-zero numbers),
+  sort and dedupe rules, `clean/1` (UTF-8) and `JSON.encode!/1` per record.
+- `priv/extractors/elixir/extractor.exs` — `FactsExtractor.Main`: argv
+  parsing, the require list, phase order (groups, source, xref, beam) and
+  the per-phase `rescue`. 004 Step 2 Do.5 holds its exact content.
+- `lib/gamio/extract/builtin_elixir.ex` — `Gamio.Extract.BuiltinElixir`:
+  the `@files` list of embedded extractor files, `@default_phases`
+  (`source, beam, groups, xref`), the `mix run` argv, timeout and cleanup.
 - `lib/gamio/analysis/complexity_hotspots.ex` and
   `lib/gamio/analysis/coupling_cycles.ex` — nearest analyses: `@behaviour
   Gamio.Analysis`, `Params`, `Finding.new/7`, finding shape and order.
@@ -80,11 +84,19 @@ every read command stays read-only.
   `lib/gamio/commands/read.ex` — command option validation, format check,
   shared context/run helpers.
 - `lib/gamio/render/mermaid.ex` — pure text renderer shape.
-- `lib/gamio/interface/cli.ex` — JSON printing and exit statuses.
+- `lib/gamio/interface/cli.ex` — JSON printing, exit statuses and the
+  value-less flags list.
+- `lib/gamio/api.ex` — `Gamio.API.commands/0` (the `gamio help` list) and
+  `test/golden/help.json`, both built by feature 003.
+- `lib/gamio/analysis/params.ex` — `edge_kinds/3`, `in_scope?/2` and the
+  metadata helpers.
+- `deps/credo/lib/credo/test/case.ex` — `Credo.Test.Case`:
+  `to_source_file/2`, `run_check/2`.
 - `test/support/elixir_project.ex` and `test/support/exploration.ex` — fixture
   generators and fact-store seeding helpers.
 - `test/support/analysis_data.ex` — shared pure analysis fixture.
-- `test/gamio/extract/elixir_test.exs`,
+- `test/gamio/extract/builtin_elixir_test.exs` (helpers `project/2`,
+  `extract/3`, `records_named/2`, `phase_view/1`, `write_extra/3`),
   `test/gamio/commands/collect_test.exs`,
   `test/gamio/store/sqlite/reader_test.exs`,
   `test/gamio/analysis/catalog_test.exs`,
@@ -117,11 +129,13 @@ every read command stays read-only.
 3. Append-only runs with natural keys (rule 3): `collect` creates a new run;
    no statement changes or deletes an earlier run's rows; every table has a
    natural primary key; unresolved references are never dropped silently.
-4. One JSON document with `ok` (rule 4): every command except text formats
-   prints one map with `ok` plus `data` or `error`, exit 0 when true and 1
-   when false. `report` and `analyze --format md|table` print text on stdout
-   with exit 0 on success; their errors are still the JSON error document
-   with exit 1.
+4. One JSON document with `ok` (rule 4): every command prints one map with
+   `ok` plus `data` or `error`, exit 0 when true and 1 when false. JSON is
+   always the default; there is no terminal detection. Text is printed only
+   when the caller asks for it: `report --format md` and `analyze --format
+   md|table` print the raw text with exit 0. `report` without `--format`
+   answers `{"ok":true,"data":{"run_id":N,"profile":"…","markdown":"…"}}`.
+   Errors are always the JSON error document with exit 1.
 5. Read-only by default (rule 5): only `collect` writes, including the
    version 1 to 2 migration; every read command opens the store read-only
    with `mode: :readonly`; `query` rejects non-SELECT/WITH statements with
@@ -151,8 +165,11 @@ every read command stays read-only.
     lib priv test/support` prints nothing.
 12. Failures are values (rule 12): functions that can fail return `{:ok,
     value}` or `{:error, plain string}`; branch with `with` and pattern
-    matching. The extractor phase `try/rescue` turns an exception into one
-    `failed` phase record, and is the only rescue in this build.
+    matching. Two exceptions, and no others: the extractor phase
+    `try/rescue` turns an exception into one `failed` phase record; and
+    `FactsExtractor.Coverage` wraps `:cover.import/1` in `catch :exit` (Step
+    10), because OTP's cover server exits (it does not return `{:error, _}`)
+    when the file is not cover data.
 13. No processes for structure (rule 13): no GenServer, Agent or Task is
     added in this feature; analyses, renderers, report and diff start no
     process.
@@ -161,16 +178,31 @@ every read command stays read-only.
 15. Language-neutral core (rule 15): Elixir-specific names, ASTs and tools
     live only under `priv/extractors/elixir/` and `lib/gamio/extract/`;
     `lib/gamio/domain/`, `lib/gamio/analysis/` and `lib/gamio/render/` know
-    no Elixir syntax; the store tables use neutral columns.
+    no Elixir syntax; the store tables use neutral columns. Whether an edge
+    kind is a code dependency is data (the `dependency` field of
+    `edge_kind`, facts-format §2), never a kind name written in the core.
+    Coupling analyses, report graphs and diff edge counts use only kinds
+    whose `dependency` is true, unless the caller names kinds explicitly.
 16. Module and docs standard: every module has `@moduledoc`; every public
     function in `lib/` has `@doc` and `@spec`; extractor files under
     `priv/extractors/elixir/` keep `@moduledoc false` and no `@doc`/`@spec`.
-17. Elixir `~> 1.17` compatibility (decision D-4): no function or option
-    introduced after Elixir 1.17; no built-in `JSON` module.
-18. JSON library boundary: only `Gamio.Facts`, `Gamio.Store.SQLite.Writer`
-    and `Gamio.Interface.CLI` call `Jason` in `lib/`. The extractor uses its
-    own `FactsExtractor.JSON`; tests may use `Jason.decode!/1` and
-    `Jason.encode!/1`.
+    The custom Credo check lives outside `lib/` (`credo/checks/`), because
+    Credo is a dev/test dependency and `lib/` must compile in `prod` for the
+    hex escript.
+17. Elixir `~> 1.18` compatibility (decision D-4): no function or option
+    introduced after Elixir 1.18; the extractor supports targets on Elixir
+    1.18 or newer. Gamio uses `jason` (D-5); the extractor, which has no
+    dependencies, uses Elixir's built-in `JSON` module (`JSON.encode!/1`,
+    `JSON.decode/1`), present since Elixir 1.18.
+18. JSON library boundary: this feature adds no `Jason` call in `lib/`.
+    `Jason` stays in exactly the seven production modules feature 004
+    leaves: `Gamio.Facts`, `Gamio.Store.SQLite.Writer`,
+    `Gamio.Store.SQLite.Reader`, `Gamio.Query.Params`,
+    `Gamio.Query.Builder`, `Gamio.Analysis.Params` and
+    `Gamio.Interface.CLI`. Tell:
+    `grep -rln "Jason" lib/gamio --include='*.ex' | sort` prints exactly
+    those seven files. The extractor uses Elixir's built-in `JSON`;
+    tests may use `Jason.decode!/1` and `Jason.encode!/1`.
 19. Stdout boundary: nothing in `lib/` or `priv/extractors/elixir/` calls
     `IO.puts`; the extractor writes only its facts file; the CLI prints the
     single output and calls `System.halt/1` only in `main/1`.
@@ -182,6 +214,36 @@ every read command stays read-only.
 21. Lessons from feature 001 drifts: do not write `~s(...)` around a string
     that contains `)`; derive expected counts by counting the fixture in the
     same step; a hermetic `PATH` includes git's directory plus `:/bin:/usr/bin`.
+22. Records parsed by `Gamio.Facts` have atom keys (`record.unit`,
+    `record.symbol`); nested objects inside them (`record.symbol`) keep
+    string keys (`symbol["name"]`). Store and snapshot maps have string
+    keys.
+23. Bounded output (S9): report Mermaid graphs draw collapsed edges (one per
+    `{language, from, to, kind}`) and at most 100 nodes, and print
+    `Graph truncated: showing N of M units.` when cut. Findings keep feature
+    004's evidence cap (20) and `metrics["evidence_total"]`.
+24. Strings from outside Gamio that enter facts pass
+    `String.replace_invalid/1` (the Credo importer's strings), so
+    `Jason.encode!` never raises on them.
+
+### 2.5 Pull requests
+
+Every PR ends on a step whose **Validate** runs the full gate set (`mix
+format --check-formatted`, `mix test`, `mix credo --strict`), so each PR is
+green on its own. Each holds at most about 300 net new lines of `lib/` and
+`priv/` code (tests excluded).
+
+- PR 1 — steps 1–7: coverage and issue facts, store schema version 2 with the
+  `dependency` column, writer, reader, query metadata.
+- PR 2 — steps 8–10: seven phase records, coverage and Credo importers.
+- PR 3 — steps 11–12: Ecto importer and the `collect` options.
+- PR 4 — steps 13–17: the two analyses, the catalog, and dependency-only
+  default edge kinds.
+- PR 5 — steps 18–20: renderer behaviour, Markdown and table renderers.
+- PR 6 — steps 21–23: report builder, `report` command, `analyze --format
+  md|table`.
+- PR 7 — steps 24–27: diff, `gamio help` entries, the custom Credo check,
+  architecture.md.
 
 ## 3. Preconditions
 
@@ -194,6 +256,9 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 | Feature 003 done | `grep -n "^\*\*Status:\*\* done" .opencode/docs/features/003-read-only-exploration-commands.md` | one line |
 | Feature 004 done | `grep -n "^\*\*Status:\*\* done" .opencode/docs/features/004-cross-references-and-coupling-analyses.md` | one line |
 | Credo config exists | `test -f .credo.exs` | exit 0 |
+| Help list exists (feature 003) | `grep -n "def commands" lib/gamio/api.ex && test -f test/golden/help.json` | one line, exit 0 |
+| Evidence cap exists (feature 004) | `grep -n "evidence_total" lib/gamio/analysis/finding.ex` | at least one line |
+| Extractor state of feature 004 (Steps 8–12 edit it) | `grep -n "def write(path, header, facts)" priv/extractors/elixir/facts.ex && grep -n '@default_phases \["source", "beam", "groups", "xref"\]' lib/gamio/extract/builtin_elixir.ex && grep -n '"xref.ex"' lib/gamio/extract/builtin_elixir.ex priv/extractors/elixir/extractor.exs && grep -n 'defp run_xref' priv/extractors/elixir/extractor.exs && grep -n '@phases \["source", "beam", "groups", "xref"\]' lib/gamio/commands/collect.ex` | every grep prints a line (`"xref.ex"` once in each file) |
 | Base tests pass and record coverage | `mix test` then `mix test --cover` | `mix test` exits 0 with 0 failures; write down the `Total` line printed by `mix test --cover` (its exit status is ExUnit's threshold rule) |
 | Lint gate exists in CI | `grep -n "mix credo --strict" .github/workflows/ci.yml` | one line in the Lint step |
 | Toolchain present | `mix --version && git --version` | both exit 0 and print versions |
@@ -202,7 +267,7 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 
 ### Step 1 — Coverage and issue facts records
 
-**Covers:** AC1, AC3, AC5, AC6, AC13 (facts parsing half)
+**Covers:** AC1, AC3, AC4, AC5, AC6, AC13 (facts parsing half)
 
 **Files:**
 - edit `lib/gamio/facts.ex`
@@ -216,6 +281,10 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 - edit `.opencode/docs/facts-format.md`
 
 **Do:**
+0. The fixtures below use real Credo categories as `severity`
+   (`readability`, `refactor`, `warning`) and declare `ecto_assoc` with
+   `"dependency":false`; the `remote_call` kind omits `dependency`, which
+   means `true`.
 1. Create `test/fixtures/facts/imports_v1.jsonl` with exactly these lines
    (one JSON object per line, final newline):
 
@@ -228,7 +297,7 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 {"record":"phase","name":"groups","status":"ok","message":null,"counts":{"group":1}}
 {"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":4,"symbol":3}}
 {"record":"phase","name":"xref","status":"ok","message":"recompiled the project","counts":{"edge_kind":1,"edge":2,"unresolved":1}}
-{"record":"edge_kind","name":"ecto_assoc","compile_time":false,"meaning":"an Ecto association between two schema modules"}
+{"record":"edge_kind","name":"ecto_assoc","compile_time":false,"meaning":"an Ecto association between two schema modules","dependency":false}
 {"record":"edge_kind","name":"remote_call","compile_time":false,"meaning":"a call to another function"}
 {"record":"group","name":"shop","kind":"otp_app","path":".","external":false}
 {"record":"unit","name":"Shop.Accounts","kind":"module","group":"shop","file":"lib/shop/accounts.ex","line":1,"loc":20,"documented":true,"attributes":{}}
@@ -249,8 +318,8 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 {"record":"coverage","unit":"Shop.Billing","symbol":{"name":"charge","arity":2,"kind":"def"},"covered_lines":5,"relevant_lines":8}
 {"record":"coverage","unit":"Shop.Comment","symbol":null,"covered_lines":3,"relevant_lines":3}
 {"record":"coverage","unit":"Shop.Post","symbol":null,"covered_lines":1,"relevant_lines":5}
-{"record":"issue","check":"Credo.Check.Readability.ModuleDoc","severity":"design","module":"Shop.Billing","file":"lib/shop/billing.ex","line":1,"message":"Modules should have a @moduledoc tag."}
-{"record":"issue","check":"Credo.Check.Refactor.CyclomaticComplexity","severity":"warning","module":"Shop.Accounts","file":"lib/shop/accounts.ex","line":4,"message":"Function is too complex (complexity is 8, max is 7)."}
+{"record":"issue","check":"Credo.Check.Readability.ModuleDoc","severity":"readability","module":"Shop.Billing","file":"lib/shop/billing.ex","line":1,"message":"Modules should have a @moduledoc tag."}
+{"record":"issue","check":"Credo.Check.Refactor.CyclomaticComplexity","severity":"refactor","module":"Shop.Accounts","file":"lib/shop/accounts.ex","line":4,"message":"Function is too complex (complexity is 8, max is 7)."}
 {"record":"issue","check":"Credo.Check.Warning.IgnoredResult","severity":"warning","module":null,"file":"lib/shop/accounts.ex","line":12,"message":"Expression result is ignored."}
 ```
 
@@ -261,11 +330,11 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 {"record":"phase","name":"beam","status":"ok","message":null,"counts":{"unit":4}}
 {"record":"phase","name":"coverage","status":"ok","message":null,"counts":{"coverage":8}}
 {"record":"phase","name":"credo","status":"ok","message":null,"counts":{"issue":2}}
-{"record":"phase","name":"ecto","status":"ok","message":null,"counts":{"edge_kind":1,"edge":0}}
+{"record":"phase","name":"ecto","status":"ok","message":null,"counts":{"edge_kind":1}}
 {"record":"phase","name":"groups","status":"ok","message":null,"counts":{"group":1}}
 {"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":4,"symbol":4}}
 {"record":"phase","name":"xref","status":"ok","message":"recompiled the project","counts":{"edge_kind":1,"edge":3}}
-{"record":"edge_kind","name":"ecto_assoc","compile_time":false,"meaning":"an Ecto association between two schema modules"}
+{"record":"edge_kind","name":"ecto_assoc","compile_time":false,"meaning":"an Ecto association between two schema modules","dependency":false}
 {"record":"edge_kind","name":"remote_call","compile_time":false,"meaning":"a call to another function"}
 {"record":"group","name":"shop","kind":"otp_app","path":".","external":false}
 {"record":"unit","name":"Shop.Accounts","kind":"module","group":"shop","file":"lib/shop/accounts.ex","line":1,"loc":20,"documented":true,"attributes":{}}
@@ -287,7 +356,7 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 {"record":"coverage","unit":"Shop.Comment","symbol":null,"covered_lines":3,"relevant_lines":3}
 {"record":"coverage","unit":"Shop.Inventory","symbol":null,"covered_lines":2,"relevant_lines":5}
 {"record":"coverage","unit":"Shop.Inventory","symbol":{"name":"restock","arity":2,"kind":"def"},"covered_lines":2,"relevant_lines":3}
-{"record":"issue","check":"Credo.Check.Refactor.CyclomaticComplexity","severity":"warning","module":"Shop.Accounts","file":"lib/shop/accounts.ex","line":4,"message":"Function is too complex (complexity is 8, max is 7)."}
+{"record":"issue","check":"Credo.Check.Refactor.CyclomaticComplexity","severity":"refactor","module":"Shop.Accounts","file":"lib/shop/accounts.ex","line":4,"message":"Function is too complex (complexity is 8, max is 7)."}
 {"record":"issue","check":"Credo.Check.Warning.IgnoredResult","severity":"warning","module":null,"file":"lib/shop/accounts.ex","line":12,"message":"Expression result is ignored."}
 ```
 
@@ -327,6 +396,21 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
       keys unchanged.
    7. Counts map gains `"coverage"` and `"issue"` entries automatically from
       `@record_types`.
+   8. Optional `dependency` on `edge_kind` (facts-format §2 already documents
+      it): append `{"dependency", :dependency, :boolean}` to the
+      `"edge_kind"` spec, add the module attribute
+      `@defaults %{"edge_kind" => %{"dependency" => true}}`, and change
+      `validate_record/5` to fill defaults before checking, exactly:
+
+```elixir
+  defp validate_record(type, spec, map, number, fields) do
+    map = Map.merge(Map.get(@defaults, type, %{}), map)
+    check_fields(type, spec, map, number, count_unknown(type, map, spec, fields), %{})
+  end
+```
+
+      A parsed edge kind is then `%{name: ..., compile_time: ...,
+      meaning: ..., dependency: true | false}`.
 
 4. Edit `.opencode/docs/facts-format.md`:
    0. Keep `schema_version` at 1 and the header row unchanged; new record
@@ -350,8 +434,10 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
       OTP :cover), credo (JSON exported by mix credo --format json) and ecto
       (source AST); they declare and write the ecto_assoc edge kind."
    4. In section 6 Elixir edge kinds, append ecto_assoc to the line and add
-      the entry `ecto_assoc` with compile_time false and meaning "an Ecto
-      association between two schema modules" to the Elixir mapping notes.
+      the entry `ecto_assoc` with compile_time false, dependency false and
+      meaning "an Ecto association between two schema modules" to the
+      Elixir mapping notes. Do not add the `dependency` field row to the
+      `edge_kind` table: it is already there.
 5. Add helper functions to `Gamio.Test.Exploration` (keep existing ones):
    - `@spec imports_facts() :: Gamio.Facts.file()` — read
      `test/fixtures/facts/imports_v1.jsonl`, split on `"\n"`, parse with
@@ -376,15 +462,19 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
      `"coverage" => 0, "issue" => 0`.
    - `test/gamio/commands/collect_test.exs`: every exact `counts` equality
      map adds `"coverage" => 0, "issue" => 0`; leave phase counts at their
-     current values until Step 9.
+     current values until Step 8.
 7. Add to `test/gamio/facts_test.exs`:
    - `"parse/1 accepts coverage and issue records and counts them"` — parse
      `test/fixtures/facts/imports_v1.jsonl`; assert `length(file.coverage) ==
      7`, `length(file.issues) == 3`, `file.counts["coverage"] == 7`,
      `file.counts["issue"] == 3`; assert the first coverage record equals
-     `%{"record" => "coverage", "unit" => "Shop.Accounts", "symbol" => nil,
-     "covered_lines" => 3, "relevant_lines" => 10}`; assert the issue with
-     module null has `"module" => nil`.
+     `%{unit: "Shop.Accounts", symbol: nil, covered_lines: 3,
+     relevant_lines: 10}` (parsed records have atom keys and no `record`
+     key); assert the second coverage record's `symbol` equals
+     `%{"name" => "create_user", "arity" => 1, "kind" => "def"}`; assert
+     the issue whose `check` is `"Credo.Check.Warning.IgnoredResult"` has
+     `module: nil`; assert `Enum.map(file.edge_kinds, &{&1.name,
+     &1.dependency}) == [{"ecto_assoc", false}, {"remote_call", true}]`.
    - `"parse/1 rejects duplicate coverage keys, bad coverage symbols and
      dangling coverage units"` — use the fixture header line as line 1 and
      add the bad line as line 2: two identical module rows for
@@ -397,22 +487,26 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
    - `"parse/1 rejects duplicate issue keys"` — header line 1 plus two
      identical issue lines give `facts file line 3: duplicate issue; the
      first is on line 2.`.
+   - `"parse/1 rejects a non-boolean edge_kind dependency"` — header line 1
+     plus `{"record":"edge_kind","name":"k","compile_time":false,"meaning":"m","dependency":"no"}`
+     gives `facts file line 2: edge_kind.dependency must be a boolean.`.
 
 **Red check:** before Do.3, the new tests in `facts_test.exs` fail because
 coverage and issue records are ignored as unknown types.
 
-**Validate:** `mix test test/gamio/facts_test.exs test/gamio/commands/ingest_test.exs test/support/exploration_test.exs test/gamio/commands/collect_test.exs && grep -n '### coverage' .opencode/docs/facts-format.md && grep -n 'ecto_assoc' .opencode/docs/facts-format.md`
+**Validate:** `mix test test/gamio/facts_test.exs test/gamio/commands/ingest_test.exs test/support/exploration_test.exs test/gamio/commands/collect_test.exs && grep -n '### coverage' .opencode/docs/facts-format.md && grep -n 'ecto_assoc' .opencode/docs/facts-format.md && mix credo --strict`
 
-**Expect:** exit 0, 0 failures; both greps print their matching lines.
+**Expect:** exit 0, 0 failures; both greps print their matching lines. Credo's last line reads `found no issues.`
 
 **If it fails:** a coverage symbol type error means `valid?/2` fell through to
 the generic clause; add the `:coverage_symbol_or_null` branch. A missing
 `"coverage"` or `"issue"` key in the built map means Do.3.6 skipped one of
-the two new explicit keys.
+the two new explicit keys. A warning `ignored ... edge_kind.dependency`
+means Do.3.8's spec entry is missing.
 
 ### Step 2 — Store schema version 2 and the version 1 migration
 
-**Covers:** AC18 (store half)
+**Covers:** AC4 (dependency column), AC18 (store half)
 
 **Files:**
 - edit `lib/gamio/store/sqlite/schema.ex`
@@ -458,12 +552,24 @@ CREATE TABLE issues (
 );
 ```
 
-   - Add public `@doc`/`@spec migration_statements(pos_integer()) ::
-     [String.t()] | :error` returning, for `1`, `[coverage DDL string,
-     issues DDL string, "UPDATE meta SET value = '2' WHERE key =
-     'schema_version';"]` in that order and `:error` for any other version.
-     Reuse the exact DDL strings placed in a module attribute so the
-     statements are shared with `@statements`.
+   - In the existing `CREATE TABLE edge_kinds` statement, add this column
+     line directly after the `meaning` line (before `PRIMARY KEY`):
+     `dependency   INTEGER NOT NULL DEFAULT 1 CHECK (dependency IN (0, 1)),`
+   - Put the two DDL strings above in module attributes named
+     `@coverage_ddl` and `@issues_ddl` (feature 006 reuses these names), use
+     them inside `@statements`, and add exactly:
+
+```elixir
+  @dependency_ddl "ALTER TABLE edge_kinds ADD COLUMN dependency INTEGER NOT NULL DEFAULT 1 CHECK (dependency IN (0, 1));"
+
+  @doc "Returns the statements that upgrade a store from `version` to the current version."
+  @spec migration_statements(pos_integer()) :: [String.t()] | :error
+  def migration_statements(1) do
+    [@coverage_ddl, @issues_ddl, @dependency_ddl, "UPDATE meta SET value = '2' WHERE key = 'schema_version';"]
+  end
+
+  def migration_statements(_version), do: :error
+```
 2. In `Gamio.Store.SQLite`:
    - In `classify_version/2` accept only `{2, ""}` as `:ok`; for `{1, ""}`
      return `{:error, s6(db_path)}`; for `{version, ""}` with `version > 2`
@@ -491,12 +597,14 @@ CREATE TABLE issues (
      #{db_path} uses schema version 3, newer than this Gamio supports (2).`.
    - Add `"open_write upgrades a version 1 store to version 2 keeping its
      rows"`: call `SQLite.open_write(db_path)`, then on that connection
-     execute `DROP TABLE coverage`, `DROP TABLE issues`, `UPDATE meta SET
-     value = '1' WHERE key = 'schema_version'` and `INSERT INTO runs (id,
-     root, git_sha, started_at, finished_at) VALUES (1, '/r', 'abc', 't',
-     't')`, close it; call `SQLite.open_write(db_path)`, close it; assert
-     `meta_value == "2"`, `coverage` and `issues` are in `table_names`, and
-     `SELECT COUNT(*) FROM runs` is `1` with root `'/r'`.
+     execute `DROP TABLE coverage`, `DROP TABLE issues`, `ALTER TABLE
+     edge_kinds DROP COLUMN dependency`, `UPDATE meta SET value = '1' WHERE
+     key = 'schema_version'` and `INSERT INTO runs (id, root, git_sha,
+     started_at, finished_at) VALUES (1, '/r', 'abc', 't', 't')`, close it;
+     call `SQLite.open_write(db_path)`, close it; assert `meta_value ==
+     "2"`, `coverage` and `issues` are in `table_names`, `PRAGMA
+     table_info(edge_kinds)` lists a column named `dependency`, and `SELECT
+     COUNT(*) FROM runs` is `1` with root `'/r'`.
    - Add `"open_readonly rejects a version 1 store with the upgrade
      message"`: create a database with `CREATE TABLE meta (key TEXT NOT NULL
      PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES
@@ -511,9 +619,9 @@ CREATE TABLE issues (
 **Red check:** before Do.1–Do.2, both test files fail on schema version 1 and
 missing `coverage`/`issues` tables.
 
-**Validate:** `mix test test/gamio/store/sqlite/schema_test.exs test/gamio/store/sqlite/reader_test.exs`
+**Validate:** `mix test test/gamio/store/sqlite/schema_test.exs test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** if `open_write` returns `not a Gamio store` on the v1
 fixture, the test fixture missed the `meta` row; if it returns a SQL error
@@ -546,6 +654,9 @@ when no transaction is open (the writer starts its transaction later).
    - `"write_run with coverage and issues leaves earlier runs unchanged"`:
      write `imports_v1`, then `imports_v2`; assert run 1 has 7 coverage and 3
      issue rows and run 2 has 8 coverage and 2 issue rows.
+   - `"write_run stores the edge kind dependency flag"`: write
+     `Exploration.imports_facts()`; `SELECT name, dependency FROM edge_kinds
+     ORDER BY name` returns `[["ecto_assoc", 0], ["remote_call", 1]]`.
 2. In `Gamio.Store.SQLite.Writer`:
    - Extend the insert pipeline in `insert_files/3` after `insert_unresolved`
      to call `insert_coverage` then `insert_issues`.
@@ -553,21 +664,25 @@ when no transaction is open (the writer starts its transaction later).
      unit_name, symbol_name, symbol_arity, symbol_kind, covered_lines,
      relevant_lines) VALUES (?, ?, ?, ?, ?, ?, ?, ?)` over
      `file.coverage`: language from `file.header.language`; the unit field
-     from `record["unit"]`; when `record["symbol"]` is `nil` write `""`,
-     `-1`, `""`; otherwise write `symbol["name"]`, `symbol["arity"]`,
-     `symbol["kind"]`; then `covered_lines` and `relevant_lines`.
+     from `record.unit`; when `record.symbol` is `nil` write `""`, `-1`,
+     `""`; otherwise write `record.symbol["name"]`,
+     `record.symbol["arity"]`, `record.symbol["kind"]`; then
+     `record.covered_lines` and `record.relevant_lines`.
    - `insert_issues`: SQL `INSERT INTO issues (run_id, language, check_name,
      severity, module, file, line, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-     over `file.issues`: language from header; `check` as `check_name`;
-     `severity`; `module` is `record["module"] || ""`; `file`; `line`;
-     `message`.
+     over `file.issues`: language from header; `record.check` as
+     `check_name`; `record.severity`; `record.module || ""`; `record.file`;
+     `record.line`; `record.message`.
+   - `edge_kind_rows/2`: the SQL becomes `INSERT INTO edge_kinds (run_id,
+     language, name, compile_time, meaning, dependency) VALUES (?, ?, ?, ?,
+     ?, ?)` and each row appends `bool(kind.dependency)`.
 
-**Red check:** before Do.2, both new tests fail because the tables have no
-rows (the writer ignores the new lists).
+**Red check:** before Do.2, the new tests fail because the tables have no
+rows (the writer ignores the new lists) and every `dependency` is 1.
 
-**Validate:** `mix test test/gamio/store/sqlite/writer_test.exs`
+**Validate:** `mix test test/gamio/store/sqlite/writer_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** if a foreign-key error names `coverage`, the unit name or
 run source row was passed in the wrong argument order; the columns in Do.2
@@ -597,9 +712,9 @@ are exact.
 **Red check:** before Do.1, the scoped queries fail with `no such table:
 coverage` / `main.coverage` or the view creation omits the new tables.
 
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs`
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** a `no such table: coverage` inside the temp view statement
 means the table list in `Reader.query/6` was edited but the old list remains
@@ -616,35 +731,95 @@ somewhere; search the function for the table-name list and update it once.
 - edit `test/golden/module.json`
 
 **Do:**
-1. In `Reader.module_info/4`, after the existing queries and before
-   returning, add two keys to the dossier:
-   - `"issues"`: query
-     `SELECT language, check_name, severity, module, file, line, message
-     FROM issues WHERE run_id = ? AND (module = ? OR file = ?) ORDER BY file,
-     line, check_name, severity, module, message` binding `[run_id, name,
-     unit_file_or_empty]` where `unit_file_or_empty` is the unit's `file` or
-     `""` when nil; map each row to
-     `%{"language" => ..., "check" => check_name, "severity" => ...,
-     "module" => nil_or_string, "file" => ..., "line" => ..., "message" =>
-     ...}` with `module` mapped from `""` to `nil`.
-   - `"coverage"`: query
-     `SELECT symbol_name, symbol_arity, symbol_kind, covered_lines,
-     relevant_lines FROM coverage WHERE run_id = ? AND language = ? AND
-     unit_name = ? ORDER BY symbol_name, symbol_arity, symbol_kind` binding
-     `[run_id, unit_language, name]`. When no rows return `nil`. Otherwise
-     the module row is the row with `symbol_name == ""` (its covered and
-     relevant lines; if absent use 0 and 0 only for totals while still
-     reporting symbol rows; do not invent 100%) and the symbol rows are the
-     remaining rows mapped to `%{"name" => symbol_name, "arity" =>
-     symbol_arity, "kind" => symbol_kind, "covered_lines" => ..., "
-     relevant_lines" => ...}`. Return `%{"covered_lines" => module_covered,
-     "relevant_lines" => module_relevant, "symbols" => symbol_rows}`.
+1. In `lib/gamio/store/sqlite/reader.ex` (feature 003's
+   `module_info/4`, which takes `%{depth: depth, language: language}` as
+   its fourth argument; do not change that signature):
+   1. In `read_module/5`, replace the `with` clause line
+      `         {:ok, units} <- unit_summaries(conn, run_id) do` with:
+
+```elixir
+         {:ok, units} <- unit_summaries(conn, run_id),
+         {:ok, coverage} <- unit_coverage(conn, run_id, lang, name),
+         {:ok, issues} <- unit_issues(conn, run_id, name, unit["file"]) do
+```
+
+   2. In the map that `read_module/5` merges into `edge_lists(rows, name)`,
+      add the two keys `"coverage" => coverage,` and `"issues" => issues,`
+      directly after `"unit" => unit,`.
+   3. Add these private functions directly after `read_module/5`.
+      Coverage keys on the unit's language; issues key on the Credo module
+      name or the unit's file (an issue with no module still matches its
+      file). The coverage map is `nil` when the unit has no coverage row;
+      the module row is the row whose `symbol_name` is `""`; when only
+      symbol rows exist, the module totals are 0 and 0 (never an invented
+      100%). An issue's `module` stored as `""` comes back as `nil`.
+
+```elixir
+  defp unit_coverage(conn, run_id, language, name) do
+    sql =
+      "SELECT symbol_name, symbol_arity, symbol_kind, covered_lines, relevant_lines FROM coverage WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY symbol_name, symbol_arity, symbol_kind"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, language, name]) do
+      {:ok, coverage_map(rows)}
+    end
+  end
+
+  defp coverage_map([]), do: nil
+
+  defp coverage_map(rows) do
+    {module_rows, symbol_rows} = Enum.split_with(rows, fn [symbol | _rest] -> symbol == "" end)
+
+    {covered, relevant} =
+      case module_rows do
+        [[_symbol, _arity, _kind, covered, relevant]] -> {covered, relevant}
+        [] -> {0, 0}
+      end
+
+    %{
+      "covered_lines" => covered,
+      "relevant_lines" => relevant,
+      "symbols" => Enum.map(symbol_rows, &coverage_symbol/1)
+    }
+  end
+
+  defp coverage_symbol([name, arity, kind, covered, relevant]) do
+    %{
+      "name" => name,
+      "arity" => arity,
+      "kind" => kind,
+      "covered_lines" => covered,
+      "relevant_lines" => relevant
+    }
+  end
+
+  defp unit_issues(conn, run_id, name, file) do
+    sql =
+      "SELECT language, check_name, severity, module, file, line, message FROM issues WHERE run_id = ? AND (module = ? OR file = ?) ORDER BY file, line, check_name, severity, module, message"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, name, file || ""]) do
+      {:ok, Enum.map(rows, &issue_map/1)}
+    end
+  end
+
+  defp issue_map([language, check, severity, module, file, line, message]) do
+    %{
+      "language" => language,
+      "check" => check,
+      "severity" => severity,
+      "module" => if(module == "", do: nil, else: module),
+      "file" => file,
+      "line" => line,
+      "message" => message
+    }
+  end
+```
+
 2. Update `ReaderTest` and add tests:
    - Existing `module_info` tests now expect `"issues" == []` and
      `"coverage" == nil` for `Exploration.seed(db_path)` runs.
    - `"module_info adds coverage rows and matching issues from the imports
      fixture"`: seed imports, call `Reader.module_info(db_path, 1,
-     "Shop.Accounts", 1)`; assert `dossier["coverage"] == %{"covered_lines"
+     "Shop.Accounts", %{depth: 1, language: nil})`; assert `dossier["coverage"] == %{"covered_lines"
      => 3, "relevant_lines" => 10, "symbols" => [%{"name" => "create_user",
      "arity" => 1, "kind" => "def", "covered_lines" => 2, "relevant_lines"
      => 8}, %{"name" => "find_user", "arity" => 1, "kind" => "def",
@@ -672,13 +847,14 @@ somewhere; search the function for the table-name list and update it once.
 **Red check:** before Do.1, the new reader and command tests fail with
 `KeyError` for `"coverage"`/`"issues"` or the map equality misses the keys.
 
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs test/gamio/commands/module_test.exs`
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs test/gamio/commands/module_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
-**If it fails:** a `FunctionClauseError` matching `module_info` means the
-query bound `name` twice; the module column of `issues` is the Credo-derived module, the file fallback
-is the unit's file. A coverage map with `None` values means empty-string
+**If it fails:** a `FunctionClauseError` on `module_info/4` means a test
+passed an integer depth: the fourth argument is `%{depth: 1, language: nil}`.
+The module column of `issues` is the Credo-derived module; the file
+fallback is the unit's file. A coverage map with `None` values means empty-string
 sentinels were not converted back.
 
 ### Step 6 — Store reader: analysis snapshot carries phases, coverage, issues and unresolved
@@ -690,7 +866,11 @@ sentinels were not converted back.
 - edit `test/gamio/store/sqlite/reader_test.exs`
 
 **Do:**
-1. In `Reader.analysis_data/2`, add four queries to the snapshot map:
+1. In `Reader.analysis_data/2`, change the edge-kinds query to
+   `SELECT language, name, compile_time, meaning, dependency FROM edge_kinds
+   WHERE run_id = ? ORDER BY language, name` and add `"dependency" =>
+   dependency == 1` to each edge-kind map. Then add four queries to the
+   snapshot map:
    - `"phases"`: `SELECT language, name, status FROM phase_results WHERE
      run_id = ? ORDER BY language, name` mapped to `%{"language" =>
      language, "name" => name, "status" => status}`.
@@ -712,7 +892,8 @@ sentinels were not converted back.
      mapped to the six string-key fields in the same names (`"file"` and
      `"line"` may be null).
    Return the map with all existing keys plus these four.
-2. Update `ReaderTest` existing `analysis_data` test: assert
+2. Update `ReaderTest` existing `analysis_data` test: assert every edge-kind
+   map has `"dependency" => true`, and assert
    `data["phases"] |> Enum.map(&{&1["name"], &1["status"]}) == [{"beam",
    "skipped"}, {"source", "ok"}]`, `data["coverage"] == []`, `data["issues"]
    == []`, and `length(data["unresolved"]) == 2`.
@@ -727,7 +908,9 @@ sentinels were not converted back.
      `"Shop.Accounts"` and check `Credo.Check.Refactor.CyclomaticComplexity`;
      `data["unresolved"] == [%{"language" => "elixir", "phase" =>
      "source", "file" => "lib/shop/accounts.ex", "line" => 16, "ref" =>
-     "Shop.Accounts.legacy/0", "reason" => "function not found"}]`.
+     "Shop.Accounts.legacy/0", "reason" => "function not found"}]`;
+     `Enum.map(data["edge_kinds"], &{&1["name"], &1["dependency"]}) ==
+     [{"ecto_assoc", false}, {"remote_call", true}]`.
    - `"analysis_data reports coverage absent without rows"`: seed
      exploration facts; assert `data["coverage"] == []` and there is no
      phase named `"coverage"` with status `"ok"`; assert `"phases"` holds the
@@ -736,16 +919,16 @@ sentinels were not converted back.
 **Red check:** before Do.1, the new assertions fail with `KeyError` on
 `"phases"` or `"coverage"`.
 
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs`
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** if `"phases"` lists `"beam"` before `"source"`, the order is
 by `language, name` and both are Elixir, so `"beam"` comes first; keep it.
 If coverage order places the module row after symbol rows, check the
 `ORDER BY` uses `symbol_name` (empty string sorts before letters).
 
-### Step 7 — Query schema metadata for the two new tables
+### Step 7 — Query schema metadata for the two new tables and the dependency column
 
 **Covers:** AC13 (describe half)
 
@@ -756,8 +939,13 @@ If coverage order places the module row after symbol rows, check the
 - edit `test/golden/describe.json`
 
 **Do:**
-1. In `Gamio.Query.Schema`, append these two table tuples after `unresolved`
-   in the table attribute and update the module doc if it lists fourteen:
+1. In `Gamio.Query.Schema`, in the `edge_kinds` table tuple append this
+   column after `meaning`: `{"dependency", "INTEGER", nil, false, "1 when
+   the kind is a code dependency, 0 otherwise (for example an Ecto
+   association); coupling analyses, report graphs and diff edge counts use
+   only dependency kinds by default."}`. Then append these two table tuples
+   after `unresolved` in the table attribute; where the `@moduledoc` says
+   `fourteen` (or `14`) tables, change it to `sixteen` (or `16`):
    - `coverage`, meaning `Executable line coverage per unit and per symbol;
      module rows use empty symbol fields.`
      Columns: `{"run_id", "INTEGER", nil, false, "The run the coverage row
@@ -782,14 +970,14 @@ If coverage order places the module row after symbol rows, check the
      issue was reported."}`, `{"message", "TEXT", nil, false, "Issue
      message."}`.
 2. Update `test/gamio/query/schema_test.exs`: `@table_names` becomes 16 names
-   (append `"coverage"` after `"run_sources"`? Keep table order: append both
-   at the end after `"unresolved"` as `coverage`, `issues`; `table_names/0`
-   returns sorted, so sorted list is `coverage, edge_kinds, edges,
+   in schema order, with `coverage` and `issues` appended after
+   `unresolved`; `table_names/0` returns them sorted, so the sorted list is `coverage, edge_kinds, edges,
    group_edges, groups, issues, meta, phase_counts, phase_results,
    run_sources, runs, source_toolchains, symbols, unit_attributes, units,
    unresolved`); update the test name to `tables/0 returns sixteen tables in
    schema order with complete column metadata` and the flattened column count
-   to `108`; add assertions `Schema.table("coverage")["columns"] |> length()
+   to `109` (92 before this step, plus 8 coverage, 8 issues and 1
+   `dependency` column); add assertions `Schema.table("coverage")["columns"] |> length()
    == 8`, `Schema.table("issues")["meaning"] == "Credo issues imported for a
    run."`.
 3. Update `test/gamio/commands/describe_test.exs`: `length(data["tables"]) ==
@@ -797,8 +985,15 @@ If coverage order places the module row after symbol rows, check the
    `covered_lines` column with unit `"lines"`; update the unknown topic
    message's table list to sorted 16 names; add a `topic: "table:issues"`
    case asserting `table["table"]["name"] == "issues"`.
-4. Update `test/golden/describe.json`: append these two objects to the
-   `"tables"` array after `unresolved`:
+4. Update `test/golden/describe.json`: in the `edge_kinds` table object
+   append this column after the `meaning` column:
+
+```json
+          {"name": "dependency", "type": "INTEGER", "unit": null, "meaning": "1 when the kind is a code dependency, 0 otherwise (for example an Ecto association); coupling analyses, report graphs and diff edge counts use only dependency kinds by default.", "nullable": false}
+```
+
+   Then append these two objects to the `"tables"` array after
+   `unresolved`:
 
 ```json
       {
@@ -834,286 +1029,779 @@ If coverage order places the module row after symbol rows, check the
 **Red check:** before Do.1, the updated schema tests and describe tests fail
 on `length(tables) == 16` and the golden table list.
 
-**Validate:** `mix test test/gamio/query/schema_test.exs test/gamio/commands/describe_test.exs`
+**Validate:** `mix test test/gamio/query/schema_test.exs test/gamio/commands/describe_test.exs && mix format --check-formatted && mix test && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. The full `mix test` run reports `0 failures`. Credo's last line reads `found no issues.`
 
 **If it fails:** a decoded golden mismatch lists the first differing table or
 column; copy the literal strings from Do.1 and Do.4 exactly, keeping
 `"nullable"` false for every new column.
 
-### Step 8 — Extractor JSON decoder
-
-**Covers:** AC3
-
-**Files:**
-- edit `priv/extractors/elixir/json.ex`
-
-**Do:**
-1. Keep `FactsExtractor.JSON.encode/1` unchanged and add
-   `@spec decode(String.t()) :: {:ok, term()} | {:error, String.t()}` with
-   a dependency-free recursive-descent JSON parser (no `Jason`, no built-in
-   `JSON` module). The decoder accepts JSON whitespace (space, tab, newline,
-   carriage return) before and after any value and between tokens; decodes
-   objects into maps with string keys, arrays into lists, strings with the
-   escapes `\"`, `\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX`
-   (including surrogate pairs), integers and floats (with optional minus,
-   digits, fractional part and exponent), `true`, `false` and `null`.
-   Reject trailing non-whitespace after the root value. Return exact error
-   strings:
-   - empty or whitespace-only input: `"unexpected end of input"`;
-   - an unexpected character at byte offset N (0-based): `"unexpected
-     character at byte #{N}"`;
-   - a string missing its closing quote or with an invalid escape:
-     `"invalid string"`;
-   - malformed number: `"invalid number"`;
-   - missing `:` after an object key: `"expected ':'"`;
-   - missing `,` or `}` in an object: `"expected ',' or '}'"`;
-   - missing `,` or `]` in an array: `"expected ',' or ']'"`;
-   - trailing input at byte offset N: `"trailing input at byte #{N}"`.
-2. Probe with this exact command:
-
-```sh
-elixir -e 'Code.require_file("priv/extractors/elixir/json.ex"); IO.inspect(FactsExtractor.JSON.decode("{\"issues\":[{\"check\":\"A\",\"line_no\":1,\"scope\":null,\"message\":\"x\\ny\"}],\"ok\":true,\"n\":-2.5e1}"))'
-```
-
-**Validate:** `mix format priv/extractors/elixir/json.ex && mix credo --strict priv/extractors/elixir/json.ex && elixir -e 'Code.require_file("priv/extractors/elixir/json.ex"); {:ok, m} = FactsExtractor.JSON.decode("{\"a\":[1,true,null,\"x\\ny\"],\"b\":{\"k\":-2}}"); IO.inspect({m["a"], m["b"]["k"]}); IO.inspect(FactsExtractor.JSON.decode(""))'`
-
-**Expect:** format and Credo exit 0; the probe prints
-`{[1, true, nil, "x\ny"], -2}` and `{:error, "unexpected end of input"}`.
-
-**If it fails:** if the string probe raises `ArgumentError` in the encoder
-instead, the probe's escape was doubled by the shell; compare with the exact
-command above. If `decode` returns `{:error, ...}` for valid JSON, check the
-surrogate-pair branch and that object key strings are decoded before use.
-
-### Step 9 — Extractor writes ten record lists and seven phase results
+### Step 8 — Extractor writes coverage and issue lists and seven phase records
 
 **Covers:** AC1, AC2, AC3, AC4, AC17
 
+After this step every extractor run writes seven phase records. The three
+new phases (`coverage`, `credo`, `ecto`) are stubs that always record
+`"skipped"` / `"not requested"`; Steps 9, 10 and 11 each replace one stub
+function. The file contents below start from the state 004 leaves (004
+Step 1 `facts.ex`, 004 Step 2 `extractor.exs` and golden).
+
 **Files:**
-- edit `priv/extractors/elixir/facts.ex`
-- edit `priv/extractors/elixir/extractor.exs`
-- edit `test/gamio/extract/elixir_test.exs`
-- edit `test/golden/elixir_single.jsonl`
-- edit `test/gamio/commands/collect_test.exs`
+- edit `priv/extractors/elixir/facts.ex` — one line of `write/3` and two new private functions
+- edit `priv/extractors/elixir/extractor.exs` — replace the whole file
+- edit `test/gamio/extract/builtin_elixir_test.exs` — one helper, three assertion lines, one new test
+- edit `test/golden/elixir_single.jsonl` — replace the whole file
+- edit `test/gamio/commands/collect_test.exs` — three tests
 
 **Do:**
-1. In `FactsExtractor.Facts`, replace `write/10` with `write/12`:
-   `write(path, header, phases, edge_kinds, groups, group_edges, units,
-   symbols, edges, unresolved, coverage, issues)`. Keep the existing sort and
-   dedupe rules for the first ten lists and add:
-   - coverage sorted by `{unit, symbol_name, symbol_arity, symbol_kind}` with
-     `symbol` nil using `""`, `-1`, `""`; drop later duplicates with the same
-     key; record order after `unresolved` is coverage then issues.
-   - issue sorted by `{check, severity, module_or_empty, file, line,
-     message}`; drop later duplicates with the same key.
-   Encode with `FactsExtractor.JSON.encode/1` in the order header, phases,
-   edge_kinds, groups, group_edges, units, symbols, edges, unresolved,
-   coverage, issues.
-2. In `extractor.exs`, change the final `Facts.write/10` call to pass `[]`
-   for coverage and issues as the last two arguments. Record three
-   additional skipped phase records in the initial phase list:
-   `"coverage"`, `"credo"`, `"ecto"`, each status `"skipped"`, message
-   `"not requested"`, counts `%{}`. The phase list written is still sorted
-   by `Facts.write/12` by `"name"`, so the file has seven phase records even
-   when none of the new phases is requested.
-3. Update `test/golden/elixir_single.jsonl`: insert these three lines in the
-   phase block after the `beam` phase line and before the `groups` phase
-   line, byte for byte:
+1. Tests first. In `test/gamio/extract/builtin_elixir_test.exs`:
+   1. Add this helper directly after the `phase_view/1` function:
+
+```elixir
+  defp core_phase_view(records) do
+    Map.drop(phase_view(records), ["coverage", "credo", "ecto"])
+  end
+```
+
+   2. Replace every `assert phase_view(records) ==` with
+      `assert core_phase_view(records) ==`. Before the edit,
+      `grep -c "assert phase_view(records) ==" test/gamio/extract/builtin_elixir_test.exs`
+      prints `3` (the `run/3` header test, the groups test and the xref
+      test); after it, `0`. If the count before is not 3, stop and report
+      the matching lines. Change nothing else in those tests.
+   3. Add this test at the end of the module (before its final `end`):
+
+```elixir
+
+  test "a run records the coverage, credo and ecto phases skipped when not requested" do
+    root = project(:single_project, false)
+    records = extract(root, "out.jsonl", phases: ["source"])
+    skipped = %{"status" => "skipped", "message" => "not requested", "counts" => %{}}
+
+    assert Map.take(phase_view(records), ["coverage", "credo", "ecto"]) == %{
+             "coverage" => skipped,
+             "credo" => skipped,
+             "ecto" => skipped
+           }
+
+    assert records_named(records, "coverage") == []
+    assert records_named(records, "issue") == []
+  end
+```
+
+   4. Replace the whole content of `test/golden/elixir_single.jsonl` with
+      exactly these 31 lines (the file ends with one newline). They are
+      004's 28 lines plus three skipped phase records after the `beam`
+      phase record: `Facts.write/3` sorts phase records by name, and
+      `beam` < `coverage` < `credo` < `ecto` < `groups`. A skipped phase
+      has `"counts":{}` because `Facts.counts/1` keeps only non-zero
+      numbers.
 
 ```json
+{"created_at":"2000-01-01T00:00:00Z","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","language":"elixir","record":"header","root":"/fixture/root","schema_version":1,"toolchain":{"elixir":"0.0.0","otp":"0"}}
+{"counts":{"unit":6},"message":null,"name":"beam","record":"phase","status":"ok"}
 {"counts":{},"message":"not requested","name":"coverage","record":"phase","status":"skipped"}
 {"counts":{},"message":"not requested","name":"credo","record":"phase","status":"skipped"}
 {"counts":{},"message":"not requested","name":"ecto","record":"phase","status":"skipped"}
+{"counts":{"group":1},"message":null,"name":"groups","record":"phase","status":"ok"}
+{"counts":{"symbol":9,"unit":6},"message":null,"name":"source","record":"phase","status":"ok"}
+{"counts":{"edge_kind":7},"message":"recompiled the project","name":"xref","record":"phase","status":"ok"}
+{"compile_time":false,"meaning":"an alias of another module; an alias alone creates no dependency","name":"alias","record":"edge_kind"}
+{"compile_time":true,"meaning":"a behaviour implemented by a module","name":"behaviour","record":"edge_kind"}
+{"compile_time":true,"meaning":"an imported module","name":"import","record":"edge_kind"}
+{"compile_time":true,"meaning":"a macro call from another module","name":"macro","record":"edge_kind"}
+{"compile_time":false,"meaning":"a call to a function in another module","name":"remote_call","record":"edge_kind"}
+{"compile_time":true,"meaning":"a required module","name":"require","record":"edge_kind"}
+{"compile_time":true,"meaning":"a struct expansion of another module","name":"struct","record":"edge_kind"}
+{"external":false,"kind":"otp_app","name":"sample_app","path":".","record":"group"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","module_info/0","module_info/1"],"struct":false},"documented":true,"file":"lib/sample_app.ex","group":"sample_app","kind":"module","line":1,"loc":3,"name":"SampleApp","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","create_user/1","module_info/0","module_info/1","validate/1"],"struct":false},"documented":true,"file":"lib/sample_app/accounts.ex","group":"sample_app","kind":"module","line":1,"loc":25,"name":"SampleApp.Accounts","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","greet/1","greet/2","module_info/0","module_info/1"],"struct":false},"documented":true,"file":"lib/sample_app/greeter.ex","group":"sample_app","kind":"module","line":1,"loc":7,"name":"SampleApp.Greeter","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["MACRO-twice/2","__info__/1","module_info/0","module_info/1"],"struct":false},"documented":true,"file":"lib/sample_app/macros.ex","group":"sample_app","kind":"module","line":1,"loc":8,"name":"SampleApp.Macros","record":"unit"}
+{"attributes":{"behaviours":[],"exports":["__info__/1","__struct__/0","__struct__/1","insert/1","module_info/0","module_info/1"],"struct":true},"documented":true,"file":"lib/sample_app/repo.ex","group":"sample_app","kind":"module","line":1,"loc":8,"name":"SampleApp.Repo","record":"unit"}
+{"attributes":{"behaviours":["GenServer"],"exports":["__info__/1","child_spec/1","code_change/3","handle_call/3","handle_cast/2","handle_info/2","init/1","module_info/0","module_info/1","terminate/2"],"struct":false},"documented":true,"file":"lib/sample_app/worker.ex","group":"sample_app","kind":"module","line":1,"loc":8,"name":"SampleApp.Worker","record":"unit"}
+{"arity":1,"complexity":2,"documented":true,"file":"lib/sample_app/accounts.ex","kind":"def","line_end":12,"line_start":6,"loc":7,"name":"create_user","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/accounts.ex","kind":"defp","line_end":25,"line_start":23,"loc":3,"name":"helper","public":false,"record":"symbol","specced":false,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/accounts.ex","kind":"defp","line_end":29,"line_start":27,"loc":3,"name":"normalize","public":false,"record":"symbol","specced":false,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/accounts.ex","kind":"def","line_end":20,"line_start":14,"loc":6,"name":"validate","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Accounts"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/greeter.ex","kind":"def","line_end":7,"line_start":5,"loc":3,"name":"greet","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Greeter"}
+{"arity":2,"complexity":1,"documented":false,"file":"lib/sample_app/greeter.ex","kind":"def","line_end":7,"line_start":5,"loc":3,"name":"greet","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Greeter"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/macros.ex","kind":"defmacro","line_end":8,"line_start":4,"loc":5,"name":"twice","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Macros"}
+{"arity":1,"complexity":1,"documented":true,"file":"lib/sample_app/repo.ex","kind":"def","line_end":9,"line_start":7,"loc":3,"name":"insert","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Repo"}
+{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/worker.ex","kind":"def","line_end":9,"line_start":7,"loc":3,"name":"init","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Worker"}
 ```
 
-4. Update `test/gamio/extract/elixir_test.exs` tests that assert default
-   phases or phase counts: the phase names sorted are `["beam", "coverage",
-   "credo", "ecto", "groups", "source", "xref"]`; the default run reports
-   `coverage`, `credo` and `ecto` as `"skipped"` with message `"not
-   requested"`; tests requesting `phases: ["source"]` also see those three
-   skipped and `beam`/`xref` skipped; all phase count assertions become 7.
-   Update the test names only where a name says "three phases".
-5. Update `test/gamio/commands/collect_test.exs` exact counts maps: `"phase"
-   => 7`, `"coverage" => 0`, `"issue" => 0` in every whole counts map; in
-   tests asserting phase maps, assert `coverage`, `credo`, `ecto` are
-   `"skipped"` with `"not requested"`. Keep the current unknown-phase error
-   expectation unchanged in this step; Step 13 updates it to the new valid
-   phase list. Do not edit `lib/gamio/commands/collect.ex` in this step;
-   `sum_counts/1` already copies every key present in `file.counts`, so
-   `coverage` and `issue` appear with 0.
+2. In `test/gamio/commands/collect_test.exs`:
+   1. In the test
+      `"collect runs the built-in elixir extractor on a generated project and stores the run"`,
+      in the `assert data["counts"] == %{...}` map replace `"phase" => 4,`
+      with `"phase" => 7,`, and replace the line
+      `assert Enum.map(source["phases"], & &1["status"]) == ["ok", "ok", "ok", "ok"]`
+      with (phase records arrive in name order: beam, coverage, credo,
+      ecto, groups, source, xref):
 
-**Red check:** before Do.1–Do.2, the extractor tests fail on five phases and
-missing phase records; the updated golden has seven phase records.
+```elixir
+    assert Enum.map(source["phases"], & &1["status"]) ==
+             ["ok", "skipped", "skipped", "skipped", "ok", "ok", "ok"]
+```
 
-**Validate:** `mix test test/gamio/extract/elixir_test.exs test/gamio/commands/collect_test.exs`
+   2. In the test `"phases source records the other phases skipped and stores the run"`
+      and in the test
+      `"phases xref implies source and groups and stores the umbrella's cross-app edges"`,
+      in the `Map.new(source["phases"], ...)` assertion map, replace the
+      line `"beam" => {"skipped", "not requested"}` with these four lines:
 
-**Expect:** exit 0, 0 failures.
+```elixir
+             "beam" => {"skipped", "not requested"},
+             "coverage" => {"skipped", "not requested"},
+             "credo" => {"skipped", "not requested"},
+             "ecto" => {"skipped", "not requested"}
+```
 
-**If it fails:** a golden mismatch naming line order means the three lines
-were inserted after `groups`; phase records sort by `name`. If
-`FactsExtractor.Facts.write/12` raises `UndefinedFunctionError`, the
-`extractor.exs` call still passes ten arguments.
+   3. In the test
+      `"phases xref implies source and groups and stores the umbrella's cross-app edges"`,
+      in the `assert data["counts"] == %{...}` map replace `"phase" => 4,`
+      with `"phase" => 7,`.
+   4. Step 1 already added `"coverage" => 0, "issue" => 0` to these counts
+      maps; do not add them again. Do not edit `lib/gamio/commands/collect.ex`
+      in this step.
+3. Run `mix test test/gamio/extract/builtin_elixir_test.exs test/gamio/commands/collect_test.exs`;
+   the new extractor test, the golden test and the three edited collect
+   tests fail (four phase records, not seven). That is the red check.
+4. In `priv/extractors/elixir/facts.ex`:
+   1. In `write/3`, replace the line
+      `        unique(Map.get(facts, "unresolved", []), &unresolved_key/1)`
+      (the last line of the `records =` expression) with exactly:
 
-### Step 10 — Coverage importer in the Elixir extractor
+```elixir
+        unique(Map.get(facts, "unresolved", []), &unresolved_key/1) ++
+        unique(Map.get(facts, "coverage", []), &coverage_key/1) ++
+        unique(Map.get(facts, "issues", []), &issue_key/1)
+```
+
+   2. Add these functions directly after `unresolved_key/1`. Coverage records sort by unit, then symbol
+      (`nil` first); issue records by check, severity, module (`nil` as
+      `""`), file, line and message. A later duplicate key is dropped.
+
+```elixir
+
+  defp coverage_key(%{"symbol" => nil} = record), do: {record["unit"], "", -1, ""}
+
+  defp coverage_key(record) do
+    symbol = record["symbol"]
+    {record["unit"], symbol["name"], symbol["arity"] || -1, symbol["kind"]}
+  end
+
+  defp issue_key(record) do
+    {record["check"], record["severity"], record["module"] || "", record["file"], record["line"],
+     record["message"]}
+  end
+```
+
+5. Replace the whole content of `priv/extractors/elixir/extractor.exs`
+   with the block below. Compared with 004 Step 2 Do.5: the source phase
+   also runs when `coverage` or `ecto` is requested (their importers need
+   the recorded units and symbols); `run/1` calls three new stub functions
+   after `Xref.keep_recorded/2`; the phase list, the edge-kind list, the
+   edge list and the unresolved list gain the new phases' values; the map
+   passed to `Facts.write/3` gains the keys `"coverage"` and `"issues"`.
+
+```elixir
+for file <- ["facts.ex", "groups.ex", "source.ex", "beam.ex", "tracer.ex", "xref.ex"] do
+  Code.require_file(file, __DIR__)
+end
+
+defmodule FactsExtractor.Main do
+  @moduledoc false
+
+  alias FactsExtractor.{Beam, Facts, Groups, Source, Xref}
+
+  def run(argv) do
+    args = parse_args(argv, %{})
+    cwd = File.cwd!()
+    requested = String.split(args["phases"], ",")
+
+    {groups_phase, internal, {groups, group_edges, groups_unresolved}} =
+      run_groups(cwd, requested, args["include-deps"] == "true")
+
+    {source_phase, source_units, symbols, source_unresolved} =
+      run_source(cwd, requested, internal)
+
+    {xref_phase, edge_kinds, traced} = run_xref(cwd, requested, internal, source_phase)
+    {beam_phase, units, beam_unresolved} = run_beam(cwd, requested, internal, source_units)
+    {edges, xref_unresolved} = Xref.keep_recorded(traced, units)
+
+    {coverage_phase, coverage, coverage_unresolved} =
+      run_coverage(args, requested, units, symbols)
+
+    {credo_phase, issues} = run_credo(args, requested)
+
+    {ecto_phase, ecto_kinds, ecto_edges, ecto_unresolved} =
+      run_ecto(cwd, requested, internal, units)
+
+    Facts.write(args["out"], Facts.header(args["root"], args["extractor-version"]), %{
+      "phases" => [
+        groups_phase,
+        source_phase,
+        xref_counts(xref_phase, edge_kinds, edges, xref_unresolved),
+        beam_phase,
+        coverage_phase,
+        credo_phase,
+        ecto_phase
+      ],
+      "edge_kinds" => edge_kinds ++ ecto_kinds,
+      "groups" => groups,
+      "group_edges" => group_edges,
+      "units" => units,
+      "symbols" => symbols,
+      "edges" => edges ++ ecto_edges,
+      "unresolved" =>
+        groups_unresolved ++
+          source_unresolved ++
+          xref_unresolved ++ beam_unresolved ++ coverage_unresolved ++ ecto_unresolved,
+      "coverage" => coverage,
+      "issues" => issues
+    })
+  end
+
+  defp parse_args(["--" <> key, value | rest], acc),
+    do: parse_args(rest, Map.put(acc, key, value))
+
+  defp parse_args([], acc), do: acc
+
+  defp run_groups(cwd, requested, include_deps) do
+    {internal, groups, edges, unresolved} = Groups.collect(cwd, include_deps)
+    message = if "groups" in requested, do: nil, else: "recorded to support the requested phases"
+
+    counts =
+      Facts.counts([
+        {"group", length(groups)},
+        {"group_edge", length(edges)},
+        {"unresolved", length(unresolved)}
+      ])
+
+    {Facts.phase("groups", "ok", message, counts), internal, {groups, edges, unresolved}}
+  rescue
+    error ->
+      {Facts.phase("groups", "failed", Exception.message(error), %{}), nil, {[], [], []}}
+  end
+
+  defp run_source(_cwd, _requested, nil) do
+    {Facts.phase("source", "skipped", "groups phase failed", %{}), [], [], []}
+  end
+
+  defp run_source(cwd, requested, internal) do
+    if Enum.any?(["source", "xref", "coverage", "ecto"], &(&1 in requested)) do
+      {units, symbols, unresolved} = Source.collect(cwd, internal)
+
+      message =
+        if "source" in requested, do: nil, else: "recorded to support the requested phases"
+
+      counts =
+        Facts.counts([
+          {"unit", length(units)},
+          {"symbol", length(symbols)},
+          {"unresolved", length(unresolved)}
+        ])
+
+      {Facts.phase("source", "ok", message, counts), units, symbols, unresolved}
+    else
+      {Facts.phase("source", "skipped", "not requested", %{}), [], [], []}
+    end
+  rescue
+    error -> {Facts.phase("source", "failed", Exception.message(error), %{}), [], [], []}
+  end
+
+  defp run_xref(_cwd, _requested, nil, _source_phase) do
+    {Facts.phase("xref", "skipped", "groups phase failed", %{}), [], []}
+  end
+
+  defp run_xref(_cwd, _requested, _internal, %{"status" => "failed"}) do
+    {Facts.phase("xref", "skipped", "source phase failed", %{}), [], []}
+  end
+
+  defp run_xref(cwd, requested, internal, _source_phase) do
+    if "xref" in requested do
+      case Xref.collect(cwd, internal) do
+        {:ok, edges} ->
+          {Facts.phase("xref", "ok", "recompiled the project", %{}), Xref.edge_kinds(), edges}
+
+        {:error, message} ->
+          {Facts.phase("xref", "failed", message, %{}), [], []}
+      end
+    else
+      {Facts.phase("xref", "skipped", "not requested", %{}), [], []}
+    end
+  rescue
+    error -> {Facts.phase("xref", "failed", Exception.message(error), %{}), [], []}
+  end
+
+  defp xref_counts(%{"status" => "ok"} = phase, edge_kinds, edges, unresolved) do
+    counts =
+      Facts.counts([
+        {"edge_kind", length(edge_kinds)},
+        {"edge", length(edges)},
+        {"unresolved", length(unresolved)}
+      ])
+
+    %{phase | "counts" => counts}
+  end
+
+  defp xref_counts(phase, _edge_kinds, _edges, _unresolved), do: phase
+
+  defp run_beam(_cwd, _requested, nil, source_units) do
+    {Facts.phase("beam", "skipped", "groups phase failed", %{}), source_units, []}
+  end
+
+  defp run_beam(cwd, requested, internal, source_units) do
+    files = Beam.beam_files(internal)
+
+    cond do
+      "beam" not in requested ->
+        {Facts.phase("beam", "skipped", "not requested", %{}), source_units, []}
+
+      files == [] ->
+        {Facts.phase("beam", "skipped", "compiled files are missing", %{}), source_units, []}
+
+      true ->
+        {units, touched, unresolved} = Beam.collect(cwd, files, source_units)
+        counts = Facts.counts([{"unit", touched}, {"unresolved", length(unresolved)}])
+        {Facts.phase("beam", "ok", nil, counts), units, unresolved}
+    end
+  rescue
+    error -> {Facts.phase("beam", "failed", Exception.message(error), %{}), source_units, []}
+  end
+
+  defp run_coverage(_args, _requested, _units, _symbols) do
+    {Facts.phase("coverage", "skipped", "not requested", %{}), [], []}
+  end
+
+  defp run_credo(_args, _requested) do
+    {Facts.phase("credo", "skipped", "not requested", %{}), []}
+  end
+
+  defp run_ecto(_cwd, _requested, _internal, _units) do
+    {Facts.phase("ecto", "skipped", "not requested", %{}), [], [], []}
+  end
+end
+
+FactsExtractor.Main.run(System.argv())
+```
+
+6. Both `priv/` blocks are already formatted (`priv/extractors/` is in the
+   formatter inputs and in Credo's included files since 002 Step 1); copy
+   them exactly.
+
+**Red check:** Do.3 — before Do.4 and Do.5, one extractor test, the golden
+test and three collect tests fail.
+
+**Validate:** `mix test test/gamio/extract/builtin_elixir_test.exs test/gamio/commands/collect_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict`
+
+**Expect:** exit 0. The extractor file reports `15 tests, 0 failures`; the
+collect file reports `0 failures`. Credo's last line reads `found no issues.`
+
+**If it fails:** a golden mismatch in the order of phase lines means
+`Facts.write/3` was edited elsewhere: phase records sort by name. A
+`KeyError` or a missing `"coverage"` key: compare `write/3` with Do.4.1.
+A collect status list in another order: print `Enum.map(source["phases"], & &1["name"])`
+in a scratch copy of the test, then stop and report it; do not reorder
+phases in the extractor. `grep -c` not printing 3 in Do.1.2: stop and
+report.
+
+### Step 9 — Coverage importer in the Elixir extractor
 
 **Covers:** AC1, AC2, AC12
 
 **Files:**
 - create `priv/extractors/elixir/coverage.ex`
-- edit `priv/extractors/elixir/extractor.exs`
-- edit `lib/gamio/extract/elixir.ex`
-- edit `test/support/elixir_project.ex`
-- edit `test/gamio/extract/elixir_test.exs`
+- edit `priv/extractors/elixir/extractor.exs` — the require list, the alias line and the `run_coverage/4` stub
+- edit `lib/gamio/extract/builtin_elixir.ex` — the `@files` list, `run/3`'s `run_mix` call, `run_mix/7`, one new function, one `@doc` sentence
+- edit `test/support/elixir_project.ex` — one attribute and one function
+- edit `test/gamio/extract/builtin_elixir_test.exs` — three new tests
 
 **Do:**
-1. In `test/support/elixir_project.ex`, add public
-   `@doc`/`@spec export_coverage(String.t(), String.t()) :: :ok`:
-   1. `compile_project(root)`.
-   2. Take `Path.wildcard(Path.join([root, "_build", "*", "lib",
-      "*", "ebin", "*.beam"])) |> Enum.sort()`.
-   3. Start cover: `:cover.start()` returns `{:ok, _pid}` or `{:error,
-      {:already_started, _pid}}`; both continue. Any other result raises
-      `RuntimeError` with `inspect(result)`.
-   4. For each beam path call `:cover.compile_beam(path)`; collect the
-      returned module atoms in order; raise on any non-`{:ok, mod}` result.
-   5. Find the module atom whose `Atom.to_string/1` is
-      `"Elixir.SampleApp.Accounts"` and call `apply(mod, :create_user,
-      [%{id: 1}])`; ignore its return value.
-   6. Call `:cover.export(out_path, mods)`; raise unless `:ok`.
-   7. Call `:cover.stop()`; for each module atom call `:code.purge(mod)` and
-      `:code.delete(mod)`; return `:ok`.
-2. Create `priv/extractors/elixir/coverage.ex` defining
-   `FactsExtractor.Coverage` with `@moduledoc false` and one public function
-   `@spec collect(String.t(), [map()], [map()]) :: {:ok, {[map()],
-   [map()]}} | {:error, String.t()}` taking `(path, units, symbols)` where
-   `units` and `symbols` are record maps of the final source facts:
-   1. Start cover as in Do.1.3; on other result return `{:error, "Cannot
-      start :cover: #{inspect(result)}."}`. Always call `:cover.stop()`
-      before returning on every path after a successful start.
-   2. Call `:cover.import(path)`; on `{:error, reason}` return `{:error,
-      "Cannot read coverage file #{path}: #{inspect(reason)}."}`.
-   3. `mods = :cover.imported_modules()`; for each atom `mod`:
-      `name = Atom.to_string(mod) |> String.replace_prefix("Elixir.", "")`.
-      Find recorded unit in `units` whose `"name" == name` and
-      `"language" == "elixir"`; if none, add unresolved `%{"record" =>
-      "unresolved", "phase" => "coverage", "file" => nil, "line" => nil,
-      "ref" => name, "reason" => "module not found in the recorded units"}`
-      and continue. If found, call `:cover.analyse(mod, :calls, :line)`; on
-      `{:ok, entries}` keep entries `{line, count}` with integer line > 0;
-      on error return `{:error, "Cannot analyse coverage for #{name}:
-      #{inspect(reason)}."}`. Build the module row `%{"record" =>
-      "coverage", "unit" => name, "symbol" => nil, "covered_lines" =>
-      count(count > 0), "relevant_lines" => length(entries)}` and for each
-      recorded symbol of that unit (all `symbols` records with `"unit" ==
-      name` and `"language" == "elixir"`) take entries whose line is between
-      `"line_start"` and `"line_end"` inclusive; when that list is non-empty
-      add a symbol row with `"symbol" => %{"name" => symbol["name"], "arity"
-      => symbol["arity"], "kind" => symbol["kind"]}` and the covered and
-      relevant counts over those entries.
-   4. Sort coverage records by `{unit, symbol_name_or_empty,
-      symbol_arity_or_minus_one, symbol_kind_or_empty}`; sort unresolved by
-      `{phase, file_or_empty, line_or_zero, ref}`; return `{:ok, {coverage,
-      unresolved}}`.
-3. In `extractor.exs`:
-   1. Add `Code.require_file("coverage.ex", __DIR__)` with the other
-      requires.
-   2. Parse args key `"coverage"` (path or nil). Requested set includes
-      `"coverage"` when the phase list has it.
-3. In `extractor.exs`:
-   1. Add `Code.require_file("coverage.ex", __DIR__)` with the other
-      requires.
-   2. Parse args key `"coverage"` (path or nil). Requested set includes
-      `"coverage"` when the phase list has it.
-   3. Extend the entry's support rule so the groups collection and the
-      source phase also run when `"coverage"` is in the requested set: when
-      `"coverage"` is requested and `"source"` is not in the requested set,
-      the source phase record is `"ok"` with message `"recorded to support
-      the requested phases"`; when `"groups"` is not in the requested set,
-      the groups phase record is `"ok"` with the same support message.
-      `"coverage"` without `"source"` implies source exactly as `"xref"`
-      does in feature 004's entry rule 4.
-   4. After the beam phase and before writing the file, run the coverage
-      phase when `"coverage"` is in the requested set: if `args["coverage"]`
-      is nil record phase `"failed"` with message `"missing --coverage
-      path"` and empty lists; otherwise call
-      `FactsExtractor.Coverage.collect(args["coverage"], written_units,
-      source_symbols)` where `written_units` is the value
-      currently passed as the `units` argument to
-      `FactsExtractor.Facts.write/12` and `source_symbols` is the symbol
-      list from the source phase, inside the same `try/rescue` pattern as
-      xref (`"failed"` with `Exception.message(error)` on rescue). On
-      `{:ok, {coverage, unresolved}}` record phase `"ok"`, message nil,
-      counts `%{"coverage" => length(coverage)}` plus `"unresolved"` when
-      `length(unresolved) > 0`, and assign `coverage_records`,
-      `coverage_unresolved`. On `{:error, message}` record `"failed"` with
-      message and empty lists. When not requested record `"skipped"` /
-      `"not requested"`, counts `%{}`, empty lists.
-   5. Merge `coverage_unresolved` into the unresolved list passed to
-      `FactsExtractor.Facts.write/12`, and pass `coverage_records` as the
-      coverage argument (issues remain `[]` until Step 11).
-4. In `lib/gamio/extract/elixir.ex`: add the `@external_resource` line and
-   `@sources` pair for `coverage.ex` using the existing
-   `Path.expand("../../../priv/extractors/elixir/coverage.ex", __DIR__)`
-   form. Read `opts[:coverage]` (default `nil`); when not nil append
-   `"--coverage", path` to the `mix run` argument list after
-   `--extractor-version`. Change no other launcher behaviour.
-5. Add to `test/gamio/extract/elixir_test.exs`:
-   - `"coverage phase records module and symbol coverage from a coverdata
-     file"`: create tmp root, `ElixirProject.single_project(root)`, make a
-     tmp path `cov`, call `ElixirProject.export_coverage(root, cov)`; call
-     `Elixir.run(root, out, phases: ["coverage"], coverage: cov)`;
-     decode; `phases["coverage"]["status"] == "ok"`, counts has
-     `"coverage"` equal to `length(coverage_records)` and greater than 0;
-     `phases["source"]["status"] == "ok"` with message `"recorded to support
-     the requested phases"`, `phases["groups"]["status"] == "ok"` with the
-     same message, beam/xref/credo/ecto are `"skipped"`/`"not requested"`.
-     Find coverage record `unit == "SampleApp.Accounts", symbol == nil`:
-     assert `is_integer(covered_lines)`, `is_integer(relevant_lines)`,
-     `relevant_lines > 0`, `covered_lines >= 0`, `covered_lines <=
-     relevant_lines`. Find symbol coverage for `create_user` arity 1 kind
-     `"def"`: assert `relevant_lines > 0` and `covered_lines <=
-     relevant_lines`; assert `records_second == coverage_records` when the
-     run is repeated to a second out file (decode and compare coverage
-     records).
-   - `"coverage phase fails with a plain message on a missing or invalid
-     file"`: `Elixir.run(root, out, phases: ["coverage"], coverage:
-     Path.join(root, "missing.coverdata"))` returns `{:ok, out}`; decoded
-     phase coverage status `"failed"` and message starts with `"Cannot read
-     coverage file "`; write `"not cover data"` to a tmp file and run again;
-     status `"failed"` and message starts with `"Cannot read coverage
-     file "`. `length(coverage records) == 0`.
-   - `"coverage phase is skipped when not requested"`: `Elixir.run(root, out,
-     phases: ["source"])` yields coverage skipped/not requested and zero
-     coverage records.
+1. In `test/support/elixir_project.ex`, add this public function and module
+   attribute exactly. The export runs in a separate OS process inside the
+   fixture project, so it never touches the `:cover` server of Gamio's own
+   test VM (which `mix test --cover` uses). `Mix.ensure_application!(:tools)`
+   is required because Mix prunes the code path and `:cover` belongs to the
+   `tools` application.
 
-**Red check:** before Do.1–Do.4, the new tests fail because
-`Gamio.Extract.Elixir.run/3` rejects the unknown `:coverage` option or the
-coverage phase stays skipped.
+```elixir
+  @export_script ~S"""
+  Mix.ensure_application!(:tools)
+  {:ok, _pid} = :cover.start()
 
-**Validate:** `mix test test/gamio/extract/elixir_test.exs test/support/elixir_project_test.exs`
+  for beam <- Enum.sort(Path.wildcard(Path.join([Mix.Project.app_path(), "ebin", "*.beam"]))) do
+    {:ok, _module} = :cover.compile_beam(String.to_charlist(beam))
+  end
 
-**Expect:** exit 0, 0 failures.
+  SampleApp.Accounts.create_user(%{id: 1})
+  :ok = :cover.export(String.to_charlist(System.fetch_env!("GAMIO_COVER_OUT")))
+  """
 
-**If it fails:** if `:cover.imported_modules()` returns [] after import, the
-coverdata file was exported with `:cover.export(out_path, mods)` using
-module atoms that are not listed; probe `:cover.imported_modules()` in the
-helper with `elixir -pa ...` before changing importer logic. If
-`Symbol arity -1` appears in coverage records for a symbol row, the unit
-list was passed instead of the symbol list. If `:cover.start()` fails with
-`already_started`, the already-started branch is missing.
+  @doc "Compiles the fixture and exports Erlang cover data for one call to `out_path`."
+  @spec export_coverage(String.t(), String.t()) :: :ok
+  def export_coverage(root, out_path) do
+    :ok = compile_project(root)
+    script = Path.join(Path.dirname(out_path), "gamio_export_coverage.exs")
+    File.write!(script, @export_script)
 
-### Step 11 — Credo importer in the Elixir extractor
+    case System.cmd("mix", ["run", "--no-start", script],
+           cd: root,
+           env: [{"GAMIO_COVER_OUT", out_path}],
+           stderr_to_stdout: true
+         ) do
+      {_output, 0} -> :ok
+      {output, status} -> raise "coverage export failed with status #{status}: #{output}"
+    end
+  end
+```
+
+   `out_path` must be inside a sandbox temporary directory (not inside
+   `root`), so the script file is removed with it.
+2. Create `priv/extractors/elixir/coverage.ex` with exactly this content.
+   It is the one place outside the phase `try/rescue` that catches
+   (convention 12): `:cover.import/1` exits when the file is not cover data.
+   Unit and symbol records in the extractor have no `"language"` key; do not
+   filter on one.
+
+```elixir
+defmodule FactsExtractor.Coverage do
+  @moduledoc false
+
+  def collect(path, units, symbols) do
+    Mix.ensure_application!(:tools)
+
+    case start_cover() do
+      :ok ->
+        result = import_and_analyse(path, units, symbols)
+        _ = :cover.stop()
+        result
+
+      {:error, message} ->
+        {:error, message}
+    end
+  end
+
+  defp start_cover do
+    case :cover.start() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+      other -> {:error, "Cannot start :cover: #{inspect(other)}."}
+    end
+  end
+
+  defp import_and_analyse(path, units, symbols) do
+    with :ok <- import_file(path) do
+      unit_names = MapSet.new(units, & &1["name"])
+
+      :cover.imported_modules()
+      |> Enum.map(&module_name/1)
+      |> Enum.sort()
+      |> Enum.reduce_while({:ok, {[], []}}, &add_module(&1, &2, unit_names, symbols))
+      |> sort_result()
+    end
+  end
+
+  defp add_module(name, {:ok, {coverage, unresolved}}, unit_names, symbols) do
+    if MapSet.member?(unit_names, name) do
+      name |> analyse(symbols) |> continue_with(coverage, unresolved)
+    else
+      {:cont, {:ok, {coverage, [missing_unit(name) | unresolved]}}}
+    end
+  end
+
+  defp continue_with({:ok, rows}, coverage, unresolved),
+    do: {:cont, {:ok, {rows ++ coverage, unresolved}}}
+
+  defp continue_with({:error, message}, _coverage, _unresolved), do: {:halt, {:error, message}}
+
+  defp import_file(path) do
+    case :cover.import(String.to_charlist(path)) do
+      :ok -> :ok
+      {:error, reason} -> {:error, "Cannot read coverage file #{path}: #{inspect(reason)}."}
+    end
+  catch
+    :exit, _reason -> {:error, "Cannot read coverage file #{path}: it is not Erlang cover data."}
+  end
+
+  defp module_name(module) do
+    module |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
+  end
+
+  defp analyse(name, symbols) do
+    module = Enum.find(:cover.imported_modules(), &(module_name(&1) == name))
+
+    case :cover.analyse(module, :calls, :line) do
+      {:ok, entries} ->
+        lines = line_counts(entries)
+        unit_row = row(name, nil, Map.to_list(lines))
+        {:ok, [unit_row | symbol_rows(name, symbols, lines)]}
+
+      {:error, reason} ->
+        {:error, "Cannot analyse coverage for #{name}: #{inspect(reason)}."}
+    end
+  end
+
+  defp line_counts(entries) do
+    Enum.reduce(entries, %{}, fn {{_module, line}, calls}, acc ->
+      if is_integer(line) and line > 0 do
+        Map.update(acc, line, calls, &max(&1, calls))
+      else
+        acc
+      end
+    end)
+  end
+
+  defp symbol_rows(name, symbols, lines) do
+    for symbol <- symbols,
+        symbol["unit"] == name,
+        span =
+          Enum.filter(lines, fn {line, _calls} ->
+            line in symbol["line_start"]..symbol["line_end"]//1
+          end),
+        span != [] do
+      row(
+        name,
+        %{"name" => symbol["name"], "arity" => symbol["arity"], "kind" => symbol["kind"]},
+        span
+      )
+    end
+  end
+
+  defp row(name, symbol, line_calls) do
+    %{
+      "record" => "coverage",
+      "unit" => name,
+      "symbol" => symbol,
+      "covered_lines" => Enum.count(line_calls, fn {_line, calls} -> calls > 0 end),
+      "relevant_lines" => length(line_calls)
+    }
+  end
+
+  defp missing_unit(name) do
+    %{
+      "record" => "unresolved",
+      "phase" => "coverage",
+      "file" => nil,
+      "line" => nil,
+      "ref" => name,
+      "reason" => "module not found in the recorded units"
+    }
+  end
+
+  defp sort_result({:ok, {coverage, unresolved}}) do
+    {:ok, {Enum.sort_by(coverage, &coverage_key/1), Enum.sort_by(unresolved, & &1["ref"])}}
+  end
+
+  defp sort_result({:error, message}), do: {:error, message}
+
+  defp coverage_key(%{"unit" => unit, "symbol" => nil}), do: {unit, "", -1, ""}
+
+  defp coverage_key(%{"unit" => unit, "symbol" => s}),
+    do: {unit, s["name"], s["arity"] || -1, s["kind"]}
+end
+```
+
+3. In `priv/extractors/elixir/extractor.exs` (the file Step 8 wrote):
+   1. Replace the first line
+      `for file <- ["facts.ex", "groups.ex", "source.ex", "beam.ex", "tracer.ex", "xref.ex"] do`
+      with:
+
+```elixir
+for file <- [
+      "facts.ex",
+      "groups.ex",
+      "source.ex",
+      "beam.ex",
+      "tracer.ex",
+      "xref.ex",
+      "coverage.ex"
+    ] do
+```
+
+   2. Replace `  alias FactsExtractor.{Beam, Facts, Groups, Source, Xref}` with
+      `  alias FactsExtractor.{Beam, Coverage, Facts, Groups, Source, Xref}`.
+   3. Replace the whole stub function `run_coverage/4` (the three lines
+      from `  defp run_coverage(_args, _requested, _units, _symbols) do` to
+      its `  end`) with the block below. `units` is the final unit list
+      (beam units when beam ran, else source units) and `symbols` the
+      source symbols; Step 8's `run/1` already passes both.
+
+```elixir
+  defp run_coverage(args, requested, units, symbols) do
+    cond do
+      "coverage" not in requested ->
+        {Facts.phase("coverage", "skipped", "not requested", %{}), [], []}
+
+      args["coverage"] == nil ->
+        {Facts.phase("coverage", "failed", "missing --coverage path", %{}), [], []}
+
+      true ->
+        coverage_phase(Coverage.collect(args["coverage"], units, symbols))
+    end
+  rescue
+    error -> {Facts.phase("coverage", "failed", Exception.message(error), %{}), [], []}
+  end
+
+  defp coverage_phase({:ok, {coverage, unresolved}}) do
+    counts = Facts.counts([{"coverage", length(coverage)}, {"unresolved", length(unresolved)}])
+    {Facts.phase("coverage", "ok", nil, counts), coverage, unresolved}
+  end
+
+  defp coverage_phase({:error, message}) do
+    {Facts.phase("coverage", "failed", message, %{}), [], []}
+  end
+```
+
+4. In `lib/gamio/extract/builtin_elixir.ex`:
+   1. In the `@files` list, replace the line `    "xref.ex"` with the two
+      lines `    "xref.ex",` and `    "coverage.ex"`.
+   2. In `run/3`, replace
+      `run_mix(mix, dir, root, out, phases, include_deps, timeout)` with
+      `run_mix(mix, dir, root, out, phases, include_deps, timeout, importer_args(opts))`.
+   3. Replace the head
+      `  defp run_mix(mix, dir, root, out, phases, include_deps, timeout) do`
+      with
+      `  defp run_mix(mix, dir, root, out, phases, include_deps, timeout, extra) do`,
+      and inside it replace
+      `System.cmd(mix, args, cd: root, stderr_to_stdout: true)` with
+      `System.cmd(mix, args ++ extra, cd: root, stderr_to_stdout: true)`.
+   4. Add this function directly before `  defp x6, do:`. Step 10 needs
+      the `--credo-json` flag too; it is added here so the launcher
+      changes once.
+
+```elixir
+  defp importer_args(opts) do
+    Enum.flat_map([coverage: "--coverage", credo_json: "--credo-json"], fn {key, flag} ->
+      if opts[key], do: [flag, opts[key]], else: []
+    end)
+  end
+
+```
+
+   5. In the `@doc` of `run/3`, replace the line `  removed after the run.`
+      with these four lines:
+
+```text
+  removed after the run. `:coverage` (an Erlang cover data file) and
+  `:credo_json` (a `mix credo --format json` file) are paths passed to the
+  extractor as `--coverage` and `--credo-json`; without them nothing is
+  passed.
+```
+
+5. Tests. Add these three tests at the end of
+   `test/gamio/extract/builtin_elixir_test.exs` (before the module's final
+   `end`). The fixture project's six modules are all recorded units, so the
+   coverage phase has no unresolved record and its counts hold only
+   `"coverage"`.
+
+```elixir
+
+  test "coverage phase records module and symbol coverage from a cover data file" do
+    root = project(:single_project, false)
+    cov_dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(cov_dir) end)
+    cov = Path.join(cov_dir, "sample.coverdata")
+    :ok = ElixirProject.export_coverage(root, cov)
+
+    records = extract(root, "out.jsonl", phases: ["coverage"], coverage: cov)
+    second = extract(root, "out2.jsonl", phases: ["coverage"], coverage: cov)
+    coverage = records_named(records, "coverage")
+    view = phase_view(records)
+    support = "recorded to support the requested phases"
+
+    assert coverage != []
+    assert records_named(second, "coverage") == coverage
+
+    assert view["coverage"] == %{
+             "status" => "ok",
+             "message" => nil,
+             "counts" => %{"coverage" => length(coverage)}
+           }
+
+    assert {view["groups"]["status"], view["groups"]["message"]} == {"ok", support}
+    assert {view["source"]["status"], view["source"]["message"]} == {"ok", support}
+
+    for name <- ["beam", "xref", "credo", "ecto"] do
+      assert {view[name]["status"], view[name]["message"]} == {"skipped", "not requested"}
+    end
+
+    module = Enum.find(coverage, &(&1["unit"] == "SampleApp.Accounts" and &1["symbol"] == nil))
+    assert module["relevant_lines"] > 0
+    assert module["covered_lines"] in 0..module["relevant_lines"]
+
+    create_user = %{"name" => "create_user", "arity" => 1, "kind" => "def"}
+    symbol = Enum.find(coverage, &(&1["symbol"] == create_user))
+    assert symbol["relevant_lines"] > 0
+    assert symbol["covered_lines"] in 1..symbol["relevant_lines"]
+  end
+
+  test "coverage phase fails with a plain message on a missing or invalid file" do
+    root = project(:single_project, false)
+    missing = Path.join(root, "missing.coverdata")
+    records = extract(root, "out.jsonl", phases: ["coverage"], coverage: missing)
+    view = phase_view(records)
+
+    assert view["coverage"]["status"] == "failed"
+    assert String.starts_with?(view["coverage"]["message"], "Cannot read coverage file ")
+    assert records_named(records, "coverage") == []
+
+    invalid = Path.join(root, "invalid.coverdata")
+    File.write!(invalid, "not cover data")
+    records = extract(root, "out2.jsonl", phases: ["coverage"], coverage: invalid)
+    view = phase_view(records)
+
+    assert view["coverage"] == %{
+             "status" => "failed",
+             "message" => "Cannot read coverage file #{invalid}: it is not Erlang cover data.",
+             "counts" => %{}
+           }
+
+    assert records_named(records, "coverage") == []
+  end
+
+  test "coverage phase without a coverage path fails naming the option" do
+    root = project(:single_project, false)
+    records = extract(root, "out.jsonl", phases: ["coverage"])
+
+    assert phase_view(records)["coverage"] == %{
+             "status" => "failed",
+             "message" => "missing --coverage path",
+             "counts" => %{}
+           }
+  end
+```
+
+**Red check:** write Do.5 first; before Do.1–Do.4 the three new tests fail
+(`ElixirProject.export_coverage/2` is undefined, then the coverage phase
+stays skipped).
+
+**Validate:** `mix test test/gamio/extract/builtin_elixir_test.exs test/support/elixir_project_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict`
+
+**Expect:** exit 0. The extractor file reports `18 tests, 0 failures`.
+Credo's last line reads `found no issues.`
+
+**If it fails:** `module :cover is not available` means the
+`Mix.ensure_application!(:tools)` line is missing (in the helper script or
+in `collect/3`). A `coverage export failed` error prints the fixture's
+output: copy it into the report. If every coverage record is missing, check
+that `line_counts/1` matches `{{_module, line}, calls}` (OTP returns
+`{{Module, Line}, Calls}`). If symbol rows are missing, the unit list was
+passed instead of the symbol list.
+
+### Step 10 — Credo importer in the Elixir extractor
 
 **Covers:** AC3, AC12
 
 **Files:**
 - create `priv/extractors/elixir/credo.ex`
 - create `test/fixtures/credo_sample.json`
-- edit `priv/extractors/elixir/extractor.exs`
-- edit `lib/gamio/extract/elixir.ex`
-- edit `test/gamio/extract/elixir_test.exs`
+- edit `priv/extractors/elixir/extractor.exs` — the require list, the alias line and the `run_credo/2` stub
+- edit `lib/gamio/extract/builtin_elixir.ex` — the `@files` list only
+- edit `test/gamio/extract/builtin_elixir_test.exs` — two new tests
 
 **Do:**
 1. Create `test/fixtures/credo_sample.json` with exactly this content:
@@ -1123,7 +1811,7 @@ list was passed instead of the symbol list. If `:cover.start()` fails with
   "issues": [
     {
       "check": "Credo.Check.Readability.ModuleDoc",
-      "category": "design",
+      "category": "readability",
       "filename": "lib/sample_app/accounts.ex",
       "line_no": 1,
       "column": 1,
@@ -1135,7 +1823,7 @@ list was passed instead of the symbol list. If `:cover.start()` fails with
     },
     {
       "check": "Credo.Check.Refactor.CyclomaticComplexity",
-      "category": "warning",
+      "category": "refactor",
       "filename": "lib/sample_app/accounts.ex",
       "line_no": 6,
       "column": 3,
@@ -1150,12 +1838,18 @@ list was passed instead of the symbol list. If `:cover.start()` fails with
 ```
 
 2. Create `priv/extractors/elixir/credo.ex` defining `FactsExtractor.Credo`
-   with `@moduledoc false` and one public function `@spec collect(String.t())
-   :: {:ok, [map()]} | {:error, String.t()}`:
+   with `@moduledoc false` and one public function `collect(path)` (no
+   `@doc` or `@spec`, convention 16) that returns `{:ok, issues}` or
+   `{:error, message}`:
    1. `File.read(path)`; on `{:error, reason}` return `{:error, "Cannot read
       Credo JSON file #{path}: #{inspect(reason)}."}`.
-   2. `FactsExtractor.JSON.decode(content)`; on `{:error, reason}` return
-      `{:error, "Invalid Credo JSON: #{reason}."}`.
+   2. `JSON.decode(content)` (Elixir's built-in module; it returns
+      `{:ok, term}` or `{:error, reason}`, so no decoder is written); on
+      `{:error, reason}` return `{:error, "Invalid Credo JSON: #{inspect(reason)}.
+      Export the file with mix credo --format json > FILE after mix compile,
+      so no compiler output enters it."}` (one line, no line break inside the
+      string). Mix output printed before the JSON makes `JSON.decode/1` fail
+      on the first byte, and this message names that cause.
    3. The decoded value must be a map with `"issues"` list; otherwise return
       `{:error, "Invalid Credo JSON: expected an object with an \"issues\"
       array."}`.
@@ -1170,139 +1864,218 @@ list was passed instead of the symbol list. If `:cover.start()` fails with
    5. Map each valid issue to `%{"record" => "issue", "check" =>
       issue["check"], "severity" => issue["category"], "module" =>
       module_from_scope(issue["scope"]), "file" => issue["filename"], "line"
-      => issue["line_no"], "message" => issue["message"]}`. `module_from_scope(nil)`
-      is `nil`; `module_from_scope("")` is `nil`; otherwise split on `"."`,
-      drop the last segment when it starts with a lowercase letter `a-z` or
-      `_` and more than one segment remains, join with `"."`, and return
-      `nil` when the result is `""`.
+      => issue["line_no"], "message" => issue["message"]}`, where `check`,
+      `severity`, `module`, `file` and `message` (when binaries) pass
+      `String.replace_invalid/1`. `module_from_scope(nil)` is `nil`;
+      otherwise split on `"."`, drop the last segment when it starts with
+      a lowercase letter `a-z` or `_` (Credo's `Credo.Code.Scope.mod_name/1`
+      rule), join with `"."`, and return `nil` when the result is `""`.
    6. Sort by `{check, severity, module_or_empty, file, line, message}` and
       drop later duplicates with the same key; return `{:ok, issues}`.
-3. In `extractor.exs`:
-   1. Add `Code.require_file("credo.ex", __DIR__)` to requires.
-   2. Parse `args["credo-json"]`.
-   3. Run the credo phase when `"credo"` is in the requested set: if
-      `args["credo-json"]` is nil record `"failed"` with message `"missing
-      --credo-json path"`; otherwise call `FactsExtractor.Credo.collect(path)`
-      in the same `try/rescue` pattern. On ok record `"ok"`, message nil,
-      counts `%{"issue" => length(issues)}` and assign `issue_records`; on
-      error record `"failed"` with the message and `issue_records = []`.
-      When not requested record `"skipped"`/`"not requested"`, counts `%{}`,
-      `issue_records = []`.
-   4. Pass `issue_records` as the final argument to
-      `FactsExtractor.Facts.write/12`.
-4. In `lib/gamio/extract/elixir.ex`: embed `credo.ex` with the same two
-   lines as Step 10; read `opts[:credo_json]` (default `nil`) and append
-   `"--credo-json", path` to the `mix run` arguments when not nil.
-5. Add to `test/gamio/extract/elixir_test.exs`:
-   - `"credo phase stores issues with check, severity, module, file, line
-     and message"`: create tmp root with `single_project`; call
-     `Elixir.run(root, out, phases: ["credo"], credo_json:
-     Path.expand("test/fixtures/credo_sample.json"))`; decoded issues equal
-     exactly:
+3. In `priv/extractors/elixir/extractor.exs`:
+   1. In the require list at the top, replace the line `      "coverage.ex"`
+      with the two lines `      "coverage.ex",` and `      "credo.ex"`.
+   2. Replace `  alias FactsExtractor.{Beam, Coverage, Facts, Groups, Source, Xref}`
+      with `  alias FactsExtractor.{Beam, Coverage, Credo, Facts, Groups, Source, Xref}`.
+      Inside the extractor, `Credo` means `FactsExtractor.Credo`; the
+      target's own Credo (if any) is never called.
+   3. Replace the whole stub function `run_credo/2` (the three lines from
+      `  defp run_credo(_args, _requested) do` to its `  end`) with:
 
 ```elixir
-[
-  %{"record" => "issue", "check" => "Credo.Check.Readability.ModuleDoc",
-    "severity" => "design", "module" => "SampleApp.Accounts",
-    "file" => "lib/sample_app/accounts.ex", "line" => 1,
-    "message" => "Modules should have a @moduledoc tag."},
-  %{"record" => "issue", "check" => "Credo.Check.Refactor.CyclomaticComplexity",
-    "severity" => "warning", "module" => "SampleApp.Accounts",
-    "file" => "lib/sample_app/accounts.ex", "line" => 6,
-    "message" => "Function is too complex (complexity is 12, max is 7)."}
-]
+  defp run_credo(args, requested) do
+    cond do
+      "credo" not in requested ->
+        {Facts.phase("credo", "skipped", "not requested", %{}), []}
+
+      args["credo-json"] == nil ->
+        {Facts.phase("credo", "failed", "missing --credo-json path", %{}), []}
+
+      true ->
+        credo_phase(Credo.collect(args["credo-json"]))
+    end
+  rescue
+    error -> {Facts.phase("credo", "failed", Exception.message(error), %{}), []}
+  end
+
+  defp credo_phase({:ok, issues}) do
+    {Facts.phase("credo", "ok", nil, Facts.counts([{"issue", length(issues)}])), issues}
+  end
+
+  defp credo_phase({:error, message}), do: {Facts.phase("credo", "failed", message, %{}), []}
 ```
 
-     Assert phase credo status `"ok"` and counts `%{"issue" => 2}`; groups
-     and source are `"skipped"` with `"not requested"`; all other phases
-     skipped.
-   - `"credo phase fails with plain messages on missing or invalid JSON"`:
-     missing path -> phase credo status failed, message starts `"Cannot read
-     Credo JSON file "`; write `"{bad"` to tmp file -> failed, message
-     starts `"Invalid Credo JSON: "`; write `"{\"nope\":[]}"` -> failed,
-     message equals `Invalid Credo JSON: expected an object with an "issues"
-     array.`; write `{"issues":[{"check":1}]}` -> failed, message equals
-     `Invalid Credo JSON: issue 0 field "check" must be a string.`.
+4. In `lib/gamio/extract/builtin_elixir.ex`, in the `@files` list, replace
+   the line `    "coverage.ex"` with the two lines `    "coverage.ex",` and
+   `    "credo.ex"`. Step 9 already passes `:credo_json` as
+   `--credo-json`; change nothing else in the launcher.
+5. Tests. Add these two tests at the end of
+   `test/gamio/extract/builtin_elixir_test.exs` (before the module's final
+   `end`). The credo phase needs no source facts, so only `groups` runs
+   to support it.
 
-**Red check:** before Do.2–Do.4, the new test fails because the credo phase
-is skipped or `:credo_json` is not accepted by the launcher.
+```elixir
 
-**Validate:** `mix test test/gamio/extract/elixir_test.exs`
+  test "credo phase stores issues with check, severity, module, file, line and message" do
+    root = project(:single_project, false)
+    json = Path.expand("test/fixtures/credo_sample.json")
+    records = extract(root, "out.jsonl", phases: ["credo"], credo_json: json)
+    view = phase_view(records)
 
-**Expect:** exit 0, 0 failures.
+    assert records_named(records, "issue") == [
+             %{
+               "record" => "issue",
+               "check" => "Credo.Check.Readability.ModuleDoc",
+               "severity" => "readability",
+               "module" => "SampleApp.Accounts",
+               "file" => "lib/sample_app/accounts.ex",
+               "line" => 1,
+               "message" => "Modules should have a @moduledoc tag."
+             },
+             %{
+               "record" => "issue",
+               "check" => "Credo.Check.Refactor.CyclomaticComplexity",
+               "severity" => "refactor",
+               "module" => "SampleApp.Accounts",
+               "file" => "lib/sample_app/accounts.ex",
+               "line" => 6,
+               "message" => "Function is too complex (complexity is 12, max is 7)."
+             }
+           ]
+
+    assert view["credo"] == %{"status" => "ok", "message" => nil, "counts" => %{"issue" => 2}}
+
+    assert {view["groups"]["status"], view["groups"]["message"]} ==
+             {"ok", "recorded to support the requested phases"}
+
+    for name <- ["source", "xref", "beam", "coverage", "ecto"] do
+      assert {view[name]["status"], view[name]["message"]} == {"skipped", "not requested"}
+    end
+  end
+
+  test "credo phase fails with plain messages on a missing path or invalid JSON" do
+    root = project(:single_project, false)
+
+    credo_view = fn name, opts ->
+      phase_view(extract(root, name, [phases: ["credo"]] ++ opts))["credo"]
+    end
+
+    assert credo_view.("none.jsonl", [])["message"] == "missing --credo-json path"
+
+    missing = credo_view.("missing.jsonl", credo_json: Path.join(root, "missing.json"))
+    assert missing["status"] == "failed"
+    assert String.starts_with?(missing["message"], "Cannot read Credo JSON file ")
+
+    cases = [
+      {"{bad", "Invalid Credo JSON: "},
+      {~s({"nope":[]}), ~s(Invalid Credo JSON: expected an object with an "issues" array.)},
+      {~s({"issues":[{"check":1}]}),
+       ~s(Invalid Credo JSON: issue 0 field "check" must be a string.)}
+    ]
+
+    for {{content, prefix}, index} <- Enum.with_index(cases) do
+      path = Path.join(root, "credo_#{index}.json")
+      File.write!(path, content)
+      view = credo_view.("credo_#{index}.jsonl", credo_json: path)
+      assert view["status"] == "failed"
+      assert String.starts_with?(view["message"], prefix)
+    end
+  end
+```
+
+**Red check:** write Do.1 and Do.5 first; before Do.2–Do.4 the two new
+tests fail (the credo phase stays skipped).
+
+**Validate:** `mix test test/gamio/extract/builtin_elixir_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+
+**Expect:** exit 0. The extractor file reports `20 tests, 0 failures`; the
+full `mix test` run reports `0 failures`. Credo's last line reads `found no issues.`
 
 **If it fails:** if the second fixture issue has module
 `"SampleApp.Accounts.create_user"`, the module-from-scope rule did not trim
 the lowercase last segment; if the first issue comes after the second, the
 sort key is on `check` ascending (`Readability` before `Refactor`).
 
-### Step 12 — Ecto importer in the Elixir extractor
+### Step 11 — Ecto importer in the Elixir extractor
 
 **Covers:** AC4
 
 **Files:**
 - create `priv/extractors/elixir/ecto.ex`
-- edit `priv/extractors/elixir/extractor.exs`
-- edit `lib/gamio/extract/elixir.ex`
-- edit `test/support/elixir_project.ex`
-- edit `test/gamio/extract/elixir_test.exs`
+- edit `priv/extractors/elixir/extractor.exs` — the require list, the alias line and the `run_ecto/4` stub
+- edit `lib/gamio/extract/builtin_elixir.ex` — the `@files` list only
+- edit `test/support/elixir_project.ex` — one attribute and one function
+- edit `test/gamio/extract/builtin_elixir_test.exs` — three new tests
 
 **Do:**
-1. Add `@doc`/`@spec ecto_project(String.t()) :: :ok` to
-   `Gamio.Test.ElixirProject`: write the ten single-app files plus these
-   three files with exact content (no leading blank line):
-   `lib/sample_app/blog/author.ex`:
+1. In `test/support/elixir_project.ex`, add this attribute and function
+   directly after the `single_project/1` function. The three files are
+   read as source only; Ecto is not a dependency and the project is never
+   compiled in the Ecto tests. Line numbers that the tests rely on:
+   `author.ex` line 9 is `has_many :posts`, line 10 the `through`
+   association; `post.ex` line 8 is `belongs_to :author`, line 9
+   `has_many :comments`; `comment.ex` line 6 is `belongs_to :post`.
 
 ```elixir
-defmodule SampleApp.Blog.Author do
-  @moduledoc "Sample author."
-  use Ecto.Schema
+  @ecto_files %{
+    "lib/sample_app/blog/author.ex" => ~S"""
+    defmodule SampleApp.Blog.Author do
+      @moduledoc "Sample author."
+      use Ecto.Schema
 
-  alias SampleApp.Blog.Post
-  alias SampleApp.Blog.Comment
+      alias SampleApp.Blog.Post
+      alias SampleApp.Blog.Comment
 
-  schema "authors" do
-    has_many :posts, Post
-    has_many :comments, through: [:posts, :comments]
+      schema "authors" do
+        has_many :posts, Post
+        has_many :comments, through: [:posts, :comments]
+      end
+    end
+    """,
+    "lib/sample_app/blog/post.ex" => ~S"""
+    defmodule SampleApp.Blog.Post do
+      @moduledoc "Sample post."
+      use Ecto.Schema
+
+      alias SampleApp.Blog.Comment
+
+      schema "posts" do
+        belongs_to :author, SampleApp.Blog.Author
+        has_many :comments, Comment
+      end
+    end
+    """,
+    "lib/sample_app/blog/comment.ex" => ~S"""
+    defmodule SampleApp.Blog.Comment do
+      @moduledoc "Sample comment."
+      use Ecto.Schema
+
+      schema "comments" do
+        belongs_to :post, SampleApp.Blog.Post
+      end
+    end
+    """
+  }
+
+  @doc """
+  Writes the single-app project plus three Ecto schema files. Ecto is not a
+  dependency: the files are read as source and never compiled.
+  """
+  @spec ecto_project(String.t()) :: :ok
+  def ecto_project(root) do
+    files = Map.merge(@single_files, base_files(@single_mix))
+    write_files(root, Map.merge(files, @ecto_files))
   end
-end
-```
-
-   `lib/sample_app/blog/post.ex`:
-
-```elixir
-defmodule SampleApp.Blog.Post do
-  @moduledoc "Sample post."
-  use Ecto.Schema
-
-  alias SampleApp.Blog.Comment
-
-  schema "posts" do
-    belongs_to :author, SampleApp.Blog.Author
-    has_many :comments, Comment
-  end
-end
-```
-
-   `lib/sample_app/blog/comment.ex`:
-
-```elixir
-defmodule SampleApp.Blog.Comment do
-  @moduledoc "Sample comment."
-  use Ecto.Schema
-
-  schema "comments" do
-    belongs_to :post, SampleApp.Blog.Post
-  end
-end
 ```
 
 2. Create `priv/extractors/elixir/ecto.ex` defining `FactsExtractor.Ecto`
-   with `@moduledoc false` and one public function `@spec collect(String.t(),
-   map(), [map()]) :: {[map()], [map()], [map()]}` returning `{edge_kinds,
-   edges, unresolved}` taking `(root, internal, units)` where `internal` is
-   the groups-phase internal map (`"groups"` list) and `units` the final
-   recorded unit records:
+   with `@moduledoc false` and one public function `collect/3` (no `@doc`
+   or `@spec`, convention 16) returning `{edge_kinds,
+   edges, unresolved}` taking `(cwd, internal, units)` where `cwd` is the
+   project directory the entry runs in, `internal` is the groups-phase
+   internal map (`"groups"` list) and `units` the final recorded unit
+   records. Every `file` value is `Path.relative_to(path, cwd)`, as in
+   `FactsExtractor.Source`:
    1. Walk the source files exactly like `FactsExtractor.Source` does
       (internal groups in name order, each group's `"elixirc_paths"` default
       `["lib"]`, expand against the group's `"dir"`, `**/*.ex` sorted) using
@@ -1313,9 +2086,16 @@ end
       "cannot parse: " <> first_line(message)}` and continue.
    2. Build module records by walking top-level module-forming statements as
       Source does (`defmodule`, `defprotocol`, `defimpl`); for each module
-      name keep the set of modules whose body contains a direct `use` call
-      `{"use", _, [{:__aliases__, _, ["Ecto", "Schema"]} | _]}` (schema
-      modules), the direct `alias` statements (`{"alias", _, [alias_ast |
+      name decide whether it is a schema module, keep the direct `alias`
+      statements, and collect association calls. A module is a schema
+      module when its body contains, as a direct statement, either a `use`
+      call `{"use", _, [{:__aliases__, _, ["Ecto", "Schema"]} | _]}` or a
+      `schema`/`embedded_schema` block: `{"schema", _, [_source, [{:do,
+      _} | _]]}` or `{"embedded_schema", _, [[{:do, _} | _]]}`. The second
+      rule catches projects that wrap Ecto in their own macro (`use
+      MyApp.Schema`). (The parser keeps the `:do` key an atom; every other
+      name is a string because of `static_atoms_encoder`.) Keep the direct
+      `alias` statements (`{"alias", _, [alias_ast |
       opts]}`) mapping the alias key (the `as:` alias name when present else
       the last part of `alias_ast`) to the full alias string, and walk the
       whole module body (including inside a `schema "..." do ... end` block)
@@ -1337,7 +2117,8 @@ end
       substitute the first segment when it is an alias key (keeping the
       remaining segments joined by `"."`); otherwise candidates in order are
       `raw`, `"#{module}.#{raw}"` when `raw` has no dot. Resolve to the first
-      candidate present in the recorded unit name set of language `"elixir"`.
+      candidate present in the set of recorded unit names (unit records in
+      the extractor have no `"language"` key; do not filter on one).
       If none resolves record unresolved with ref `raw_or_target` (`raw` when
       absent in unit set), reason `"association target module not found in
       the recorded units"`. If resolved but not in the schema module set
@@ -1360,98 +2141,207 @@ end
       association whose target resolves to a schema. Emit the single
       edge-kind record `%{"record" => "edge_kind", "name" => "ecto_assoc",
       "compile_time" => false, "meaning" => "an Ecto association between two
-      schema modules"}` even when there are no edges. Deduplicate edges by
-      the Facts natural key ignoring line keeping the smallest integer line;
-      deduplicate unresolved by `{phase, file, line, ref}`; sort edges by
-      the facts-key order from Step 9 and unresolved by
+      schema modules", "dependency" => false}` even when there are no
+      edges. Deduplicate edges by `{from_unit, to_unit, file}` keeping the
+      smallest line; deduplicate unresolved by `{phase, file, line, ref}`;
+      sort edges by `{from_unit, to_unit, file, line}` and unresolved by
       `{phase, file_or_empty, line_or_zero, ref}`. Return `{edge_kinds,
       edges, unresolved}`.
-3. In `extractor.exs`:
-   1. Add `Code.require_file("ecto.ex", __DIR__)` to requires.
-   2. Extend the entry's support rule so the groups collection and the
-      source phase also run when `"ecto"` is in the requested set: with
-      `"ecto"` requested and `"source"` not requested, the source phase
-      record is `"ok"` with message `"recorded to support the requested
-      phases"`; with `"groups"` not requested, the groups phase record uses
-      the same support message.
-   3. After beam/coverage/credo phases run the ecto phase when `"ecto"` is
-      in the requested set by calling `FactsExtractor.Ecto.collect(root,
-      internal, written_units)` where `written_units` is the value currently
-      passed as the `units` argument to `FactsExtractor.Facts.write/12`, in
-      the same `try/rescue` pattern; on ok record phase `"ok"`, message nil,
-      counts `%{"edge_kind" => length(edge_kinds), "edge" =>
-      length(edges)}` plus `"unresolved"` when non-empty; merge `edge_kinds`
-      into the edge-kind list passed to `Facts.write/12`, merge `edges` into
-      the edge list, and merge unresolved into the unresolved list. On error
-      record `"failed"` with the message and merge nothing. When not
-      requested record `"skipped"` / `"not requested"`, counts `%{}` and merge
-      nothing.
-4. In `lib/gamio/extract/elixir.ex`: embed `ecto.ex` with the same two
-   lines. The launcher needs no new option for Ecto.
-5. Add to `test/gamio/extract/elixir_test.exs`:
-   - `"ecto phase records associations as ecto_assoc edges and resolves
-     through chains"`: tmp root, `ElixirProject.ecto_project(root)`, call
-     `Elixir.run(root, out, phases: ["ecto"])`; decode; assert phase ecto
-     `"ok"` with counts `%{"edge_kind" => 1, "edge" => 5}`; assert edge_kind
-     records equal `[%{"record" => "edge_kind", "name" => "ecto_assoc",
-     "compile_time" => false, "meaning" => "an Ecto association between two
-     schema modules"}]`; assert edges equal these five maps in this order:
+3. In `priv/extractors/elixir/extractor.exs`:
+   1. In the require list at the top, replace the line `      "credo.ex"`
+      with the two lines `      "credo.ex",` and `      "ecto.ex"`.
+   2. Replace `  alias FactsExtractor.{Beam, Coverage, Credo, Facts, Groups, Source, Xref}`
+      with `  alias FactsExtractor.{Beam, Coverage, Credo, Ecto, Facts, Groups, Source, Xref}`.
+   3. Replace the whole stub function `run_ecto/4` (the three lines from
+      `  defp run_ecto(_cwd, _requested, _internal, _units) do` to its
+      `  end`) with the block below. Step 8's `run/1` already adds the
+      returned edge kinds, edges and unresolved records to the lists it
+      writes, and runs the source phase when `ecto` is requested.
 
 ```elixir
-[
-  %{"record" => "edge", "kind" => "ecto_assoc", "from_unit" => "SampleApp.Blog.Author",
-    "from_symbol" => nil, "to_unit" => "SampleApp.Blog.Comment", "to_symbol" => nil,
-    "file" => "lib/sample_app/blog/author.ex", "line" => 10},
-  %{"record" => "edge", "kind" => "ecto_assoc", "from_unit" => "SampleApp.Blog.Author",
-    "from_symbol" => nil, "to_unit" => "SampleApp.Blog.Post", "to_symbol" => nil,
-    "file" => "lib/sample_app/blog/author.ex", "line" => 9},
-  %{"record" => "edge", "kind" => "ecto_assoc", "from_unit" => "SampleApp.Blog.Comment",
-    "from_symbol" => nil, "to_unit" => "SampleApp.Blog.Post", "to_symbol" => nil,
-    "file" => "lib/sample_app/blog/comment.ex", "line" => 6},
-  %{"record" => "edge", "kind" => "ecto_assoc", "from_unit" => "SampleApp.Blog.Post",
-    "from_symbol" => nil, "to_unit" => "SampleApp.Blog.Author", "to_symbol" => nil,
-    "file" => "lib/sample_app/blog/post.ex", "line" => 8},
-  %{"record" => "edge", "kind" => "ecto_assoc", "from_unit" => "SampleApp.Blog.Post",
-    "from_symbol" => nil, "to_unit" => "SampleApp.Blog.Comment", "to_symbol" => nil,
-    "file" => "lib/sample_app/blog/post.ex", "line" => 9}
-]
-```
-
-     Assert unresolved records `[]`; source and groups phases are `"ok"` with
-     message `"recorded to support the requested phases"`.
-   - `"an unresolvable association is an unresolved reference"`: same tmp
-     root; write `lib/sample_app/blog/broken.ex` with:
-
-```elixir
-defmodule SampleApp.Blog.Broken do
-  @moduledoc "Broken associations."
-  use Ecto.Schema
-
-  schema "broken" do
-    has_many :things, Missing
-    has_many :ghosts, through: [:nope, :x]
+  defp run_ecto(_cwd, _requested, nil, _units) do
+    {Facts.phase("ecto", "skipped", "groups phase failed", %{}), [], [], []}
   end
-end
+
+  defp run_ecto(cwd, requested, internal, units) do
+    if "ecto" in requested do
+      {edge_kinds, edges, unresolved} = Ecto.collect(cwd, internal, units)
+
+      counts =
+        Facts.counts([
+          {"edge_kind", length(edge_kinds)},
+          {"edge", length(edges)},
+          {"unresolved", length(unresolved)}
+        ])
+
+      {Facts.phase("ecto", "ok", nil, counts), edge_kinds, edges, unresolved}
+    else
+      {Facts.phase("ecto", "skipped", "not requested", %{}), [], [], []}
+    end
+  rescue
+    error -> {Facts.phase("ecto", "failed", Exception.message(error), %{}), [], [], []}
+  end
 ```
 
-     run `phases: ["ecto"]`; assert unresolved records include exactly
-     `%{"record" => "unresolved", "phase" => "ecto", "file" =>
-     "lib/sample_app/blog/broken.ex", "line" => 6, "ref" => "Missing",
-     "reason" => "association target module not found in the recorded
-     units"}` and `%{"record" => "unresolved", "phase" => "ecto", "file" =>
-     "lib/sample_app/blog/broken.ex", "line" => 7, "ref" =>
-     "SampleApp.Blog.Broken.nope", "reason" => "through association not
-     found"}`; no edge from `SampleApp.Blog.Broken`.
-   - `"ecto phase is skipped when not requested"`: `Elixir.run(root, out)`
-     on `single_project` has ecto skipped/not requested and no `ecto_assoc`
-     edge kind or edge.
+4. In `lib/gamio/extract/builtin_elixir.ex`, in the `@files` list, replace
+   the line `    "credo.ex"` with the two lines `    "credo.ex",` and
+   `    "ecto.ex"`. The launcher needs no new option for Ecto.
+5. Tests. Add these three tests at the end of
+   `test/gamio/extract/builtin_elixir_test.exs` (before the module's final
+   `end`). Step 8's test already proves that a run without `ecto` records
+   the phase skipped.
 
-**Red check:** before Do.2–Do.4, the new tests fail because the ecto phase
-is skipped and `ecto_project/1` does not exist.
+```elixir
 
-**Validate:** `mix test test/gamio/extract/elixir_test.exs test/support/elixir_project_test.exs`
+  test "ecto phase records associations as ecto_assoc edges and resolves through chains" do
+    root = project(:ecto_project, false)
+    records = extract(root, "out.jsonl", phases: ["ecto"])
+    view = phase_view(records)
+    support = "recorded to support the requested phases"
 
-**Expect:** exit 0, 0 failures.
+    assert view["ecto"] == %{
+             "status" => "ok",
+             "message" => nil,
+             "counts" => %{"edge" => 5, "edge_kind" => 1}
+           }
+
+    assert {view["groups"]["status"], view["groups"]["message"]} == {"ok", support}
+    assert {view["source"]["status"], view["source"]["message"]} == {"ok", support}
+
+    assert records_named(records, "edge_kind") == [
+             %{
+               "record" => "edge_kind",
+               "name" => "ecto_assoc",
+               "compile_time" => false,
+               "meaning" => "an Ecto association between two schema modules",
+               "dependency" => false
+             }
+           ]
+
+    assert Enum.map(
+             records_named(records, "edge"),
+             &Map.take(&1, ["from_unit", "to_unit", "file", "line"])
+           ) == [
+             %{
+               "from_unit" => "SampleApp.Blog.Author",
+               "to_unit" => "SampleApp.Blog.Comment",
+               "file" => "lib/sample_app/blog/author.ex",
+               "line" => 10
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Author",
+               "to_unit" => "SampleApp.Blog.Post",
+               "file" => "lib/sample_app/blog/author.ex",
+               "line" => 9
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Comment",
+               "to_unit" => "SampleApp.Blog.Post",
+               "file" => "lib/sample_app/blog/comment.ex",
+               "line" => 6
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Post",
+               "to_unit" => "SampleApp.Blog.Author",
+               "file" => "lib/sample_app/blog/post.ex",
+               "line" => 8
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Post",
+               "to_unit" => "SampleApp.Blog.Comment",
+               "file" => "lib/sample_app/blog/post.ex",
+               "line" => 9
+             }
+           ]
+
+    for edge <- records_named(records, "edge") do
+      assert {edge["kind"], edge["from_symbol"], edge["to_symbol"]} == {"ecto_assoc", nil, nil}
+    end
+
+    assert records_named(records, "unresolved") == []
+  end
+
+  test "an unresolvable association is an unresolved reference" do
+    root = project(:ecto_project, false)
+
+    write_extra(root, "lib/sample_app/blog/broken.ex", """
+    defmodule SampleApp.Blog.Broken do
+      @moduledoc "Broken associations."
+      use Ecto.Schema
+
+      schema "broken" do
+        has_many :things, Missing
+        has_many :ghosts, through: [:nope, :x]
+      end
+    end
+    """)
+
+    records = extract(root, "out.jsonl", phases: ["ecto"])
+    file = "lib/sample_app/blog/broken.ex"
+
+    assert records_named(records, "unresolved") == [
+             %{
+               "record" => "unresolved",
+               "phase" => "ecto",
+               "file" => file,
+               "line" => 6,
+               "ref" => "Missing",
+               "reason" => "association target module not found in the recorded units"
+             },
+             %{
+               "record" => "unresolved",
+               "phase" => "ecto",
+               "file" => file,
+               "line" => 7,
+               "ref" => "SampleApp.Blog.Broken.nope",
+               "reason" => "through association not found"
+             }
+           ]
+
+    refute Enum.any?(
+             records_named(records, "edge"),
+             &(&1["from_unit"] == "SampleApp.Blog.Broken")
+           )
+  end
+
+  test "a module with a schema block but a wrapper use is a schema" do
+    root = project(:ecto_project, false)
+
+    write_extra(root, "lib/sample_app/blog/tag.ex", """
+    defmodule SampleApp.Blog.Tag do
+      @moduledoc "Tag through a wrapper macro."
+      use SampleApp.Schema
+
+      schema "tags" do
+        belongs_to :post, SampleApp.Blog.Post
+      end
+    end
+    """)
+
+    records = extract(root, "out.jsonl", phases: ["ecto"])
+
+    assert phase_view(records)["ecto"]["counts"] == %{"edge" => 6, "edge_kind" => 1}
+
+    assert %{
+             "record" => "edge",
+             "kind" => "ecto_assoc",
+             "from_unit" => "SampleApp.Blog.Tag",
+             "from_symbol" => nil,
+             "to_unit" => "SampleApp.Blog.Post",
+             "to_symbol" => nil,
+             "file" => "lib/sample_app/blog/tag.ex",
+             "line" => 6
+           } in records_named(records, "edge")
+  end
+```
+
+**Red check:** write Do.1 and Do.5 first; before Do.2–Do.4 the three new
+tests fail (the ecto phase stays skipped).
+
+**Validate:** `mix test test/gamio/extract/builtin_elixir_test.exs test/support/elixir_project_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict`
+
+**Expect:** exit 0. The extractor file reports `23 tests, 0 failures`.
+Credo's last line reads `found no issues.`
 
 **If it fails:** if the through edge is missing, check the chain resolves
 `"posts"` on Author to Post and `"comments"` on Post to Comment; if the
@@ -1459,130 +2349,497 @@ fixture line numbers differ, count the lines in Do.1 content (no leading
 blank line). If `alias` resolution returns `SampleApp.Blog.Post` for Comment,
 the alias map key is the last segment, not the whole string.
 
-### Step 13 — Collect importers, phases and the coverage-absence warning
+### Step 12 — Collect importers, phases and the coverage-absence warning
 
 **Covers:** AC2, AC17
 
 **Files:**
-- edit `lib/gamio/commands/collect.ex`
-- edit `test/gamio/commands/collect_test.exs`
+- edit `lib/gamio/commands/collect.ex` — replace the whole file
+- edit `test/gamio/commands/collect_test.exs` — one alias, three messages, new tests
+
+The `gamio help` entry for `collect` changes in Step 25, with the rest of
+the help list.
 
 **Do:**
-1. In `Gamio.Commands.Collect`:
-   - `Options.validate(opts, "collect", ["root", "language", "db", "phases",
-     "include-deps", "coverage", "credo-json"])`.
-   - `parse_phases/1`: accepted values become `["source", "beam", "groups",
-     "xref", "coverage", "credo", "ecto"]`; default stays `["source", "beam",
-     "groups", "xref"]`; error message becomes `Option --phases needs a
-     comma-separated subset of source, beam, groups, xref, coverage, credo,
-     ecto, got "#{value}".`.
-   - Add path validation before `ensure_clean` after phase parsing:
-     - when `opts["coverage"] == ""` return `{:error, "Option --coverage
-       needs a file path."}`; when `opts["credo-json"] == ""` return
-       `{:error, "Option --credo-json needs a file path."}`.
-     - when `phases` includes `"coverage"` and `opts["coverage"]` is absent
-       return `{:error, "Option --phases includes \"coverage\" but --coverage
-       is missing."}`; when `phases` includes `"credo"` and
-       `opts["credo-json"]` is absent return `{:error, "Option --phases
-       includes \"credo\" but --credo-json is missing."}`.
-     - effective phases: start from the parsed `phases` list; when
-       `opts["coverage"]` is present append `"coverage"` if absent; when
-       `opts["credo-json"]` is present append `"credo"` if absent. Resolve
-       `coverage_path = opts["coverage"] && Path.expand(opts["coverage"],
-       cwd)` and `credo_path = opts["credo-json"] && Path.expand(opts
-       ["credo-json"], cwd)`.
-   - Mixed-language rule: when `(phases_given? or include_deps == true or
-     opts["coverage"] or opts["credo-json"]) and languages != ["elixir"]`
-     return `{:error, "Options --phases, --include-deps, --coverage and
-     --credo-json apply only to elixir, but the detected languages are
-     #{Enum.join(languages, ", ")}."}` before resolving or running.
-   - Pass to `Gamio.Extract.Elixir.run/3`: `phases: effective_phases,
-     include_deps: include_deps, coverage: coverage_path, credo_json:
-     credo_path`.
-   - After storing the run, append the warning
-     `"No coverage data was collected; coverage is stored as absent for this
-     run."` to the file warnings when `"elixir"` is in the detected
-     languages and `opts["coverage"]` is absent; no warning when the path is
-     present.
-   - Add `"coverage"` and `"issue"` to the `sum_counts/1` empty keys list.
-2. Update `test/gamio/commands/collect_test.exs`:
-   - The unknown-phase expected message becomes the new valid list in Do.1.
-   - The mixed-language test expected message becomes `Options --phases,
-     --include-deps, --coverage and --credo-json apply only to elixir, but
-     the detected languages are elixir, go.`
-   - Existing success tests on Elixir without `--coverage` now return
-     `warnings: ["No coverage data was collected; coverage is stored as
-     absent for this run."]`; update assertions that expected `warnings: []`
-     on successful Elixir collects (calls using fake external languages
-     still have no warning).
-   - Add tests:
-     - `"collect without --coverage warns and records the coverage phase
-       skipped"`: single project tracked; call collect; assert `{:ok, %{data:
-       data, warnings: ["No coverage data was collected; coverage is stored
-       as absent for this run."]}}`; the Elixir source phases map has
-       coverage status `"skipped"` message `"not requested"`; counts
-       `"coverage" == 0`, `"issue" == 0`, `"phase" == 7`; store has zero
-       coverage rows (query via `Reader.analysis_data` coverage == []).
-     - `"collect --coverage imports coverage and implies source and groups"`:
-       single project tracked; export coverage with
-       `ElixirProject.export_coverage(root, cov)`; call collect with
-       `%{"coverage" => cov}` (no `phases`); assert the absence warning is
-       not in `warnings`, counts coverage > 0, phases coverage ok, source ok
-       message `nil` (requested by default), groups ok;
-       `Reader.analysis_data` coverage length equals counts coverage.
-     - `"collect --credo-json imports issues without running Credo"`: single
-       project tracked; call with `%{"credo-json" => Path.expand(
-       "test/fixtures/credo_sample.json")}`; assert counts issue 2; phases
-       credo ok; issues stored; warnings include the coverage absence
-       warning; the fixture project has no `credo` dependency, proving Credo
-       did not run inside it.
-     - `"collect --phases ecto records associations and implies source and
-       groups"`: `ecto_project` tracked; call with `%{"phases" => "ecto"}`;
-       assert `"edge_kind" == 1`, `"edge" == 5`, `"unresolved" == 0`; phases
-       ecto ok, source/groups ok message `"recorded to support the requested
-       phases"`, beam/xref/coverage/credo skipped `"not requested"`.
-     - `"coverage and credo phases require their path options"`: call with
-       `%{"phases" => "coverage"}` expects `Option --phases includes
-       "coverage" but --coverage is missing.` and refute the db; call with
-       `%{"phases" => "credo"}` expects `Option --phases includes "credo"
-       but --credo-json is missing.`; call with `%{"coverage" => ""}` expects
-       `Option --coverage needs a file path.`; call with `%{"credo-json" =>
-       ""}` expects `Option --credo-json needs a file path.`.
-     - `"importer paths on a mixed-language project fail before running"`:
-       root with `mix.exs` and `go.mod` tracked; call with `%{"coverage" =>
-       "x.coverdata"}` expects the mixed-language message naming elixir, go
-       and refute the db; call with `%{"credo-json" => "x.json"}` same.
-     - `"collect upgrades a version 1 store keeping its runs"`: make a
-       database with the current schema, then execute `DROP TABLE coverage`,
-       `DROP TABLE issues`, `UPDATE meta SET value = '1' WHERE key =
-       'schema_version'` and insert a run row `(1, '/old', 'oldsha',
-       '2026-12-20T10:00:00Z', '2026-12-20T10:00:01Z')` using
-       `Exqlite.Sqlite3.execute/2`; track a single project; call collect on
-       it; assert `{:ok, %{data: %{"run_id" => 2}}}`; open store read-only
-       and assert `meta` schema_version is `"2"`, `coverage` and `issues`
-       tables exist, and run 1 still has root `"/old"` and git SHA
-       `"oldsha"`.
-     - `"a missing coverage file fails the collect naming the phase and
-       stores nothing"`: single project tracked; call with `%{"coverage" =>
-       Path.join(root, "none.coverdata")}`; assert `{:error, message}` with
-       `String.starts_with?(message, "Cannot collect: phase \"coverage\"
-       failed: Cannot read coverage file ")` and refute the db exists. Same
-       for an invalid Credo JSON path with message starting `Cannot collect:
-       phase "credo" failed: Invalid Credo JSON: `.
+1. Tests first. In `test/gamio/commands/collect_test.exs`:
+   1. Add `alias Gamio.Store.SQLite.Reader` after the existing alias line.
+   2. In the test `"an unknown or duplicate phase fails naming the valid phases"`,
+      replace the expected message
+      `~s(Option --phases needs a comma-separated subset of source, beam, groups, xref, got "#{value}".)`
+      with
+      `"Option --phases needs a comma-separated subset of " <> ~s(source, beam, groups, xref, coverage, credo, ecto, got "#{value}".)`.
+   3. In the test `"phases on a mixed-language project fails naming the languages"`,
+      replace the expected string
+      `"Options --phases and --include-deps apply only to elixir, but the detected languages are elixir, go."`
+      with
+      `"Options --phases, --include-deps, --coverage and --credo-json apply only to elixir, but the detected languages are elixir, go."`.
+   4. Replace the expected unknown-option message
+      `~s(Unknown option --nope for command "collect". Valid options: db, include-deps, language, phases, root.)`
+      with
+      `~s(Unknown option --nope for command "collect". Valid options: coverage, credo-json, db, include-deps, language, phases, root.)`.
+   5. No existing collect test asserts `warnings: []` on an Elixir
+      collect: `grep -n "warnings: \[\]" test/gamio/commands/collect_test.exs`
+      prints no line. If it prints a line, stop and report it.
+   6. Add these tests at the end of the module (before its final `end`).
+      `@absent` is a module attribute; put it on the first line of the
+      added block.
 
-**Red check:** before Do.1, the new options are rejected as unknown and
-existing success tests still see no absence warning.
+```elixir
 
-**Validate:** `mix test test/gamio/commands/collect_test.exs`
+  @absent "No coverage data was collected; coverage is stored as absent for this run."
 
-**Expect:** exit 0, 0 failures.
+  test "collect without --coverage warns and records the coverage phase skipped" do
+    root = generated(:single_project, false)
 
-**If it fails:** if `collect --coverage` leaves source phase skipped, the
-effective phase list did not append coverage or the extractor entry did not
-imply source for coverage; check both. If a fake external-language collect
-now warns, the warning condition must also require `"elixir" in languages`.
+    assert {:ok, %{data: data, warnings: [@absent]}} = call(root, %{"phases" => "source"})
+    [source] = data["sources"]
+    phases = Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}})
 
-### Step 14 — Analysis fixture with imported data
+    assert phases["coverage"] == {"skipped", "not requested"}
+    assert {data["counts"]["coverage"], data["counts"]["issue"]} == {0, 0}
+    assert {:ok, %{"coverage" => []}} = Reader.analysis_data(db_path(root), 1)
+  end
+
+  test "collect --coverage imports coverage and implies source and groups" do
+    root = generated(:single_project, false)
+    cov_dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(cov_dir) end)
+    cov = Path.join(cov_dir, "sample.coverdata")
+    :ok = ElixirProject.export_coverage(root, cov)
+
+    assert {:ok, %{data: data, warnings: []}} =
+             call(root, %{"phases" => "groups", "coverage" => cov})
+
+    [source] = data["sources"]
+    phases = Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}})
+
+    assert phases["coverage"] == {"ok", nil}
+    assert phases["source"] == {"ok", "recorded to support the requested phases"}
+    assert phases["groups"] == {"ok", nil}
+    assert data["counts"]["coverage"] > 0
+    assert {:ok, snapshot} = Reader.analysis_data(db_path(root), 1)
+    assert length(snapshot["coverage"]) == data["counts"]["coverage"]
+  end
+
+  test "collect --credo-json imports issues without running Credo" do
+    root = generated(:single_project, false)
+    json = Path.expand("test/fixtures/credo_sample.json")
+
+    assert {:ok, %{data: data, warnings: [@absent]}} =
+             call(root, %{"phases" => "groups", "credo-json" => json})
+
+    [source] = data["sources"]
+    phases = Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}})
+
+    assert phases["credo"] == {"ok", nil}
+    assert data["counts"]["issue"] == 2
+    assert {:ok, snapshot} = Reader.analysis_data(db_path(root), 1)
+    assert length(snapshot["issues"]) == 2
+  end
+
+  test "collect --phases ecto records associations and implies source and groups" do
+    root = generated(:ecto_project, false)
+
+    assert {:ok, %{data: data}} = call(root, %{"phases" => "ecto"})
+    assert {data["counts"]["edge_kind"], data["counts"]["edge"]} == {1, 5}
+    assert data["counts"]["unresolved"] == 0
+
+    [source] = data["sources"]
+
+    assert Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}}) == %{
+             "groups" => {"ok", "recorded to support the requested phases"},
+             "source" => {"ok", "recorded to support the requested phases"},
+             "xref" => {"skipped", "not requested"},
+             "beam" => {"skipped", "not requested"},
+             "coverage" => {"skipped", "not requested"},
+             "credo" => {"skipped", "not requested"},
+             "ecto" => {"ok", nil}
+           }
+  end
+
+  test "coverage and credo phases require their path options" do
+    root = generated(:single_project, false)
+
+    cases = [
+      {%{"phases" => "coverage"},
+       ~s(Option --phases includes "coverage" but --coverage is missing.)},
+      {%{"phases" => "credo"}, ~s(Option --phases includes "credo" but --credo-json is missing.)},
+      {%{"coverage" => ""}, "Option --coverage needs a file path."},
+      {%{"credo-json" => ""}, "Option --credo-json needs a file path."}
+    ]
+
+    for {opts, message} <- cases do
+      assert call(root, opts) == {:error, message}
+    end
+
+    refute File.exists?(db_path(root))
+  end
+
+  test "importer paths on a mixed-language project fail before running" do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
+    track(root)
+
+    message =
+      "Options --phases, --include-deps, --coverage and --credo-json apply only to elixir, " <>
+        "but the detected languages are elixir, go."
+
+    assert call(root, %{"coverage" => "x.coverdata"}) == {:error, message}
+    assert call(root, %{"credo-json" => "x.json"}) == {:error, message}
+    refute File.exists?(db_path(root))
+  end
+
+  test "a missing importer file fails the collect naming the phase and stores nothing" do
+    root = generated(:single_project, false)
+
+    missing = Path.join(root, "none.coverdata")
+
+    assert {:error, coverage_message} =
+             call(root, %{"phases" => "groups", "coverage" => missing})
+
+    assert String.starts_with?(
+             coverage_message,
+             ~s(Cannot collect: phase "coverage" failed: Cannot read coverage file )
+           )
+
+    bad_dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bad_dir) end)
+    bad = Path.join(bad_dir, "bad.json")
+    File.write!(bad, "{bad")
+    assert {:error, credo_message} = call(root, %{"phases" => "groups", "credo-json" => bad})
+
+    assert String.starts_with?(
+             credo_message,
+             ~s(Cannot collect: phase "credo" failed: Invalid Credo JSON: )
+           )
+
+    refute File.exists?(db_path(root))
+  end
+```
+
+   7. Also add the test `"collect upgrades a version 1 store keeping its runs"`: make a
+     database with the current schema, then execute `DROP TABLE coverage`,
+     `DROP TABLE issues`, `ALTER TABLE edge_kinds DROP COLUMN dependency`, `UPDATE meta SET value = '1' WHERE key =
+     'schema_version'` and insert a run row `(1, '/old', 'oldsha',
+     '2026-12-20T10:00:00Z', '2026-12-20T10:00:01Z')` using
+     `Exqlite.Sqlite3.execute/2`; track a single project; call collect on
+     it; assert `{:ok, %{data: %{"run_id" => 2}}}`; open store read-only
+     and assert `meta` schema_version is `"2"`, `coverage` and `issues`
+     tables exist, and run 1 still has root `"/old"` and git SHA
+     `"oldsha"`.
+2. Run `mix format test/gamio/commands/collect_test.exs`, then
+   `mix test test/gamio/commands/collect_test.exs`; the three edited tests
+   and the new tests fail. That is the red check.
+3. Replace the whole content of `lib/gamio/commands/collect.ex` with the
+   block below. Compared with the file 004 leaves: `@phases` gains the
+   three importer phases and `@default_phases` keeps the four default ones;
+   `@options` adds `coverage` and `credo-json`; `parse_importers/2` checks
+   the two path options before git is touched, adds `coverage`/`credo`
+   to the phases when their path is given, and expands both paths against
+   `cwd`; the launcher gets `coverage:` and `credo_json:`; any importer
+   option counts as an elixir-only option; `coverage_warning/2` adds the
+   absence warning (W1) when an elixir file was collected without
+   `--coverage`; messages `o8`–`o11` and `w1`.
+
+```elixir
+defmodule Gamio.Commands.Collect do
+  @moduledoc """
+  The `collect` command: checks a clean repository, runs one extractor per
+  language and stores one run of all the facts files.
+
+  Elixir runs built in (`Gamio.Extract.BuiltinElixir`); the `phases`,
+  `include-deps`, `coverage` and `credo-json` options apply to it only.
+  """
+
+  alias Gamio.Commands.Options
+  alias Gamio.Extract.BuiltinElixir
+  alias Gamio.Extract.Runner
+  alias Gamio.Facts.Reader
+
+  @phases ["source", "beam", "groups", "xref", "coverage", "credo", "ecto"]
+  @default_phases ["source", "beam", "groups", "xref"]
+  @options ["root", "language", "db", "phases", "include-deps", "coverage", "credo-json"]
+
+  @doc """
+  Detects the project's languages, runs their extractors and stores one run.
+
+  The repository must be clean before anything runs; a missing extractor,
+  a non-zero exit, a timeout or a failed phase fails the whole collect and
+  stores nothing. The temporary directory of the extractors is removed on
+  every path.
+  """
+  @spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def run(args, opts, adapters) do
+    with {:ok, opts} <- Options.validate(opts, "collect", @options),
+         :ok <- require_no_args(args),
+         {:ok, include_deps, include_deps_given?} <- parse_include_deps(opts),
+         {:ok, phases, phases_given?} <- parse_phases(opts),
+         {:ok, importers} <- parse_importers(opts, phases) do
+      elixir_opts = [
+        phases: importers.phases,
+        include_deps: include_deps,
+        coverage: importers.coverage,
+        credo_json: importers.credo_json
+      ]
+
+      elixir_only? = phases_given? or include_deps_given? or importers.given?
+      collect(opts, elixir_opts, elixir_only?, adapters)
+    end
+  end
+
+  defp parse_include_deps(%{"include-deps" => "true"}), do: {:ok, true, true}
+  defp parse_include_deps(%{"include-deps" => "false"}), do: {:ok, false, true}
+  defp parse_include_deps(%{"include-deps" => value}), do: {:error, o7(value)}
+  defp parse_include_deps(_opts), do: {:ok, false, false}
+
+  defp parse_phases(%{"phases" => value}) do
+    segments = value |> String.split(",") |> Enum.map(&String.trim/1)
+
+    valid =
+      segments != [] and Enum.all?(segments, &(&1 in @phases)) and
+        Enum.uniq(segments) == segments
+
+    if valid, do: {:ok, segments, true}, else: {:error, o8(value)}
+  end
+
+  defp parse_phases(_opts), do: {:ok, @default_phases, false}
+
+  defp parse_importers(opts, phases) do
+    coverage = opts["coverage"]
+    credo_json = opts["credo-json"]
+
+    with :ok <- require_path("coverage", "coverage", coverage, phases),
+         :ok <- require_path("credo", "credo-json", credo_json, phases) do
+      {:ok,
+       %{
+         phases: phases |> add_phase("coverage", coverage) |> add_phase("credo", credo_json),
+         coverage: expand(coverage, opts["cwd"]),
+         credo_json: expand(credo_json, opts["cwd"]),
+         given?: coverage != nil or credo_json != nil
+       }}
+    end
+  end
+
+  defp require_path(_phase, option, "", _phases), do: {:error, o10(option)}
+
+  defp require_path(phase, option, nil, phases) do
+    if phase in phases, do: {:error, o11(phase, option)}, else: :ok
+  end
+
+  defp require_path(_phase, _option, _path, _phases), do: :ok
+
+  defp add_phase(phases, _phase, nil), do: phases
+
+  defp add_phase(phases, phase, _path) do
+    if phase in phases, do: phases, else: phases ++ [phase]
+  end
+
+  defp expand(nil, _cwd), do: nil
+  defp expand(path, cwd), do: Path.expand(path, cwd)
+
+  defp require_no_args([]), do: :ok
+  defp require_no_args(_args), do: {:error, o3a()}
+
+  defp collect(opts, elixir_opts, elixir_only?, adapters) do
+    cwd = opts["cwd"]
+    root = Path.expand(Map.get(opts, "root", cwd), cwd)
+
+    with {:ok, sha} <- adapters[:git].ensure_clean(root),
+         {:ok, languages} <- Gamio.Extract.detect(root, opts["language"]),
+         :ok <- require_elixir_only(languages, elixir_only?),
+         {:ok, executables} <- resolve(Enum.reject(languages, &(&1 == "elixir"))),
+         {:ok, %{paths: paths, dir: dir}} <- Runner.start(executables, root),
+         {:ok, paths} <- run_builtin(languages, paths, dir, root, elixir_opts) do
+      continue(paths, dir, root, sha, opts, adapters)
+    end
+  end
+
+  defp require_elixir_only(["elixir"], _elixir_only?), do: :ok
+  defp require_elixir_only(_languages, false), do: :ok
+  defp require_elixir_only(languages, true), do: {:error, o9(languages)}
+
+  defp run_builtin(languages, paths, dir, root, elixir_opts) do
+    if "elixir" in languages do
+      case BuiltinElixir.run(root, Path.join(dir, "elixir.jsonl"), elixir_opts) do
+        {:ok, out} ->
+          {:ok, Map.put(paths, "elixir", out)}
+
+        {:error, message} ->
+          Runner.cleanup(dir)
+          {:error, message}
+      end
+    else
+      {:ok, paths}
+    end
+  end
+
+  defp resolve([]), do: {:ok, []}
+
+  defp resolve([language | rest]) do
+    with {:ok, exe} <- Gamio.Extract.executable(language),
+         {:ok, others} <- resolve(rest) do
+      {:ok, [{language, exe} | others]}
+    end
+  end
+
+  defp continue(paths, dir, root, sha, opts, adapters) do
+    result =
+      with {:ok, files} <- read_files(paths),
+           :ok <- reject_failed_phases(files) do
+        store(files, root, sha, opts, adapters)
+      end
+
+    Runner.cleanup(dir)
+    result
+  end
+
+  defp read_files(paths) do
+    sorted = Enum.sort_by(Map.to_list(paths), fn {language, _path} -> language end)
+    read_list(sorted, [])
+  end
+
+  defp read_list([], acc), do: {:ok, Enum.reverse(acc)}
+
+  defp read_list([{_language, path} | rest], acc) do
+    with {:ok, lines} <- Reader.read(path),
+         {:ok, parsed} <- Gamio.Facts.parse(lines) do
+      read_list(rest, [parsed | acc])
+    end
+  end
+
+  defp reject_failed_phases(files) do
+    failed =
+      Enum.flat_map(files, fn file ->
+        Enum.filter(file.phases, &(&1.status == "failed"))
+      end)
+
+    case failed do
+      [] -> :ok
+      phases -> {:error, p2(phases)}
+    end
+  end
+
+  defp store(files, root, sha, opts, adapters) do
+    db_path = Map.get(opts, "db") || Path.join(root, ".gamio/facts.db")
+    ctx = Gamio.Context.new(db_path, adapters[:store], adapters[:git])
+
+    attrs = %{root: root, git_sha: sha, started_at: now(), finished_at: now()}
+
+    with {:ok, %{run_id: run_id}} <- adapters[:store].write_run(ctx, attrs, files) do
+      warnings = Enum.flat_map(files, & &1.warnings) ++ coverage_warning(files, opts)
+      {:ok, %{data: summary(run_id, root, sha, files), warnings: warnings}}
+    end
+  end
+
+  defp coverage_warning(files, opts) do
+    if opts["coverage"] == nil and Enum.any?(files, &(&1.header.language == "elixir")) do
+      [w1()]
+    else
+      []
+    end
+  end
+
+  defp summary(run_id, root, sha, files) do
+    %{
+      "run_id" => run_id,
+      "root" => root,
+      "git_sha" => sha,
+      "sources" => Enum.map(files, &source/1),
+      "counts" => sum_counts(files)
+    }
+  end
+
+  defp sum_counts(files) do
+    keys = ["phase", "edge_kind", "group", "group_edge", "unit", "symbol", "edge", "unresolved"]
+    empty = Map.new(keys, fn key -> {key, 0} end)
+
+    Enum.reduce(files, empty, fn file, total ->
+      Enum.reduce(file.counts, total, fn {key, count}, sum ->
+        Map.update(sum, key, count, &(&1 + count))
+      end)
+    end)
+  end
+
+  defp source(file) do
+    phases =
+      Enum.map(file.phases, fn phase ->
+        %{
+          "name" => phase.name,
+          "status" => phase.status,
+          "message" => phase.message,
+          "counts" => phase.counts
+        }
+      end)
+
+    %{
+      "language" => file.header.language,
+      "extractor" => file.header.extractor,
+      "extractor_version" => file.header.extractor_version,
+      "toolchain" => file.header.toolchain,
+      "counts" => file.counts,
+      "phases" => phases
+    }
+  end
+
+  defp now do
+    DateTime.utc_now() |> DateTime.to_iso8601()
+  end
+
+  defp p2(phases) do
+    joined =
+      Enum.map_join(phases, "; ", fn phase ->
+        if phase.message do
+          "phase \"#{phase.name}\" failed: #{phase.message}"
+        else
+          "phase \"#{phase.name}\" failed"
+        end
+      end)
+
+    "Cannot collect: #{joined}"
+  end
+
+  defp o7(value), do: ~s(Option --include-deps needs "true" or "false", got "#{value}".)
+
+  defp o8(value) do
+    "Option --phases needs a comma-separated subset of " <>
+      ~s(source, beam, groups, xref, coverage, credo, ecto, got "#{value}".)
+  end
+
+  defp o9(languages) do
+    "Options --phases, --include-deps, --coverage and --credo-json apply only to elixir, " <>
+      "but the detected languages are #{Enum.join(languages, ", ")}."
+  end
+
+  defp o10(option), do: "Option --#{option} needs a file path."
+
+  defp o11(phase, option) do
+    ~s(Option --phases includes "#{phase}" but --#{option} is missing.)
+  end
+
+  defp w1, do: "No coverage data was collected; coverage is stored as absent for this run."
+
+  defp o3a, do: ~s(Command "collect" takes no arguments.)
+end
+```
+
+**Red check:** Do.2 — before Do.3 the new options are rejected as unknown.
+
+**Validate:** `mix test test/gamio/commands/collect_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+
+**Expect:** exit 0. The full `mix test` run reports `0 failures`. Credo's
+last line reads `found no issues.` This is the last step of PR 3.
+
+**If it fails:** `collect --coverage` leaving the coverage phase skipped
+means `parse_importers/2` did not add `"coverage"` to the phases, or
+`BuiltinElixir` does not pass `--coverage` (Step 9 Do.4). A fake
+external-language collect that warns means `coverage_warning/2` lost its
+`"elixir"` condition. A `Cannot collect` error on the `--coverage` test
+naming the clean tree means a file was written inside the project root:
+the cover data and the Credo JSON must live outside it.
+
+### Step 13 — Analysis fixture with imported data
 
 **Covers:** AC5, AC6, AC14 (test support)
 
@@ -1606,7 +2863,7 @@ now warns, the warning condition must also require `"elixir" in languages`.
    `"issues"` = `[]`; `"unresolved"` = `[]`; `"edge_kinds"` = the existing
    two plus `%{"language" => "elixir", "name" => "ecto_assoc",
    "compile_time" => false, "meaning" => "an Ecto association between two
-   schema modules"}`; `"edges"` = the existing five plus `%{"language" =>
+   schema modules", "dependency" => false}`; `"edges"` = the existing five plus `%{"language" =>
    "elixir", "kind" => "ecto_assoc", "from_unit" => "Shop.Accounts",
    "from_symbol" => nil, "to_unit" => "Shop.Billing", "to_symbol" => nil,
    "file" => "lib/shop/accounts.ex", "line" => 8}`.
@@ -1618,15 +2875,15 @@ now warns, the warning condition must also require `"elixir" in languages`.
 
 **Red check:** the new test fails before Do.1 with an undefined function.
 
-**Validate:** `mix test test/support/analysis_data_test.exs`
+**Validate:** `mix test test/support/analysis_data_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** if `Map.merge` removes a sample key, pass the base map as
 the first argument to `Map.merge/2`; the override edges list must include the
 five existing edges.
 
-### Step 15 — Risk analysis `risk.untested_complexity`
+### Step 14 — Risk analysis `risk.untested_complexity`
 
 **Covers:** AC5, AC14
 
@@ -1641,29 +2898,33 @@ five existing edges.
    - `"ranks complex poorly covered functions by risk score"`: run on
      `AnalysisData.sample_with_imports()`, `%{}`; expect two findings in
      order `["Shop.Accounts.create_user/1", "Shop.Billing.charge/2"]`
-     (create_user: complexity 8, uncovered 6, score 48; charge: complexity
-     6, uncovered 3, score 18); the first finding equals:
+     (in `AnalysisData.sample/0` create_user has complexity 12 and charge
+     has complexity 8; create_user: uncovered 6, score 72; charge: uncovered
+     3, score 24); the first finding equals (`evidence_total` is added by
+     feature 004's `Finding.new/7`):
 
 ```elixir
 %{
   "id" => "risk.untested_complexity:Shop.Accounts.create_user/1",
-  "severity" => "medium",
+  "severity" => "high",
   "title" => "Complex function with poor coverage",
   "subject" => "Shop.Accounts.create_user/1",
-  "metrics" => %{"complexity" => 8, "covered_lines" => 2,
-    "relevant_lines" => 8, "uncovered_lines" => 6, "risk_score" => 48},
+  "metrics" => %{"complexity" => 12, "covered_lines" => 2,
+    "relevant_lines" => 8, "uncovered_lines" => 6, "risk_score" => 72,
+    "evidence_total" => 1},
   "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 4}],
-  "rationale" => "Cyclomatic complexity 8; 2 of 8 lines covered (6 uncovered); risk score 48."
+  "rationale" => "Cyclomatic complexity 12; 2 of 8 lines covered (6 uncovered); risk score 72."
 }
 ```
 
-     second has metrics complexity 6, covered 5, relevant 8, uncovered 3,
-     score 18, severity `"low"`.
-   - `"applies the complexity threshold, scope and limit"`: with
-     `%{"scope" => "Shop.Billing"}` returns only charge; with
-     `%{"limit" => 1}` returns only create_user; mutate a copy with
-     create_user complexity 4 and require `{:ok, []}` when no other symbol
-     passes (remove charge coverage row too); symbol with coverage ratio
+     second has metrics complexity 8, covered 5, relevant 8, uncovered 3,
+     score 24, `evidence_total` 1, severity `"medium"`.
+   - `"applies the complexity threshold and scope, and never the limit"`:
+     with `%{"scope" => "Shop.Billing"}` returns only charge; with
+     `%{"limit" => 1}` still returns both findings (feature 004: analyses
+     return every finding; `gamio analyze` applies the limit); on a copy where
+     create_user's complexity is 4 and the charge coverage row is removed,
+     the result is `{:ok, []}`; symbol with coverage ratio
      exactly 0.8 (covered 8 relevant 10) does not qualify; missing coverage
      row for a complex symbol does not qualify.
    - `"refuses runs without coverage data with the missing-data message"`:
@@ -1672,10 +2933,10 @@ five existing edges.
      PATH."}`; run with phases present but no coverage phase ok returns the
      same error.
    - `"invalid parameters are refused with exact messages"`: unknown
-     parameter `"nope"` gives `Unknown parameter "nope" for analysis
-     "risk.untested_complexity".`; limit `0` gives `Analysis
-     "risk.untested_complexity" parameter "limit" needs a positive integer
-     no larger than 1000.`; scope `1` gives `Analysis
+     parameter `"nope"` gives the exact message `Params.validate_keys/3`
+     returns for `%{"nope" => 1}`, `"risk.untested_complexity"` and
+     `["scope", "limit"]` (assert equality with that call's error); scope
+     `1` gives `Analysis
      "risk.untested_complexity" parameter "scope" needs a non-empty
      string.`.
    - `"catalog metadata declares the question, parameters and languages"`:
@@ -1690,7 +2951,8 @@ five existing edges.
      covered?", "parameters" => [Params.scope_meta(),
      Params.limit_meta(10)]}`.
    - `run/2`: validate keys `["scope", "limit"]`; parse scope via
-     `Params.scope/2`, limit via `Params.limit/3` default 10. Check coverage
+     `Params.scope/2`; do not parse or apply `limit` (feature 004: the
+     `analyze` command applies it). Check coverage
      availability: `data["phases"]` is a list containing a map with `"name"
      == "coverage"` and `"status" == "ok"`; otherwise return `{:error, "This
      run has no coverage data. Run gamio collect with --coverage PATH."}`.
@@ -1701,7 +2963,8 @@ five existing edges.
      exists for its `{unit, name, arity, kind}`, `relevant_lines > 0`, and
      `covered_lines * 5 < relevant_lines * 4`. `uncovered_lines = relevant -
      covered`, `risk_score = complexity * uncovered`. Sort by `{-risk_score,
-     -complexity, unit, name, arity_or_minus_one, kind}`. Take limit. Label
+     -complexity, unit, name, arity_or_minus_one, kind}`; keep every
+     finding (no `Enum.take`). Label
      `"#{unit}.#{name}/#{arity}"` when arity integer else
      `"#{unit}.#{name}"`. Severity `"high"` when score >= 50, `"medium"`
      when score >= 20, else `"low"`. Finding:
@@ -1716,15 +2979,16 @@ five existing edges.
 
 **Red check:** before Do.2, the test file fails with an undefined module.
 
-**Validate:** `mix test test/gamio/analysis/risk_untested_complexity_test.exs`
+**Validate:** `mix test test/gamio/analysis/risk_untested_complexity_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** if charge appears before create_user, the score descending
-sort sign is missing; if a 0.8 ratio symbol qualifies, the strict comparison
+sort sign is missing; a metrics map without `"evidence_total"` means
+`Finding.new/7` was bypassed; if a 0.8 ratio symbol qualifies, the strict comparison
 `covered * 5 < relevant * 4` was written `<=`.
 
-### Step 16 — Ecto graph analysis `data.ecto_graph`
+### Step 15 — Ecto graph analysis `data.ecto_graph`
 
 **Covers:** AC6, AC14
 
@@ -1747,7 +3011,8 @@ sort sign is missing; if a 0.8 ratio symbol qualifies, the strict comparison
   "metrics" => %{
     "nodes" => ["Shop.Accounts", "Shop.Billing"],
     "edges" => [%{"from_unit" => "Shop.Accounts", "to_unit" => "Shop.Billing",
-      "file" => "lib/shop/accounts.ex", "line" => 8}]
+      "file" => "lib/shop/accounts.ex", "line" => 8}],
+    "evidence_total" => 1
   },
   "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 8}],
   "rationale" => "2 Ecto schema modules connected by 1 association edges of kind ecto_assoc."
@@ -1757,9 +3022,13 @@ sort sign is missing; if a 0.8 ratio symbol qualifies, the strict comparison
    - `"scope keeps only the subgraph whose endpoints match the namespace"`:
      with `"scope" => "Shop.Accounts"` returns no finding (`{:ok, []}`)
      because Billing is outside; with `"scope" => "Shop"` returns the
-     finding. Add another `ecto_assoc` edge from `Shop.Billing` to
-     `Shop.Ledger` on a copy and assert nodes/edges sorted by `{from, to,
-     file, line}`.
+     finding. On a copy whose `"edges"` also holds `%{"language" =>
+     "elixir", "kind" => "ecto_assoc", "from_unit" => "Shop.Billing",
+     "from_symbol" => nil, "to_unit" => "Shop.Ledger", "to_symbol" => nil,
+     "file" => "lib/shop/billing.ex", "line" => 3}`, the finding's metrics
+     `"nodes"` are `["Shop.Accounts", "Shop.Billing", "Shop.Ledger"]` and
+     `"edges"` are the Accounts→Billing edge (accounts.ex line 8) followed
+     by the Billing→Ledger edge (billing.ex line 3).
    - `"returns no findings when Ecto data exists but no edge matches"`:
      data with phases including ecto ok but all edges filtered kind
      `remote_call` returns `{:ok, []}`.
@@ -1794,14 +3063,14 @@ sort sign is missing; if a 0.8 ratio symbol qualifies, the strict comparison
 
 **Red check:** before Do.2, the test file fails with an undefined module.
 
-**Validate:** `mix test test/gamio/analysis/data_ecto_graph_test.exs`
+**Validate:** `mix test test/gamio/analysis/data_ecto_graph_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** if scope `"Shop"` excludes `Shop.Accounts`, the helper used
 a plain prefix without the dot boundary; use `Params.in_scope?/2`.
 
-### Step 17 — Analysis catalog and describe goldens add the two analyses
+### Step 16 — Analysis catalog and describe goldens add the two analyses
 
 **Covers:** AC13
 
@@ -1890,20 +3159,134 @@ a plain prefix without the dot boundary; use `Params.in_scope?/2`.
      association graph", "subject" => "Ecto schema graph", "metrics" =>
      %{"nodes" => ["Shop.Comment", "Shop.Post"], "edges" => [%{"from_unit"
      => "Shop.Post", "to_unit" => "Shop.Comment", "file" =>
-     "lib/shop/post.ex", "line" => 6}]}, "evidence" => [%{"file" =>
+     "lib/shop/post.ex", "line" => 6}], "evidence_total" => 1}, "evidence" => [%{"file" =>
      "lib/shop/post.ex", "line" => 6}], "rationale" => "2 Ecto schema
      modules connected by 1 association edges of kind ecto_assoc."}]`.
 
 **Red check:** before Do.1, the catalog tests fail with 9 ids and undefined
 modules; the describe golden decoded comparison fails on missing ids.
 
-**Validate:** `mix test test/gamio/analysis/catalog_test.exs test/gamio/commands/describe_test.exs test/gamio/commands/analyze_test.exs`
+**Validate:** `mix test test/gamio/analysis/catalog_test.exs test/gamio/commands/describe_test.exs test/gamio/commands/analyze_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** an analysis entry order mismatch means `@analyses` order must
 match sorted id; if the describe golden fails on a parameter default, the
 limit default is 10 not 100.
+
+### Step 17 — Analyses default to dependency edge kinds
+
+**Covers:** AC4 (associations stay separate from cross-references), AC7
+
+**Files:**
+- edit `lib/gamio/analysis/params.ex`
+- edit `lib/gamio/analysis/coupling_hubs.ex`
+- edit `lib/gamio/analysis/coupling_cycles.ex`
+- edit `lib/gamio/analysis/boundaries_namespace_leaks.ex`
+- edit `lib/gamio/analysis/hygiene_dead_candidates.ex`
+- edit `test/gamio/analysis/params_test.exs`
+- edit `test/gamio/analysis/coupling_cycles_test.exs`
+- edit `test/golden/describe.json`
+
+**Do:**
+1. Run `grep -rln "default: every kind the run declares." lib test`. Every
+   file it prints must be in the **Files** list above; if one is not, stop
+   and report.
+2. Add to `Gamio.Analysis.Params`, exactly:
+
+```elixir
+  @doc """
+  Parses `edge_kinds` like `edge_kinds/3`, but when the key is absent it
+  selects only the kinds whose `"dependency"` is not `false`.
+  """
+  @spec dependency_kinds(map(), String.t(), [map()]) ::
+          {:ok, [String.t()]} | {:error, String.t()}
+  def dependency_kinds(params, analysis_id, edge_kind_records) do
+    if Map.has_key?(params, "edge_kinds") do
+      edge_kinds(params, analysis_id, Enum.map(edge_kind_records, & &1["name"]))
+    else
+      {:ok,
+       edge_kind_records
+       |> Enum.reject(&(&1["dependency"] == false))
+       |> Enum.map(& &1["name"])
+       |> Enum.uniq()
+       |> Enum.sort()}
+    end
+  end
+```
+
+3. In `coupling_hubs.ex`, `coupling_cycles.ex`,
+   `boundaries_namespace_leaks.ex` and `hygiene_dead_candidates.ex`: in
+   `run/2`, replace the call `Params.edge_kinds(params, ID, NAMES)` with
+   `Params.dependency_kinds(params, ID, data["edge_kinds"])`, keeping the
+   same `ID` argument. In `describe/0`, replace the description text
+   `Edge kinds to include; default: every kind the run declares.` with
+   `Edge kinds to include; default: every kind the run declares as a
+   dependency.` (one line). Do not change `coupling_compile_time_chains.ex`:
+   it already selects compile-time kinds only.
+4. In `test/golden/describe.json`, replace every
+   `"Edge kinds to include; default: every kind the run declares."` with
+   `"Edge kinds to include; default: every kind the run declares as a dependency."`
+   (four occurrences).
+5. Add to `test/gamio/analysis/params_test.exs`:
+
+```elixir
+  test "dependency_kinds/3 selects dependency kinds by default and any declared kind by name" do
+    kinds = [
+      %{"name" => "remote_call"},
+      %{"name" => "ecto_assoc", "dependency" => false},
+      %{"name" => "macro", "dependency" => true}
+    ]
+
+    assert Params.dependency_kinds(%{}, "a.id", kinds) == {:ok, ["macro", "remote_call"]}
+
+    assert Params.dependency_kinds(%{"edge_kinds" => ["ecto_assoc"]}, "a.id", kinds) ==
+             {:ok, ["ecto_assoc"]}
+
+    assert Params.dependency_kinds(%{"edge_kinds" => ["bogus"]}, "a.id", kinds) ==
+             Params.edge_kinds(%{"edge_kinds" => ["bogus"]}, "a.id", ["ecto_assoc", "macro", "remote_call"])
+  end
+```
+
+6. Add to `test/gamio/analysis/coupling_cycles_test.exs` (alias
+   `Gamio.Test.AnalysisData` is already present):
+
+```elixir
+  test "non-dependency edge kinds form no cycle unless named" do
+    base = AnalysisData.sample()
+
+    data = %{
+      base
+      | "edge_kinds" =>
+          base["edge_kinds"] ++
+            [%{"language" => "elixir", "name" => "ecto_assoc", "compile_time" => false, "meaning" => "assoc", "dependency" => false}],
+        "edges" =>
+          base["edges"] ++
+            [%{"language" => "elixir", "kind" => "ecto_assoc", "from_unit" => "Shop.Ledger", "from_symbol" => nil, "to_unit" => "Shop.Accounts", "to_symbol" => nil, "file" => "lib/shop/ledger.ex", "line" => 5}]
+    }
+
+    {:ok, default} = CouplingCycles.run(data, %{})
+    assert Enum.map(default, & &1["metrics"]["members"]) == [["Shop.Accounts", "Shop.Billing"]]
+
+    {:ok, named} = CouplingCycles.run(data, %{"edge_kinds" => ["ecto_assoc", "macro"]})
+    assert Enum.map(named, & &1["metrics"]["members"]) == [["Shop.Accounts", "Shop.Ledger"]]
+  end
+```
+
+   Run `mix format` on the test file after pasting.
+
+**Red check:** before Do.2–Do.3, the params test fails with an undefined
+function and the cycles test's default run lists the members
+`["Shop.Accounts", "Shop.Billing", "Shop.Ledger"]`.
+
+**Validate:** `mix test test/gamio/analysis test/gamio/commands/describe_test.exs && mix format --check-formatted && mix test && mix credo --strict`
+
+**Expect:** exit 0, 0 failures in both test runs. Credo's last line reads `found no issues.`
+
+**If it fails:** a describe golden mismatch on an `edge_kinds` description
+means one of the four replacements in Do.3 or Do.4 is missing. If the
+default cycle still holds `Shop.Ledger`, an analysis still calls
+`Params.edge_kinds/3` in `run/2`.
 
 ### Step 18 — Renderer behaviour and Mermaid implementation
 
@@ -1931,9 +3314,9 @@ limit default is 10 not 100.
 **Red check:** before Do.1–Do.2, the new test fails with an undefined
 behaviour.
 
-**Validate:** `mix test test/gamio/render/mermaid_test.exs`
+**Validate:** `mix test test/gamio/render/mermaid_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** if `behaviour_info/1` returns a different key, the callback
 is `render/1`; keep that arity.
@@ -1961,11 +3344,13 @@ document = %{
       %{"language" => "elixir", "name" => "Shop.Billing"}],
     "edges" => [%{"language" => "elixir", "kind" => "remote_call",
       "from_unit" => "Shop.Accounts", "to_unit" => "Shop.Billing",
-      "file" => "lib/a.ex", "line" => 2}]
+      "count" => 1, "file" => "lib/a.ex", "line" => 2}],
+    "total_nodes" => 2
   },
   "ecto_graph" => %{
     "nodes" => [%{"language" => "elixir", "name" => "Shop.Post"}],
-    "edges" => []
+    "edges" => [],
+    "total_nodes" => 1
   },
   "sections" => [
     %{"id" => "size.largest_modules", "question" => "Where is the bulk of the code?",
@@ -2030,6 +3415,10 @@ Not collected: This run has no Ecto association data. Run gamio collect with --p
 ````
 
      This string has no trailing newline.
+   - `"render/1 prints the truncation line under a cut graph"`: the same
+     document with `"graph"` holding only the `Shop.Accounts` node, no
+     edges and `"total_nodes" => 3`; assert the text contains
+     `"flowchart LR\n  n0[\"Shop.Accounts\"]\n```\n\nGraph truncated: showing 1 of 3 units.\n\n## Ecto association graph"`.
    - `"render/1 renders a scoped header and no findings"`: document with
      scope `"Shop"`, `ecto_graph` nil, one section status ok findings []; assert
      it contains `- Scope: Shop`, contains
@@ -2067,9 +3456,12 @@ Not collected: This run has no Ecto association data. Run gamio collect with --p
      header lines from `"profile"`, `"run"["id"]`, `"root"`, `"git_sha"`,
      scope (`"all"` when nil else value); blank line; `## Dependency graph`
      blank line; fenced Mermaid block ` ```mermaid\n` + `Mermaid.graph(graph)`
-     + `\n````; when `document["ecto_graph"]` is a map add blank line,
-     `## Ecto association graph`, blank line, fenced Mermaid block with
-     `Mermaid.graph(ecto_graph)`; for each section in `"sections"` order add
+     + `\n````; when `length(graph["nodes"]) < graph["total_nodes"]` add a
+     blank line and `Graph truncated: showing N of M units.` (N is the node
+     count, M is `total_nodes`); when `document["ecto_graph"]` is a map add
+     blank line, `## Ecto association graph`, blank line, fenced Mermaid
+     block with `Mermaid.graph(ecto_graph)` and the same truncation rule;
+     for each section in `"sections"` order add
      blank line, `## <id>`, blank line, `Question: <question>`, blank line,
      then body:
      - status `"missing"` -> `Not collected: <message>`;
@@ -2093,13 +3485,14 @@ Not collected: This run has no Ecto association data. Run gamio collect with --p
 
 **Red check:** before Do.2, the test file fails with an undefined module.
 
-**Validate:** `mix test test/gamio/render/markdown_test.exs`
+**Validate:** `mix test test/gamio/render/markdown_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** a missing blank line in the exact string means `Enum.join`
 of list blocks without `""`; build sections as lists of lines joined with
-`"\n"` and join blocks with `"\n\n"`.
+`"\n"` and join blocks with `"\n\n"`. If only the `n0 -->|...| n1` lines differ,
+feature 003 changed `Mermaid.graph/1`'s edge format: stop and report.
 
 ### Step 20 — Table renderer
 
@@ -2145,9 +3538,9 @@ low | coupling.cycles:A,B | A, B | Dependency cycle | Then this
 
 **Red check:** before Do.2, the test file fails with an undefined module.
 
-**Validate:** `mix test test/gamio/render/table_test.exs`
+**Validate:** `mix test test/gamio/render/table_test.exs && mix format --check-formatted && mix test && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. The full `mix test` run reports `0 failures`. Credo's last line reads `found no issues.`
 
 **If it fails:** if a rationale cell keeps a newline, replace `"\r"` and
 `"\n"` separately as specified; if the separator row differs, copy the exact
@@ -2162,83 +3555,113 @@ literal from Do.2.
 - create `test/gamio/domain/report_test.exs`
 
 **Do:**
-1. Write `Gamio.ReportTest` (`use ExUnit.Case, async: true`, aliases
-   `Gamio.Report`, `Gamio.Test.AnalysisData`) with:
-   - `"build/4 composes the overview document in fixed order"`: call
-     `Report.build("overview", nil, %{"id" => 1, "root" => "/tmp/r",
-     "git_sha" => "abc123"}, AnalysisData.sample_with_imports())`; assert
-     document `"profile" == "overview"`, `"scope" == nil`, `"run"` equals
-     input run map, `"graph"` nodes names include all 4 sample units and
-     edges length 6; section ids equal `["size.largest_modules",
-     "complexity.hotspots", "coupling.hubs", "coupling.cycles",
-     "coupling.compile_time_chains", "data.ecto_graph"]`; all sections
-     status `"ok"`; `"ecto_graph"` is a map with nodes `["Shop.Accounts",
-     "Shop.Billing"]` and one edge.
-   - `"build/4 composes boundaries and risk profiles and missing data notes"`:
-     boundaries section ids `["boundaries.cross_app",
-     "boundaries.namespace_leaks", "coupling.cycles"]`; risk section ids
-     `["risk.untested_complexity", "complexity.hotspots", "coupling.hubs",
-     "hygiene.undocumented_public", "hygiene.dead_candidates"]`; for risk,
-     `risk.untested_complexity` status `"ok"` on the imports sample; on
-     `AnalysisData.sample()` (no coverage/ecto phases) overview's
-     `data.ecto_graph` section has status `"missing"`, message `"This run has
-     no Ecto association data. Run gamio collect with --phases ecto."`, and
-     `"ecto_graph"` is nil; risk's `risk.untested_complexity` section has
-     status `"missing"` with coverage message.
-   - `"build/4 filters the graph and analysis inputs by namespace scope"`:
-     call scope `"Shop.Accounts"` on sample_with_imports; graph node names
-     all satisfy `Params.in_scope?(name, "Shop.Accounts")` (Shop.Accounts and
-     Shop.Accounts.Internal.Cache);
-     the `data.ecto_graph` section has status `"ok"` and `"findings" => []`
-     because Billing is excluded; risk finds only create_user.
-   - `"build/4 does not call the shell or evaluate code"`: assert building
-     twice returns equal maps; no OS process is started (covered by Credo
-     check; test asserts the builder returns a plain map with string keys).
+1. `Gamio.Report` composes a document from data only. It does not call
+   analyses (the `report` command does, Step 22), so `lib/gamio/domain/`
+   keeps depending on nothing outward. Write `Gamio.ReportTest` (`use
+   ExUnit.Case, async: true`, aliases `Gamio.Report`,
+   `Gamio.Test.AnalysisData`) with these tests:
+   - `"build/5 composes the document with a collapsed dependency graph"`:
+     `run = %{"id" => 1, "root" => "/tmp/r", "git_sha" => "abc123"}`;
+     `doc = Report.build("overview", nil, run,
+     AnalysisData.sample_with_imports(), [])`; assert `doc["profile"] ==
+     "overview"`, `doc["scope"] == nil`, `doc["run"] == run`,
+     `doc["sections"] == []`, `doc["ecto_graph"] == nil`,
+     `doc["graph"]["total_nodes"] == 4`, node names
+     `["Shop.Accounts", "Shop.Accounts.Internal.Cache", "Shop.Billing",
+     "Shop.Ledger"]`, and `doc["graph"]["edges"]` equals exactly:
+
+```elixir
+[
+  %{"language" => "elixir", "kind" => "remote_call", "from_unit" => "Shop.Accounts", "to_unit" => "Shop.Billing", "count" => 1, "file" => "lib/shop/accounts.ex", "line" => 8},
+  %{"language" => "elixir", "kind" => "macro", "from_unit" => "Shop.Accounts", "to_unit" => "Shop.Ledger", "count" => 1, "file" => "lib/shop/accounts.ex", "line" => 9},
+  %{"language" => "elixir", "kind" => "macro", "from_unit" => "Shop.Billing", "to_unit" => "Shop.Accounts", "count" => 1, "file" => "lib/shop/billing.ex", "line" => 7},
+  %{"language" => "elixir", "kind" => "remote_call", "from_unit" => "Shop.Billing", "to_unit" => "Shop.Accounts", "count" => 1, "file" => "lib/shop/billing.ex", "line" => 6},
+  %{"language" => "elixir", "kind" => "remote_call", "from_unit" => "Shop.Billing", "to_unit" => "Shop.Accounts.Internal.Cache", "count" => 1, "file" => "lib/shop/billing.ex", "line" => 10}
+]
+```
+
+     (the `ecto_assoc` edge is absent because its kind has `"dependency"
+     => false`).
+   - `"build/5 collapses repeated references into one edge with a count"`:
+     on a copy of `AnalysisData.sample()` whose `"edges"` also hold a
+     second `remote_call` from `Shop.Accounts` to `Shop.Billing` at
+     `lib/shop/accounts.ex` line 3, the Accounts→Billing `remote_call`
+     edge has `"count" => 2`, `"file" => "lib/shop/accounts.ex"`,
+     `"line" => 3`.
+   - `"build/5 keeps at most 100 nodes, ranked by edge count"`: snapshot
+     `%{"edge_kinds" => [%{"language" => "elixir", "name" =>
+     "remote_call"}], "units" => units, "edges" => [edge]}` where `units`
+     are 101 maps `%{"language" => "elixir", "name" => name}` for names
+     `"U000"` … `"U100"` (`String.pad_leading(Integer.to_string(i), 3,
+     "0")`) and `edge` is a `remote_call` from `"U050"` to `"U100"` at
+     `"lib/u.ex"` line 1; assert `length(doc["graph"]["nodes"]) == 100`,
+     `doc["graph"]["total_nodes"] == 101`, `"U100"` is kept, `"U099"` is
+     dropped, and the one edge is kept.
+   - `"build/5 draws the Ecto graph from an ok data.ecto_graph section"`:
+     `section = %{"id" => "data.ecto_graph", "question" => "How are Ecto
+     schemas associated?", "status" => "ok", "message" => nil, "total" =>
+     1, "findings" => [finding]}` where `finding` is the finding map
+     written out in Step 15's first test; `doc = Report.build("overview",
+     nil, run, AnalysisData.sample_with_imports(), [section])`; assert
+     `doc["ecto_graph"] == %{"nodes" => [%{"language" => "elixir", "name"
+     => "Shop.Accounts"}, %{"language" => "elixir", "name" =>
+     "Shop.Billing"}], "edges" => [%{"language" => "elixir", "kind" =>
+     "association", "from_unit" => "Shop.Accounts", "to_unit" =>
+     "Shop.Billing", "count" => 1, "file" => "lib/shop/accounts.ex", "line"
+     => 8}], "total_nodes" => 2}`; with profile `"risk"` the same call
+     gives `doc["ecto_graph"] == nil`; with the section's status
+     `"missing"` it gives `nil`.
+   - `"build/5 filters graph nodes by namespace scope"`: scope
+     `"Shop.Accounts"` keeps nodes `Shop.Accounts` and
+     `Shop.Accounts.Internal.Cache` only, and no edge (no dependency edge
+     joins those two).
 2. Create `lib/gamio/domain/report.ex` defining `Gamio.Report` with
-   `@moduledoc`, `@type document`, and one public `@doc`/`@spec build(String.t(),
-   String.t() | nil, map(), map()) :: map()`:
-   1. Profile sections tables exactly as Q1:
-      overview aliases `[SizeLargestModules, ComplexityHotspots,
-      CouplingHubs, CouplingCycles, CouplingCompileTimeChains,
-      DataEctoGraph]`; boundaries `[BoundariesCrossApp,
-      BoundariesNamespaceLeaks, CouplingCycles]`; risk
-      `[RiskUntestedComplexity, ComplexityHotspots, CouplingHubs,
-      HygieneUndocumentedPublic, HygieneDeadCandidates]`.
-   2. For each analysis module call `module.run(snapshot, params)` where
-      `params` is `%{}` when scope nil else `%{"scope" => scope}`; map
-      `{:ok, findings}` to `%{"id" => module.id(), "question" =>
-      module.describe()["question"], "status" => "ok", "message" => nil,
-      "findings" => findings}` and `{:error, message}` to status `"missing"`,
-      message, findings `[]`.
-   3. Scoped graph: keep units whose `"name"` satisfies
-      `Gamio.Analysis.Params.in_scope?(name, scope)`; node keys
-      `{language, name}`; map nodes to `%{"language" => ..., "name" => ...}`
-      sorted by `{language, name}`; keep edges whose `{language, from_unit}`
-      and `{language, to_unit}` are both node keys, mapped to
-      `%{"language" => ..., "kind" => ..., "from_unit" => ...,
-      "to_unit" => ..., "file" => ..., "line" => ...}`, sorted by
-      `{language, from_unit, to_unit, kind, file, line || 0}`.
-   4. Ecto graph: only for profile `"overview"`, when the
-      `data.ecto_graph` section has status `"ok"` and non-empty findings,
-      take the first finding metrics `"nodes"` (names) and `"edges"`; build
-      `%{"nodes" => [%{"language" => "elixir", "name" => name} sorted],
-      "edges" => [%{"language" => "elixir", "kind" => "ecto_assoc",
-      "from_unit" => ..., "to_unit" => ..., "file" => ..., "line" => ...}
-      sorted]}`; otherwise `nil`.
-   5. Return `%{"profile" => profile, "scope" => scope, "run" => run,
+   `@moduledoc` and one public function with `@doc` and
+   `@spec build(String.t(), String.t() | nil, map(), map(), [map()]) ::
+   map()`. Numbered behaviour:
+   1. Scope test (private, same dot-boundary rule as feature 004):
+      `in_scope?(_name, nil)` is true; otherwise `name == scope or
+      String.starts_with?(name, scope <> ".")`.
+   2. Dependency kinds: the set of `{language, name}` of
+      `snapshot["edge_kinds"]` whose `"dependency"` is not `false`.
+   3. Graph nodes: units in scope, as `%{"language" => ..., "name" =>
+      ...}`, uniq. Graph edges: snapshot edges whose `{language, kind}` is
+      a dependency kind and whose `{language, from_unit}` and `{language,
+      to_unit}` are both nodes; group them by `{language, from_unit,
+      to_unit, kind}`; each group becomes `%{"language", "kind",
+      "from_unit", "to_unit", "count" => group size, "file", "line"}` with
+      `file`/`line` of the group's first edge sorted by `{file, line ||
+      0}`.
+   4. Cap (private `cap/1`, also used in 5): when there are more than 100
+      nodes, rank them by the number of collapsed edges that touch them
+      (descending), then by `{language, name}`; keep the first 100; keep
+      only edges whose two endpoints are kept. Return `%{"nodes" => kept
+      nodes sorted by {language, name}, "edges" => kept edges sorted by
+      {language, from_unit, to_unit, kind}, "total_nodes" => node count
+      before the cap}`.
+   5. Ecto graph: only when `profile == "overview"` and `sections` holds a
+      section with `"id" == "data.ecto_graph"`, `"status" == "ok"` and a
+      non-empty `"findings"` list. Take the first finding's
+      `metrics["nodes"]` and `metrics["edges"]`. Each node name becomes
+      `%{"language" => language, "name" => name}` where `language` is the
+      `"language"` of the snapshot unit with that name (`nil` when none).
+      Each edge becomes `%{"language" => language of its from_unit,
+      "kind" => "association", "from_unit", "to_unit", "count" => 1,
+      "file", "line"}`. Pass both lists through `cap/1`. Otherwise `nil`.
+   6. Return `%{"profile" => profile, "scope" => scope, "run" => run,
       "graph" => graph, "ecto_graph" => ecto_graph, "sections" =>
-      sections}` with string keys. No file, process, shell or evaluation call.
+      sections}`. No file, process, shell or evaluation call; no call into
+      `Gamio.Analysis.*`.
 
 **Red check:** before Do.2, the test fails with an undefined module.
 
-**Validate:** `mix test test/gamio/domain/report_test.exs`
+**Validate:** `mix test test/gamio/domain/report_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
-**If it fails:** if `ecto_graph` is present in boundaries/risk, it must be
-built only when profile is `"overview"`; if scope `"Shop.Accounts"` includes
-`Shop.Accounts.Internal.Cache` in the sample, that is expected because the
-dot-boundary rule includes dotted children.
+**If it fails:** if the `ecto_assoc` edge appears in the graph, step Do.2.2
+ignored `"dependency" => false`; if `"U100"` is dropped, the cap sorted by
+name before degree.
 
 ### Step 22 — Report command, API dispatch and CLI text output
 
@@ -2250,115 +3673,257 @@ dot-boundary rule includes dotted children.
 - edit `lib/gamio/interface/cli.ex`
 - create `test/gamio/commands/report_test.exs`
 - edit `test/gamio/interface/cli_test.exs`
-- create `test/golden/report_overview.md`
+- edit `lib/gamio/render/markdown.ex`
+- edit `test/gamio/render/markdown_test.exs`
 - create `test/golden/report_boundaries.md`
-- create `test/golden/report_risk.md`
-- create then delete `test/gamio/commands/report_golden_probe_test.exs`
 
 **Do:**
-1. Write `Gamio.Commands.ReportTest` (`use ExUnit.Case`, aliases
-   `Gamio.Interface.CLI`, `Gamio.Test.{Exploration, Sandbox}`) with helpers
-   `seed` (fresh dir + db + `Exploration.seed_imports(db)`), `call(db, dir,
-   args, extra \\ %{})`, `snapshot`. Tests:
-   - `"report overview renders Markdown with dependency and Ecto diagrams"`:
-     `CLI.run(["report", "--profile", "overview", "--db", db, "--run", "1"])`
-     returns `{text, 0}`; assert `text == File.read!("test/golden/report_overview.md")`.
-   - `"report boundaries and risk render their fixed sections"`: run both
-     profiles through `CLI.run`, assert exit 0; boundaries text starts
-     `# Gamio report: boundaries`, contains `## boundaries.cross_app`, `##
-     boundaries.namespace_leaks`, `## coupling.cycles` in that order; risk
-     contains `## risk.untested_complexity` first and `##
-     hygiene.dead_candidates` last; assert each text contains the substring
-     `"```mermaid"` and `"flowchart LR"`; assert boundaries equals
-     `File.read!("test/golden/report_boundaries.md")` and risk equals
-     `File.read!("test/golden/report_risk.md")`.
+1. Create `test/golden/report_boundaries.md` with exactly this content and
+   one final newline. It is written by hand from the imports fixture
+   (Step 1): one group and no group edges (no `boundaries.cross_app`
+   finding), no `Internal` segment (no namespace leak), and one cycle
+   `Shop.Accounts`/`Shop.Billing` built from the two `remote_call` edges;
+   the `ecto_assoc` edge is not a dependency, so it is neither drawn nor
+   part of a cycle.
+
+````markdown
+# Gamio report: boundaries
+
+- Run: 1
+- Root: /tmp/gamio-imports-root
+- Git SHA: abc123
+- Scope: all
+
+## Dependency graph
+
+```mermaid
+flowchart LR
+  n0["Shop.Accounts"]
+  n1["Shop.Billing"]
+  n2["Shop.Comment"]
+  n3["Shop.Post"]
+  n0 -->|remote_call| n1
+  n1 -->|remote_call| n0
+```
+
+## boundaries.cross_app
+
+Question: Which group edges break the allowed layering?
+
+No findings.
+
+## boundaries.namespace_leaks
+
+Question: Where does outside code call into Foo.Internal.*?
+
+No findings.
+
+## coupling.cycles
+
+Question: Which modules form cycles, and what layering avoids them?
+
+### Dependency cycle: Shop.Accounts, Shop.Billing
+
+- Severity: low
+- ID: coupling.cycles:Shop.Accounts,Shop.Billing
+- Metrics: break_edges=[{file=lib/shop/accounts.ex, from=Shop.Accounts, kind=remote_call, line=8, to=Shop.Billing}], break_edges_total=1, evidence_total=2, layering=[Shop.Accounts, Shop.Billing], members=[Shop.Accounts, Shop.Billing], size=2
+- Evidence: lib/shop/accounts.ex:8, lib/shop/billing.ex:5
+- Rationale: These 2 modules form a cycle. Suggested layering (dependencies first): Shop.Accounts, Shop.Billing. Removing the 1 reference(s) in break_edges, each from an earlier module to a later one, breaks the cycle.
+````
+
+2. Write `Gamio.Commands.ReportTest` (`use ExUnit.Case`, aliases
+   `Gamio.Interface.CLI`, `Gamio.Test.{AnalysisData, Exploration,
+   Sandbox}`) with helpers `seed` (fresh dir + db +
+   `Exploration.seed_imports(db)`), `call(db, dir, args, extra \\ %{})`
+   (calls `Gamio.API.run("report", args, Map.merge(%{"cwd" => dir, "db" =>
+   db, "run" => "1"}, extra))`) and `snapshot` (the db file bytes). Tests:
+   - `"report answers JSON by default with the whole Markdown document"`:
+     `CLI.run(["report", "--profile", "boundaries", "--db", db, "--run",
+     "1"])` returns `{json, 0}`; `Jason.decode!(json)` equals `%{"ok" =>
+     true, "data" => %{"run_id" => 1, "profile" => "boundaries",
+     "markdown" => String.trim_trailing(File.read!("test/golden/report_boundaries.md"), "\n")}}`.
+   - `"report --format md prints the raw Markdown"`: `CLI.run(["report",
+     "--profile", "boundaries", "--format", "md", "--db", db, "--run",
+     "1"])` returns `{text, 0}` with `text <> "\n" ==
+     File.read!("test/golden/report_boundaries.md")`; `Jason.decode(text)`
+     returns `{:error, _}`.
+   - `"report risk renders the untested-complexity section"`: `call(db,
+     dir, [], %{"profile" => "risk", "format" => "md"})` returns `{:ok,
+     %{text: text}}`; section headings appear in the order
+     `## risk.untested_complexity`, `## complexity.hotspots`,
+     `## coupling.hubs`, `## hygiene.undocumented_public`,
+     `## hygiene.dead_candidates`; `text` contains exactly:
+
+```markdown
+## risk.untested_complexity
+
+Question: Which code is complex and poorly covered?
+
+### Complex function with poor coverage: Shop.Accounts.create_user/1
+
+- Severity: medium
+- ID: risk.untested_complexity:Shop.Accounts.create_user/1
+- Metrics: complexity=8, covered_lines=2, evidence_total=1, relevant_lines=8, risk_score=48, uncovered_lines=6
+- Evidence: lib/shop/accounts.ex:4
+- Rationale: Cyclomatic complexity 8; 2 of 8 lines covered (6 uncovered); risk score 48.
+
+### Complex function with poor coverage: Shop.Billing.charge/2
+
+- Severity: low
+- ID: risk.untested_complexity:Shop.Billing.charge/2
+- Metrics: complexity=6, covered_lines=5, evidence_total=1, relevant_lines=8, risk_score=18, uncovered_lines=3
+- Evidence: lib/shop/billing.ex:3
+- Rationale: Cyclomatic complexity 6; 5 of 8 lines covered (3 uncovered); risk score 18.
+
+## complexity.hotspots
+```
+
+   - `"report overview draws the Ecto graph and ends with its section"`:
+     `call(db, dir, [], %{"profile" => "overview", "format" => "md"})`;
+     the text contains
+
+````markdown
+## Ecto association graph
+
+```mermaid
+flowchart LR
+  n0["Shop.Comment"]
+  n1["Shop.Post"]
+  n1 -->|association| n0
+```
+````
+
+     and ends with exactly:
+
+```markdown
+## data.ecto_graph
+
+Question: How are Ecto schemas associated?
+
+### Ecto association graph: Ecto schema graph
+
+- Severity: low
+- ID: data.ecto_graph
+- Metrics: edges=[{file=lib/shop/post.ex, from_unit=Shop.Post, line=6, to_unit=Shop.Comment}], evidence_total=1, nodes=[Shop.Comment, Shop.Post]
+- Evidence: lib/shop/post.ex:6
+- Rationale: 2 Ecto schema modules connected by 1 association edges of kind ecto_assoc.
+```
+
+   - `"sections/3 runs the profile analyses in fixed order and caps each
+     at its default limit"`: `Gamio.Commands.Report.sections("overview",
+     nil, AnalysisData.sample_with_imports())` returns six maps whose
+     `"id"`s are `["size.largest_modules", "complexity.hotspots",
+     "coupling.hubs", "coupling.cycles", "coupling.compile_time_chains",
+     "data.ecto_graph"]`, every `"status"` is `"ok"`, and every section has
+     `length(findings) <= 100` and `"total" >= length(findings)`;
+     `sections("boundaries", nil, data)` ids are
+     `["boundaries.cross_app", "boundaries.namespace_leaks",
+     "coupling.cycles"]`; `sections("risk", nil, data)` ids are
+     `["risk.untested_complexity", "complexity.hotspots",
+     "coupling.hubs", "hygiene.undocumented_public",
+     "hygiene.dead_candidates"]`.
    - `"report applies scope and repeating it is deterministic"`: scope
-     `"Shop.Accounts"` profile overview returns text with `- Scope:
-     Shop.Accounts`, graph text omits `Shop.Billing`; call twice and assert
+     `"Shop.Accounts"` with `--format md` returns text containing `- Scope:
+     Shop.Accounts` and not containing `Shop.Billing"]`; two calls return
      equal text.
-   - `"missing imported data renders a not-collected note"`: create a second
-     db with `Exploration.seed(db)` using the exploration fixture (no
-     coverage/issues/ecto phases); risk report on it exits 0 and contains
-     `Not collected: This run has no coverage data. Run gamio collect with
-     --coverage PATH.` followed by `## complexity.hotspots`; overview report
-     exits 0 and its `data.ecto_graph` section contains `Not collected: This
-     run has no Ecto association data. Run gamio collect with --phases ecto.`
-     and the text does not contain `Ecto association graph`.
-   - `"invalid input returns the standard errors"`: with seeded db, API call
-     with missing profile returns `{:error, "Option --profile is required;
+   - `"missing imported data renders a not-collected note"`: a second db
+     seeded with `Exploration.seed(db)` (no coverage or Ecto phases); risk
+     with `--format md` exits 0 and contains `Not collected: This run has
+     no coverage data. Run gamio collect with --coverage PATH.\n\n##
+     complexity.hotspots`; overview contains `Not collected: This run has
+     no Ecto association data. Run gamio collect with --phases ecto.` and
+     does not contain `## Ecto association graph`.
+   - `"invalid input returns the standard errors"`: with the seeded db,
+     missing profile returns `{:error, "Option --profile is required;
      choose overview, boundaries or risk."}`; profile `"nope"` returns
      `{:error, ~s{Option --profile must be overview, boundaries or risk,
-     got "nope".}}`; extra positional arg returns `Command "report" takes no
-     arguments.`; `--scope ""` returns `Option --scope needs a non-empty
-     string.`; unknown option `--bogus x` returns `Unknown option --bogus for
-     command "report".`; `--run 9` returns `The store at #{db} has no run 9.
-     Run gamio runs to list them.`; missing store path returns `No store at
-     #{missing}. Run gamio collect first.`; after each error the db snapshot
-     is unchanged.
-   - `"report leaves the store unchanged"`: snapshot before/after call.
-   - `"report is deterministic and writes nothing"`: run twice, compare
-     texts and directory listing.
-2. Create `lib/gamio/commands/report.ex` defining `Gamio.Commands.Report`
-   with `@moduledoc`, `@doc`, and `@spec run([String.t()], map(), keyword())
-   :: {:ok, map()} | {:error, String.t()}`:
-   1. `Options.validate(opts, "report", ["profile", "scope", "run", "db"])`.
-   2. `Read.no_args(args, "report")`.
-   3. Parse profile: absent -> error `Option --profile is required; choose
-      overview, boundaries or risk.`; value in `["overview", "boundaries",
-      "risk"]` ok; other -> `Option --profile must be overview, boundaries
-      or risk, got "#{value}".`.
-   4. Parse scope: absent or nil -> `{:ok, nil}`; `""` -> `Option --scope
-      needs a non-empty string.`; non-empty string ok.
-   5. Build context via `Read.context(opts, adapters)`, resolve run with
-      `Read.resolve_run(opts, adapters, ctx)`, load snapshot with
-      `adapters[:store].analysis_data(ctx, run["id"])`.
-   6. `document = Gamio.Report.build(profile, scope, run, snapshot)`; return
-      `{:ok, %{text: Gamio.Render.Markdown.render(document), warnings: []}}`.
-3. In `lib/gamio/api.ex`: alias `Report` and add a `"report"` clause calling
+     got "nope".}}`; format `"html"` returns `{:error, "Option --format
+     expects json or md."}`; extra positional arg returns `Command
+     "report" takes no arguments.`; `--scope ""` returns `Option --scope
+     needs a non-empty string.`; unknown option `bogus` returns the message
+     `Options.validate/3` gives for it (assert equality with that call);
+     run `"9"` returns `The store at #{db} has no run 9. Run gamio runs to
+     list them.`; a missing store path returns `No store at #{missing}.
+     Run gamio collect first.`; after each error the db snapshot is
+     unchanged.
+   - `"report leaves the store unchanged and writes nothing"`: snapshot
+     and directory listing before and after two calls are equal.
+3. Create `lib/gamio/commands/report.ex` defining `Gamio.Commands.Report`
+   with `@moduledoc`, and these public functions with `@doc` and `@spec`:
+   - `sections(String.t(), String.t() | nil, map()) :: [map()]`: the
+     profile table is a module attribute, exactly:
+
+```elixir
+  @profiles %{
+    "overview" => [SizeLargestModules, ComplexityHotspots, CouplingHubs, CouplingCycles, CouplingCompileTimeChains, DataEctoGraph],
+    "boundaries" => [BoundariesCrossApp, BoundariesNamespaceLeaks, CouplingCycles],
+    "risk" => [RiskUntestedComplexity, ComplexityHotspots, CouplingHubs, HygieneUndocumentedPublic, HygieneDeadCandidates]
+  }
+```
+
+     (aliases under `Gamio.Analysis`). For each module in order call
+     `module.run(snapshot, params)` with `params = %{}` when scope is nil,
+     else `%{"scope" => scope}`. `limit` is the `"default"` of the
+     parameter named `"limit"` in `module.describe()["parameters"]`, or
+     `100` when there is none (the rule feature 004's `analyze` uses).
+     `{:ok, findings}` becomes `%{"id" => module.id(), "question" =>
+     module.describe()["question"], "status" => "ok", "message" => nil,
+     "total" => length(findings), "findings" => Enum.take(findings,
+     limit)}`; `{:error, message}` becomes the same keys with status
+     `"missing"`, the message, total `0` and findings `[]`.
+   - `run([String.t()], map(), keyword()) :: {:ok, map()} | {:error,
+     String.t()}`:
+     1. `Options.validate(opts, "report", ["profile", "scope", "format",
+        "run", "db"])`; `Read.no_args(args, "report")`.
+     2. Profile: absent → `Option --profile is required; choose overview,
+        boundaries or risk.`; in `["overview", "boundaries", "risk"]` → ok;
+        other → `Option --profile must be overview, boundaries or risk, got
+        "#{value}".`.
+     3. Format: absent or `"json"` → `"json"`; `"md"` → `"md"`; other →
+        `Option --format expects json or md.`.
+     4. Scope: absent → `nil`; `""` → `Option --scope needs a non-empty
+        string.`; other string → itself.
+     5. `Read.context(opts, adapters)`, `Read.resolve_run(opts, adapters,
+        ctx)`, `adapters[:store].analysis_data(ctx, run["id"])`.
+     6. `markdown = Gamio.Render.Markdown.render(Gamio.Report.build(profile,
+        scope, run, snapshot, sections(profile, scope, snapshot)))`.
+     7. Format `"json"` → `{:ok, %{data: %{"run_id" => run["id"],
+        "profile" => profile, "markdown" => markdown}, warnings: []}}`;
+        `"md"` → `{:ok, %{text: markdown, warnings: []}}`.
+4. In `Gamio.Render.Markdown.render/1` (Step 19), after a section's
+   `Question:` line and before its findings, when `section["total"]` is
+   an integer greater than `length(section["findings"])`, add a blank
+   line and `Showing N of M findings.`. Add this case to
+   `test/gamio/render/markdown_test.exs`: a section with `"total" => 3`
+   and one finding renders `Showing 1 of 3 findings.`.
+5. In `lib/gamio/api.ex`: alias `Report` and add a `"report"` clause calling
    `Report.run(args, opts, @adapters)` with the same `"cwd"` check as the
    other commands; update `@moduledoc` to name `report`.
-4. In `lib/gamio/interface/cli.ex`: in `run/1`, add a clause before the
+6. In `lib/gamio/interface/cli.ex`: in `run/1`, add a clause before the
    `%{data: data, warnings: warnings}` branch:
    `{:ok, %{text: text, warnings: _}} -> {text, 0}`. Update `@doc` to state
-   text results (`%{text: ...}`) are returned verbatim without JSON encoding.
-   `main/1` keeps `IO.puts/1`, which adds the final newline.
-5. Add to `test/gamio/interface/cli_test.exs`:
+   that a text result (`%{text: ...}`, only from an explicit text
+   `--format`) is returned verbatim without JSON encoding. `main/1` keeps
+   `IO.puts/1`, which adds the final newline.
+7. Add to `test/gamio/interface/cli_test.exs`:
    - `"report errors stay JSON with status 1"`: `CLI.run(["report",
      "--profile", "nope"])` returns `{json, 1}` where `Jason.decode!(json)`
      equals `%{"ok" => false, "error" => ~s{Option --profile must be
      overview, boundaries or risk, got "nope".}}`.
-   - `"report success prints Markdown text"`: create a tmp dir with
-     `Sandbox.tmp_dir()`, add `on_exit` removal, create a db path in it and
-     call `Exploration.seed_imports(db)`; call `CLI.run(["report",
-     "--profile", "risk", "--db", db])`; assert status 0,
-     `String.starts_with?(text, "# Gamio report: risk")`, and
-     `Jason.decode(text)` returns `{:error, _}`.
-6. Create the three golden files from the exact output of
-   `Gamio.API.run("report", ["--profile", profile, "--db", db], %{"cwd" =>
-   dir})` on a db seeded with `Exploration.seed_imports`. Write a temporary
-   ExUnit file `test/gamio/commands/report_golden_probe_test.exs` with one
-   test that seeds a tmp db, calls `Gamio.API.run/3` for each profile
-   `"overview"`, `"boundaries"`, `"risk"`, asserts `{:ok, %{text: text}}`
-   and `File.write!(Path.expand("test/golden/report_#{profile}.md"), text)`;
-   run `mix test test/gamio/commands/report_golden_probe_test.exs`, delete
-   the probe file, and inspect each golden file: it starts with `# Gamio
-   report: <profile>`, contains `## Dependency graph` followed by a
-   `mermaid` block, contains its profile section headings in Step 21 order,
-   overview contains `## Ecto association graph`, and none contains `Not
-   collected:`.
 
-**Red check:** before Do.2–Do.4, `Gamio.API.run("report", ...)` returns
-`Unknown command: "report".` and the CLI text branch is absent.
+**Red check:** before Do.3–Do.6, `Gamio.API.run("report", ...)` returns the
+unknown-command error and the CLI text branch is absent.
 
-**Validate:** `mix test test/gamio/commands/report_test.exs test/gamio/interface/cli_test.exs`
+**Validate:** `mix test test/gamio/commands/report_test.exs test/gamio/interface/cli_test.exs test/gamio/render/markdown_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
-**If it fails:** if `CLI.run` returns JSON around the Markdown, the
-`%{text: text}` clause was added after the `%{data: ...}` clause or the
-command returned `data` instead of `text`. If a golden contains a trailing
-newline or blank line, rewrite it from `{:ok, %{text: text}}` exactly as
-Do.6 states.
+**If it fails:** if `CLI.run` returns JSON around Markdown for `--format
+md`, the `%{text: text}` clause sits after the `%{data: ...}` clause. If
+the boundaries golden differs only in the `coupling.cycles` block, compare
+it with feature 004's `coupling.cycles` test expectation and stop and
+report. If the risk section shows one finding, `sections/3` used a limit
+of 1; the default comes from `describe/0`.
 
 ### Step 23 — Analyze formats `md` and `table`
 
@@ -2373,17 +3938,20 @@ Do.6 states.
    - Format validation accepts absent, `"json"`, `"md"` and `"table"`; any
      other value returns `{:error, "Option --format expects json, md or
      table."}`.
-   - Keep the existing JSON success result `{:ok, %{data: %{"run_id" =>
-     run["id"], "analysis" => id, "findings" => findings}, warnings: []}}`
-     when format is absent or `"json"`.
-   - When format is `"md"` return `{:ok, %{text: Gamio.Render.Markdown.findings
-     (%{"run_id" => run["id"], "analysis" => id, "findings" => findings}),
-     warnings: []}}`; when `"table"` return `{:ok, %{text:
-     Gamio.Render.Table.render(%{"run_id" => run["id"], "analysis" => id,
-     "findings" => findings}), warnings: []}}`.
+   - Keep the existing JSON success result (with `"findings"`, `"total"`
+     and `"truncated"`, feature 004) when format is absent or `"json"`. JSON
+     stays the default; text is printed only on request.
+   - Let `kept = Enum.take(findings, limit)` (the same limited list the JSON
+     answer holds). When format is `"md"` return `{:ok, %{text:
+     Gamio.Render.Markdown.findings(%{"run_id" => run["id"], "analysis" =>
+     id, "findings" => kept}), warnings: []}}`; when `"table"` return `{:ok,
+     %{text: Gamio.Render.Table.render(%{"run_id" => run["id"], "analysis"
+     => id, "findings" => kept}), warnings: []}}`.
 2. Update `test/gamio/commands/analyze_test.exs`:
-   - Existing `--format` error test changes input `"md"` to `"xml"` and
-     expects `Option --format expects json, md or table.`.
+   - In the existing test that asserts `{:error, "Option --format expects
+     json."}` for `%{"format" => "md"}`, change the input to `%{"format" =>
+     "xml"}` and the expected message to `Option --format expects json, md
+     or table.`.
    - Add `"analyze --format md prints a Markdown findings document"`: seed
      exploration; `CLI.run(["analyze", "coupling.cycles", "--format", "md",
      "--db", db, "--run", "1"])`; status 0; text starts
@@ -2403,9 +3971,9 @@ Do.6 states.
 **Red check:** before Do.1, the existing test with `--format md` fails
 because `md` now succeeds and the new output tests fail on JSON encoding.
 
-**Validate:** `mix test test/gamio/commands/analyze_test.exs`
+**Validate:** `mix test test/gamio/commands/analyze_test.exs && mix format --check-formatted && mix test && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. The full `mix test` run reports `0 failures`. Credo's last line reads `found no issues.`
 
 **If it fails:** if `CLI.run` wraps Markdown in JSON, Step 22's CLI text
 branch is missing; if table rows include extra spaces, `Table.render/1`
@@ -2423,18 +3991,18 @@ joins raw cells with `" | "` without padding.
 1. Write `Gamio.DiffTest` (`use ExUnit.Case, async: true`, aliases
    `Gamio.Diff`, `Gamio.Test.Exploration`, `Gamio.Store.SQLite.Reader`) with:
    - `"compare/4 reports added and removed units, cycles and metric deltas"`:
-     build `from_data` and `to_data` by seeding two temp dbs with
-     `Exploration.seed_imports(db_a)` and `Exploration.seed_imports_v2(db_b)`
-     and calling `Reader.analysis_data(db, 1)`; compute cycles from
-     `Gamio.Analysis.CouplingCycles.run(data, %{})` for each and pass
-     `Map.get(finding["metrics"], "members")`/`"layering"`? Define the
-     `compare/4` arguments as `compare(from_data, to_data, from_cycles,
-     to_cycles)` where each cycle list is the list of
-     `%{"members" => members, "layering" => layering}` maps built by the
-     command; in this test build them with a helper that calls
-     `CouplingCycles.run(data, %{})` and maps each finding to
+     the signature is `compare(from_data, to_data, from_cycles,
+     to_cycles)`. Build `from_data` by seeding a temp db with
+     `Exploration.seed_imports(db_a)` and taking `{:ok, from_data} =
+     Reader.analysis_data(db_a, 1)`; build `to_data` the same way from
+     `Exploration.seed_imports_v2(db_b)`. A private test helper
+     `cycles(data)` calls `{:ok, findings} = CouplingCycles.run(data, %{})`
+     (alias `Gamio.Analysis.CouplingCycles`) and maps each finding to
      `%{"members" => f["metrics"]["members"], "layering" =>
-     f["metrics"]["layering"]}`. Assert result equals:
+     f["metrics"]["layering"]}`. Call `Diff.compare(from_data, to_data,
+     cycles(from_data), cycles(to_data))` and assert the result equals
+     (`edges` counts only dependency kinds, so run 1's `ecto_assoc` edge is
+     not counted):
 
 ```elixir
 %{
@@ -2451,7 +4019,7 @@ joins raw cells with `" | "` without padding.
   "metrics" => %{
     "units" => %{"from" => 4, "to" => 4, "delta" => 0},
     "symbols" => %{"from" => 3, "to" => 4, "delta" => 1},
-    "edges" => %{"from" => 3, "to" => 3, "delta" => 0},
+    "edges" => %{"from" => 2, "to" => 3, "delta" => 1},
     "unresolved" => %{"from" => 1, "to" => 0, "delta" => -1},
     "lines_of_code" => %{"from" => 46, "to" => 43, "delta" => -3},
     "complexity" => %{"from" => 16, "to" => 18, "delta" => 2},
@@ -2462,8 +4030,9 @@ joins raw cells with `" | "` without padding.
     "issues" => %{
       "total" => %{"from" => 3, "to" => 2, "delta" => -1},
       "by_severity" => %{
-        "design" => %{"from" => 1, "to" => 0, "delta" => -1},
-        "warning" => %{"from" => 2, "to" => 2, "delta" => 0}
+        "readability" => %{"from" => 1, "to" => 0, "delta" => -1},
+        "refactor" => %{"from" => 1, "to" => 1, "delta" => 0},
+        "warning" => %{"from" => 1, "to" => 1, "delta" => 0}
       }
     }
   }
@@ -2493,7 +4062,9 @@ joins raw cells with `" | "` without padding.
       => to, "delta" => to - from}`:
       - `"units"` length of `data["units"]`
       - `"symbols"` length of `data["symbols"]`
-      - `"edges"` length of `data["edges"]`
+      - `"edges"` the number of `data["edges"]` whose `{language, kind}`
+        names an edge kind in `data["edge_kinds"]` with `"dependency"` not
+        `false`
       - `"unresolved"` length of `data["unresolved"]` (treat missing key as
         `[]`)
       - `"lines_of_code"` sum of unit `"loc"`
@@ -2513,23 +4084,25 @@ joins raw cells with `" | "` without padding.
 
 **Red check:** before Do.2, the test file fails with an undefined module.
 
-**Validate:** `mix test test/gamio/domain/diff_test.exs`
+**Validate:** `mix test test/gamio/domain/diff_test.exs && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
 
 **If it fails:** a coverage delta counting symbol rows too means the module
 row filter `"symbol" == nil` is missing; a cycles appeared list containing a
 cycle with only layering changed means comparison used the whole entry
 instead of members.
 
-### Step 25 — Diff command
+### Step 25 — Diff command and the `gamio help` entries
 
-**Covers:** AC7
+**Covers:** AC7, AC15, AC16, AC17 (help list)
 
 **Files:**
 - create `lib/gamio/commands/diff.ex`
 - edit `lib/gamio/api.ex`
 - create `test/gamio/commands/diff_test.exs`
+- edit `test/golden/help.json` — replace the whole file
+- edit `test/gamio/api_test.exs` — the expected command-name list
 
 **Do:**
 1. Write `Gamio.Commands.DiffTest` with helpers `seed` (tmp dir, db, seed
@@ -2576,20 +4149,462 @@ instead of members.
    6. Build result `data = result |> Map.put("from", from_id) |> Map.put("to",
       to_id)` where `result = Gamio.Diff.compare(from_data, to_data,
       from_cycles, to_cycles)`; return `{:ok, %{data: data, warnings: []}}`.
-3. In `lib/gamio/api.ex`: alias `Diff` and add `"diff"` clause calling
-   `Diff.run(args, opts, @adapters)` with the same `"cwd"` check; update
-   `@moduledoc` command list.
+3. In `lib/gamio/api.ex`: alias `Diff` and add a `"diff"` clause calling
+   `Diff.run(args, opts, @adapters)` with the same `"cwd"` check as the
+   `"describe"` clause; in `@moduledoc` replace
+   `All commands are registered: analyze, collect, describe, find, graph, help, ingest, module, query, report and runs;`
+   with
+   `All commands are registered: analyze, collect, describe, diff, find, graph, help, ingest, module, query, report and runs;`.
+4. The help list. `gamio help` must list every command and every option
+   that `Options.validate/3` accepts (feature 003). This step brings the
+   list up to date for the whole feature: the `collect` options of Step 12,
+   the `analyze` formats of Step 23, and the `report` (Step 22) and `diff`
+   commands. Options are in name order, as in feature 003.
+   1. In `lib/gamio/api.ex`, replace the whole `commands/0` function (from
+      `  def commands do` to its closing `  end`; keep its `@doc` and
+      `@spec` and the private helpers `command/4`, `option/4`,
+      `db_option/0` and `run_option/0`) with:
+
+```elixir
+  def commands do
+    [
+      command(
+        "analyze",
+        "Run one analysis from the catalog and return its findings with file and line evidence.",
+        "gamio analyze ID [--params JSON] [--format json|md|table] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option(
+            "format",
+            "json|md|table",
+            "json",
+            "json prints the JSON document; md and table print Markdown or a text table."
+          ),
+          option(
+            "params",
+            "JSON",
+            "{}",
+            "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."
+          ),
+          run_option()
+        ]
+      ),
+      command(
+        "collect",
+        "Run the language extractors on a clean git repository and store one run.",
+        "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--coverage PATH] [--credo-json PATH] [--db PATH]",
+        [
+          option(
+            "coverage",
+            "PATH",
+            nil,
+            "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata); adds the coverage phase (elixir only)."
+          ),
+          option(
+            "credo-json",
+            "PATH",
+            nil,
+            "File written by mix credo --format json; adds the credo phase (elixir only)."
+          ),
+          db_option(),
+          option(
+            "include-deps",
+            "true|false",
+            "false",
+            "Also record the facts of dependencies (elixir only)."
+          ),
+          option(
+            "language",
+            "LANG",
+            nil,
+            "Collect only this language; default: every language detected under the root."
+          ),
+          option(
+            "phases",
+            "LIST",
+            "source,beam,groups,xref",
+            "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."
+          ),
+          option("root", "PATH", "<cwd>", "The project root to collect.")
+        ]
+      ),
+      command(
+        "describe",
+        "Describe the store tables and columns, the run's edge kinds and the analyses for its languages.",
+        "gamio describe [--topic TOPIC] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          run_option(),
+          option(
+            "topic",
+            "TOPIC",
+            nil,
+            "One of tables, edge_kinds, analyses or table:NAME; default: everything."
+          )
+        ]
+      ),
+      command(
+        "diff",
+        "Compare two runs: units added and removed, cycles that appeared or disappeared, and metric deltas.",
+        "gamio diff --from ID --to ID [--db PATH]",
+        [
+          db_option(),
+          option("from", "ID", nil, "Required: the older run id; gamio runs lists them."),
+          option("to", "ID", nil, "Required: the newer run id.")
+        ]
+      ),
+      command(
+        "find",
+        "Find units, symbols, edges or groups of one run with a structured filter, without SQL.",
+        "gamio find --entity NAME [--where JSON] [--fields JSON] [--order JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        [
+          option(
+            "cursor",
+            "N",
+            "0",
+            "Offset of the first row; pass the next value of the previous answer."
+          ),
+          db_option(),
+          option("entity", "NAME", nil, "Required: edges, groups, symbols or units."),
+          option(
+            "fields",
+            "JSON",
+            nil,
+            "JSON array of field names; default: every field of the entity."
+          ),
+          option("limit", "N", "100", "Rows per page, 1 to 1000."),
+          option(
+            "order",
+            "JSON",
+            nil,
+            "JSON array like [\"field\", \"field desc\"]; default: the entity's natural order."
+          ),
+          run_option(),
+          option(
+            "where",
+            "JSON",
+            nil,
+            "JSON object mapping a field to a value, or to {\"op\": value} with op eq, ne, lt, lte, gt, gte, like or in."
+          )
+        ]
+      ),
+      command(
+        "graph",
+        "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
+        "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option("depth", "N", "1", "Hops from a unit or group scope, 1 to 5."),
+          option(
+            "direction",
+            "out|in|both",
+            "both",
+            "Which edges to follow from a unit or group scope."
+          ),
+          option(
+            "edge-kinds",
+            "LIST",
+            nil,
+            "Comma-separated edge kinds; default: every kind the run declares."
+          ),
+          option(
+            "language",
+            "LANG",
+            nil,
+            "Only units of this language; also chooses between units that share a name."
+          ),
+          option(
+            "limit",
+            "N",
+            "500",
+            "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."
+          ),
+          option(
+            "mermaid",
+            nil,
+            nil,
+            "Flag without a value: add the graph as Mermaid text under the mermaid key."
+          ),
+          run_option(),
+          option("scope", "all|unit:NAME|group:NAME", "all", "The part of the graph to return.")
+        ]
+      ),
+      command(
+        "help",
+        "List every command with its options. --help after any command prints the same list.",
+        "gamio help",
+        []
+      ),
+      command(
+        "ingest",
+        "Validate one facts file and store it as a new run.",
+        "gamio ingest FILE [--root PATH] [--db PATH]",
+        [
+          db_option(),
+          option(
+            "root",
+            "PATH",
+            nil,
+            "The project root; default: the root named in the facts file."
+          )
+        ]
+      ),
+      command(
+        "module",
+        "Everything known about one unit: facts, attributes, symbols, collapsed edges, unresolved references and neighbours.",
+        "gamio module NAME [--depth N] [--language LANG] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option("depth", "N", "1", "Neighbour hops, 1 to 3."),
+          option(
+            "language",
+            "LANG",
+            nil,
+            "Choose units of this language when several languages share a name."
+          ),
+          run_option()
+        ]
+      ),
+      command(
+        "query",
+        "Run one read-only SELECT or WITH statement with ? parameters against one run. Start the SQL with SELECT or WITH, not a -- comment; add ORDER BY for stable pages.",
+        "gamio query SQL [--params JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        [
+          option(
+            "cursor",
+            "N",
+            "0",
+            "Offset of the first row; pass the next value of the previous answer."
+          ),
+          db_option(),
+          option("limit", "N", "100", "Rows per page, 1 to 1000."),
+          option("params", "JSON", nil, "JSON array of values for the ? placeholders, in order."),
+          run_option()
+        ]
+      ),
+      command(
+        "report",
+        "Compose a profile of analyses and dependency diagrams into one Markdown document.",
+        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option(
+            "format",
+            "json|md",
+            "json",
+            "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."
+          ),
+          option(
+            "profile",
+            "overview|boundaries|risk",
+            nil,
+            "Required: the set of analyses to include."
+          ),
+          run_option(),
+          option(
+            "scope",
+            "NAME",
+            nil,
+            "Keep units equal to NAME or under NAME followed by a dot."
+          )
+        ]
+      ),
+      command(
+        "runs",
+        "List runs newest first with a stale flag against the current git HEAD.",
+        "gamio runs [--limit N] [--db PATH]",
+        [db_option(), option("limit", "N", "20", "Maximum runs to list.")]
+      )
+    ]
+  end
+```
+
+   2. Replace the whole content of `test/golden/help.json` with exactly
+      (one final newline):
+
+```json
+{
+  "ok": true,
+  "data": {
+    "commands": [
+      {
+        "name": "analyze",
+        "summary": "Run one analysis from the catalog and return its findings with file and line evidence.",
+        "usage": "gamio analyze ID [--params JSON] [--format json|md|table] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "format", "value": "json|md|table", "default": "json", "description": "json prints the JSON document; md and table print Markdown or a text table."},
+          {"name": "params", "value": "JSON", "default": "{}", "description": "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "collect",
+        "summary": "Run the language extractors on a clean git repository and store one run.",
+        "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--coverage PATH] [--credo-json PATH] [--db PATH]",
+        "options": [
+          {"name": "coverage", "value": "PATH", "default": null, "description": "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata); adds the coverage phase (elixir only)."},
+          {"name": "credo-json", "value": "PATH", "default": null, "description": "File written by mix credo --format json; adds the credo phase (elixir only)."},
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of dependencies (elixir only)."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Collect only this language; default: every language detected under the root."},
+          {"name": "phases", "value": "LIST", "default": "source,beam,groups,xref", "description": "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."},
+          {"name": "root", "value": "PATH", "default": "<cwd>", "description": "The project root to collect."}
+        ]
+      },
+      {
+        "name": "describe",
+        "summary": "Describe the store tables and columns, the run's edge kinds and the analyses for its languages.",
+        "usage": "gamio describe [--topic TOPIC] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "topic", "value": "TOPIC", "default": null, "description": "One of tables, edge_kinds, analyses or table:NAME; default: everything."}
+        ]
+      },
+      {
+        "name": "diff",
+        "summary": "Compare two runs: units added and removed, cycles that appeared or disappeared, and metric deltas.",
+        "usage": "gamio diff --from ID --to ID [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "from", "value": "ID", "default": null, "description": "Required: the older run id; gamio runs lists them."},
+          {"name": "to", "value": "ID", "default": null, "description": "Required: the newer run id."}
+        ]
+      },
+      {
+        "name": "find",
+        "summary": "Find units, symbols, edges or groups of one run with a structured filter, without SQL.",
+        "usage": "gamio find --entity NAME [--where JSON] [--fields JSON] [--order JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "cursor", "value": "N", "default": "0", "description": "Offset of the first row; pass the next value of the previous answer."},
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "entity", "value": "NAME", "default": null, "description": "Required: edges, groups, symbols or units."},
+          {"name": "fields", "value": "JSON", "default": null, "description": "JSON array of field names; default: every field of the entity."},
+          {"name": "limit", "value": "N", "default": "100", "description": "Rows per page, 1 to 1000."},
+          {"name": "order", "value": "JSON", "default": null, "description": "JSON array like [\"field\", \"field desc\"]; default: the entity's natural order."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "where", "value": "JSON", "default": null, "description": "JSON object mapping a field to a value, or to {\"op\": value} with op eq, ne, lt, lte, gt, gte, like or in."}
+        ]
+      },
+      {
+        "name": "graph",
+        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
+        "usage": "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Hops from a unit or group scope, 1 to 5."},
+          {"name": "direction", "value": "out|in|both", "default": "both", "description": "Which edges to follow from a unit or group scope."},
+          {"name": "edge-kinds", "value": "LIST", "default": null, "description": "Comma-separated edge kinds; default: every kind the run declares."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Only units of this language; also chooses between units that share a name."},
+          {"name": "limit", "value": "N", "default": "500", "description": "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."},
+          {"name": "mermaid", "value": null, "default": null, "description": "Flag without a value: add the graph as Mermaid text under the mermaid key."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "scope", "value": "all|unit:NAME|group:NAME", "default": "all", "description": "The part of the graph to return."}
+        ]
+      },
+      {
+        "name": "help",
+        "summary": "List every command with its options. --help after any command prints the same list.",
+        "usage": "gamio help",
+        "options": []
+      },
+      {
+        "name": "ingest",
+        "summary": "Validate one facts file and store it as a new run.",
+        "usage": "gamio ingest FILE [--root PATH] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "root", "value": "PATH", "default": null, "description": "The project root; default: the root named in the facts file."}
+        ]
+      },
+      {
+        "name": "module",
+        "summary": "Everything known about one unit: facts, attributes, symbols, collapsed edges, unresolved references and neighbours.",
+        "usage": "gamio module NAME [--depth N] [--language LANG] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Neighbour hops, 1 to 3."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Choose units of this language when several languages share a name."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "query",
+        "summary": "Run one read-only SELECT or WITH statement with ? parameters against one run. Start the SQL with SELECT or WITH, not a -- comment; add ORDER BY for stable pages.",
+        "usage": "gamio query SQL [--params JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "cursor", "value": "N", "default": "0", "description": "Offset of the first row; pass the next value of the previous answer."},
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "limit", "value": "N", "default": "100", "description": "Rows per page, 1 to 1000."},
+          {"name": "params", "value": "JSON", "default": null, "description": "JSON array of values for the ? placeholders, in order."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "report",
+        "summary": "Compose a profile of analyses and dependency diagrams into one Markdown document.",
+        "usage": "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "format", "value": "json|md", "default": "json", "description": "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."},
+          {"name": "profile", "value": "overview|boundaries|risk", "default": null, "description": "Required: the set of analyses to include."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "scope", "value": "NAME", "default": null, "description": "Keep units equal to NAME or under NAME followed by a dot."}
+        ]
+      },
+      {
+        "name": "runs",
+        "summary": "List runs newest first with a stale flag against the current git HEAD.",
+        "usage": "gamio runs [--limit N] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "limit", "value": "N", "default": "20", "description": "Maximum runs to list."}
+        ]
+      }
+    ]
+  }
+}
+```
+
+   3. In `test/gamio/api_test.exs`, in the test
+      `"help lists every command sorted by name"`, replace the expected list
+      `["analyze", "collect", "describe", "find", "graph", "help", "ingest", "module", "query", "runs"]`
+      with:
+
+```elixir
+             [
+               "analyze",
+               "collect",
+               "describe",
+               "diff",
+               "find",
+               "graph",
+               "help",
+               "ingest",
+               "module",
+               "query",
+               "report",
+               "runs"
+             ]
+```
+
+      then run `mix format test/gamio/api_test.exs lib/gamio/api.ex`.
 
 **Red check:** before Do.2–Do.3, the tests fail with unknown command
 `"diff"`.
 
-**Validate:** `mix test test/gamio/commands/diff_test.exs`
+**Validate:** `mix test test/gamio/commands/diff_test.exs test/gamio/api_test.exs test/gamio/interface/cli_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix credo --strict`
 
-**Expect:** exit 0, 0 failures.
+**Expect:** exit 0, 0 failures. Credo's last line reads `found no issues.`
+The help golden test passes (the golden equals `commands/0` after
+decoding).
 
 **If it fails:** if `diff --from 1 --to 2` returns unknown run 2, the test
 seeded both fixtures into one db in the wrong order; run 1 is v1 and run 2 is
-v2.
+v2. A help golden mismatch: decode both sides and compare command by
+command; the golden in Do.4.2 and the function in Do.4.1 hold the same
+data, so a difference is a copy error in one of them.
 
 ### Step 26 — Custom Credo check for purity and domain references
 
@@ -2597,110 +4612,239 @@ v2.
 
 **Files:**
 - edit `.credo.exs`
-- create `lib/gamio/credo/layer_rules.ex`
-- create `test/gamio/credo/layer_rules_test.exs`
+- edit `.formatter.exs`
+- create `credo/checks/layer_rules.ex`
+- create `test/credo/layer_rules_test.exs`
 
 **Do:**
-1. In `.credo.exs`, add `"lib/gamio/credo/layer_rules.ex"` to the
-   `requires: []` list (leave any existing entries) and add
-   `{Gamio.Credo.LayerRules, []},` as the first entry of
-   `checks: %{ enabled: [`; change no other config setting.
-2. Write `Gamio.Credo.LayerRulesTest` (`use ExUnit.Case, async: false`,
-   alias `Gamio.Credo.LayerRules`):
-   - `setup_all` starts `Credo.Service.SourceFileAST`, `SourceFileLines` and
-     `SourceFileSource` with `start_link/0` when not already alive:
-     ```
-     for service <- [Credo.Service.SourceFileAST, Credo.Service.SourceFileLines, Credo.Service.SourceFileSource] do
-       if Process.whereis(service) == nil, do: {:ok, _} = service.start_link()
-     end
-     :ok
-     ```
-   - Helper `issues(code, filename)` builds `Credo.SourceFile.parse(code,
-     filename)` and calls `LayerRules.run(source_file, [])`; returns list of
-     `%Credo.Issue{}` maps with `issue.message`, `issue.trigger`,
-     `issue.line_no`.
-   - Tests:
-     - `"allows ordinary pure modules in the four directories"`: code
-       `defmodule Foo do\n  def run(data), do: Enum.map(data, & &1)\nend\n`
-       in `"lib/gamio/domain/foo.ex"`, `"lib/gamio/query/foo.ex"`,
-       `"lib/gamio/analysis/foo.ex"`, `"lib/gamio/render/foo.ex"` returns `[]`.
-     - `"reports Code.eval_string, System.cmd and Mix.Shell.cmd in the four
-       pure directories"`: for each path `"lib/gamio/domain/foo.ex"`,
-       `"lib/gamio/query/foo.ex"`, `"lib/gamio/analysis/foo.ex"`,
-       `"lib/gamio/render/foo.ex"` run code with one line each:
-       `Code.eval_string("1")`, `System.cmd("ls", [])`, `Mix.Shell.cmd("ls",
-       [], [])`; assert 3 issues, triggers `["Code.eval_string",
-       "System.cmd", "Mix.Shell.cmd"]`, messages
-       `Modules in lib/gamio/domain/, lib/gamio/query/, lib/gamio/analysis/
-       and lib/gamio/render/ must not call Code.eval_string.` (and the
-       matching sentence for each trigger), line numbers 3, 4, 5.
-     - `"does not report those calls outside the four directories"`: same code
-       in `"lib/gamio/commands/foo.ex"` returns `[]`; same in
-       `"lib/gamio/render/foo.ex"` but only inside a string or comment
-       (`"# Code.eval_string(\"x\")"`) returns `[]`.
-     - `"reports Mix, Exqlite and File references in lib/gamio/domain"`: code
-       with `alias Mix.Project`, `Exqlite.Sqlite3.open("x")`,
-       `File.read!("x")` in `"lib/gamio/domain/foo.ex"` returns 3 issues with
-       triggers `["Mix.Project", "Exqlite.Sqlite3", "File"]`; messages
-       `Modules in lib/gamio/domain/ must not reference Mix, Exqlite or File
-       (found Mix).` (and found Exqlite / File); code in
-       `"lib/gamio/analysis/foo.ex"` with the same lines returns `[]`.
-     - `"run/2 also accepts a file outside the checked prefixes"` returns `[]`
-       for `"lib/gamio/foo.ex"` with a `System.cmd` call.
-3. Create `lib/gamio/credo/layer_rules.ex` defining
-   `Gamio.Credo.LayerRules` with `use Credo.Check, base_priority: :high,
-   category: :warning, explanations: [check: "..."]` (real explanation
-   sentence naming the four pure directories and the domain rule),
-   `@moduledoc` (Credo checks generated by `use Credo.Check` do not require
-   `@moduledoc`? Add `@moduledoc false` at top so project doc rule is met),
-   and `@impl true @spec run(Credo.SourceFile.t(), keyword()) :: [Credo.Issue.t()]`.
-   Implement:
-   1. Normalise filename with `String.replace_prefix(filename, "./", "")`.
-   2. `side_effect_dirs = ["lib/gamio/domain/", "lib/gamio/query/",
-      "lib/gamio/analysis/", "lib/gamio/render/"]`; `domain_dir =
-      "lib/gamio/domain/"`.
-   3. Parse AST with `Credo.Code.prewalk(source_file, &walk/2, [])` or
-      `Macro.prewalk(Credo.SourceFile.ast(source_file), [], fn node, acc ->
-      {node, detect(node, acc)} end)` returning list of
-      `%{trigger: trigger, message: message, line: line}`; for each
-      side-effect allowed dir detect remote call nodes
-      `{{:., meta, [{:__aliases__, _, parts}, fun]}, _, _}` where
-      `{Enum.join(parts, "."), fun}` is one of
-      `{"Code", :eval_string}`, `{"System", :cmd}`, `{"Mix.Shell", :cmd}`:
-      trigger `"Code.eval_string"`, `"System.cmd"`, `"Mix.Shell.cmd"`, line
-      `meta[:line] || 1`, message `Modules in lib/gamio/domain/,
-      lib/gamio/query/, lib/gamio/analysis/ and lib/gamio/render/ must not
-      call <trigger>.`.
-   4. For `domain_dir` also detect any `{:__aliases__, meta, parts}` node
-      whose first part is one of `"Mix"`, `"Exqlite"`, `"File"`; skip
-      duplicate reports for the same alias occurrence inside a remote call
-      by collecting per line/trigger once; trigger is the full dotted alias
-      (`Enum.join(parts, ".")`, which is `"Mix.Project"` for `Mix.Project`,
-      `"Exqlite.Sqlite3"`, `"File"`); message `Modules in lib/gamio/domain/
-      must not reference Mix, Exqlite or File (found <root>).` where root is
-      the first part (`Mix`, `Exqlite`, `File`); line `meta[:line] || 1`.
-   5. Build issues with `Credo.Check.format_issue(issue_meta, [line_no:
-      line, trigger: trigger, message: message], __MODULE__)` (or
-      `Credo.IssueMeta.for(source_file, params)` and
-      `format_issue(issue_meta, line_no: line, trigger: trigger, message:
-      message)` inside the module), sorted by `{line, trigger}`; return the
-      list. If neither path matches return `[]`.
+1. The check lives in `credo/checks/`, outside `lib/`: Credo is an
+   `only: [:dev, :test]` dependency, so a module that calls `use
+   Credo.Check` under `lib/` would break `MIX_ENV=prod` compilation (the
+   hex escript install). Mix never compiles `credo/`; `.credo.exs` loads the
+   file with `requires`, and the test loads it with `Code.require_file/1`.
+2. Replace the whole content of `.credo.exs` (feature 002 Step 1 created
+   it) with exactly the block below. `checks: %{extra: [...]}` adds the
+   custom check to Credo's default checks; `enabled:` would replace them.
 
-**Red check:** after writing `.credo.exs` and the test but before
-`lib/gamio/credo/layer_rules.ex`, `mix test
-test/gamio/credo/layer_rules_test.exs` fails with an undefined module.
+```elixir
+%{
+  configs: [
+    %{
+      name: "default",
+      files: %{
+        included: ["lib/", "test/", "priv/extractors/", "credo/"],
+        excluded: [~r"/_build/", ~r"/deps/"]
+      },
+      requires: ["credo/checks/layer_rules.ex"],
+      checks: %{extra: [{Gamio.Credo.LayerRules, []}]}
+    }
+  ]
+}
+```
 
-**Validate:** `mix test test/gamio/credo/layer_rules_test.exs && mix credo --strict`
+3. Replace the whole content of `.formatter.exs` with exactly:
 
-**Expect:** exit 0; 5 tests pass; Credo reports no issues on the whole
-project (the new check passes on the existing code).
+```elixir
+# Used by "mix format"
+[
+  inputs: [
+    "{mix,.formatter}.exs",
+    "{config,credo,lib,test}/**/*.{ex,exs}",
+    "priv/extractors/**/*.{ex,exs}"
+  ]
+]
+```
 
-**If it fails:** if Credo reports `requires` path error, the path in
-`.credo.exs` must be `"lib/gamio/credo/layer_rules.ex"` relative to the
-project root. If `LayerRules.run/2` returns a map instead of a list, return
-`ctx.issues` from the walk; if the domain alias detector reports `Mix` twice
-for `Mix.Project` (once alias node and once call), dedupe by
-`{line, trigger, message}` before building issues.
+4. Write `test/credo/layer_rules_test.exs` exactly:
+
+```elixir
+Code.require_file("../../credo/checks/layer_rules.ex", __DIR__)
+
+defmodule Gamio.Credo.LayerRulesTest do
+  use Credo.Test.Case, async: false
+
+  alias Gamio.Credo.LayerRules
+
+  @pure [
+    "lib/gamio/domain/foo.ex",
+    "lib/gamio/query/foo.ex",
+    "lib/gamio/analysis/foo.ex",
+    "lib/gamio/render/foo.ex"
+  ]
+  @calls """
+  defmodule Foo do
+    def run do
+      Code.eval_string("1")
+      System.cmd("ls", [])
+      Mix.Shell.cmd("ls", [], [])
+    end
+  end
+  """
+  @references """
+  defmodule Foo do
+    alias Mix.Project
+    def a, do: Exqlite.Sqlite3.open("x")
+    def b, do: File.read!("x")
+  end
+  """
+
+  setup_all do
+    {:ok, _apps} = Application.ensure_all_started(:credo)
+    :ok
+  end
+
+  defp found(code, filename) do
+    code
+    |> to_source_file(filename)
+    |> run_check(LayerRules)
+    |> Enum.map(&{&1.line_no, &1.trigger, &1.message})
+  end
+
+  defp call_message(trigger) do
+    "Modules in lib/gamio/domain/, lib/gamio/query/, lib/gamio/analysis/ and lib/gamio/render/ must not call #{trigger}."
+  end
+
+  test "allows ordinary pure modules in the four directories" do
+    for path <- @pure do
+      assert found("defmodule Foo do\n  def run(data), do: Enum.map(data, & &1)\nend\n", path) ==
+               []
+    end
+  end
+
+  test "reports Code.eval_string, System.cmd and Mix.Shell.cmd in the four pure directories" do
+    expected = [
+      {3, "Code.eval_string", call_message("Code.eval_string")},
+      {4, "System.cmd", call_message("System.cmd")},
+      {5, "Mix.Shell.cmd", call_message("Mix.Shell.cmd")}
+    ]
+
+    for path <- ["lib/gamio/query/foo.ex", "lib/gamio/analysis/foo.ex", "lib/gamio/render/foo.ex"] do
+      assert found(@calls, path) == expected
+    end
+
+    mix_shell =
+      {5, "Mix.Shell",
+       "Modules in lib/gamio/domain/ must not reference Mix, Exqlite or File (found Mix)."}
+
+    assert found(@calls, "lib/gamio/domain/foo.ex") == Enum.sort([mix_shell | expected])
+  end
+
+  test "does not report those calls outside the four directories or inside comments and strings" do
+    assert found(@calls, "lib/gamio/commands/foo.ex") == []
+    assert found(@calls, "lib/gamio/foo.ex") == []
+    code = "defmodule Foo do\n  # Code.eval_string(\"x\")\n  def a, do: \"System.cmd\"\nend\n"
+    assert found(code, "lib/gamio/render/foo.ex") == []
+  end
+
+  test "reports Mix, Exqlite and File references in lib/gamio/domain" do
+    assert found(@references, "lib/gamio/domain/foo.ex") == [
+             {2, "Mix.Project",
+              "Modules in lib/gamio/domain/ must not reference Mix, Exqlite or File (found Mix)."},
+             {3, "Exqlite.Sqlite3",
+              "Modules in lib/gamio/domain/ must not reference Mix, Exqlite or File (found Exqlite)."},
+             {4, "File",
+              "Modules in lib/gamio/domain/ must not reference Mix, Exqlite or File (found File)."}
+           ]
+
+    assert found(@references, "lib/gamio/analysis/foo.ex") == []
+  end
+end
+```
+
+5. Create `credo/checks/layer_rules.ex` with exactly this content (it is
+   already formatted and passes `mix credo --strict`):
+
+```elixir
+defmodule Gamio.Credo.LayerRules do
+  @moduledoc false
+
+  use Credo.Check,
+    id: "GAM001",
+    base_priority: :high,
+    category: :warning,
+    explanations: [
+      check: """
+      Modules in lib/gamio/domain/, lib/gamio/query/, lib/gamio/analysis/ and
+      lib/gamio/render/ must not call Code.eval_string, System.cmd or
+      Mix.Shell.cmd. Modules in lib/gamio/domain/ must not reference Mix,
+      Exqlite or File.
+      """
+    ]
+
+  @pure_dirs ["lib/gamio/domain/", "lib/gamio/query/", "lib/gamio/analysis/", "lib/gamio/render/"]
+  @domain_dir "lib/gamio/domain/"
+  @banned_calls [{"Code", :eval_string}, {"System", :cmd}, {"Mix.Shell", :cmd}]
+  @banned_roots ["Mix", "Exqlite", "File"]
+  @call_prefix "Modules in lib/gamio/domain/, lib/gamio/query/, lib/gamio/analysis/ and " <>
+                 "lib/gamio/render/ must not call "
+  @reference_prefix "Modules in lib/gamio/domain/ must not reference Mix, Exqlite or File (found "
+
+  @impl true
+  def run(%SourceFile{} = source_file, params) do
+    filename = String.replace_prefix(source_file.filename, "./", "")
+    issue_meta = IssueMeta.for(source_file, params)
+    pure? = Enum.any?(@pure_dirs, &String.starts_with?(filename, &1))
+    domain? = String.starts_with?(filename, @domain_dir)
+
+    if pure? do
+      source_file
+      |> SourceFile.ast()
+      |> Macro.prewalk([], fn node, acc -> {node, detect(node, domain?) ++ acc} end)
+      |> elem(1)
+      |> Enum.uniq()
+      |> Enum.sort()
+      |> Enum.map(fn {line, trigger, message} ->
+        format_issue(issue_meta, line_no: line, trigger: trigger, message: message)
+      end)
+    else
+      []
+    end
+  end
+
+  defp detect({{:., meta, [{:__aliases__, _, parts}, fun]}, _, _}, _domain?) when is_atom(fun) do
+    module = Enum.map_join(parts, ".", &to_string/1)
+
+    if {module, fun} in @banned_calls do
+      trigger = module <> "." <> Atom.to_string(fun)
+      [{meta[:line] || 1, trigger, @call_prefix <> trigger <> "."}]
+    else
+      []
+    end
+  end
+
+  defp detect({:__aliases__, meta, [root | _] = parts}, true) when is_atom(root) do
+    root_name = Atom.to_string(root)
+
+    if root_name in @banned_roots do
+      trigger = Enum.map_join(parts, ".", &to_string/1)
+      [{meta[:line] || 1, trigger, @reference_prefix <> root_name <> ")."}]
+    else
+      []
+    end
+  end
+
+  defp detect(_node, _domain?), do: []
+end
+```
+
+6. Run `mix format` on both new files.
+
+**Red check:** run the test file before creating
+`credo/checks/layer_rules.ex`: it fails because `Code.require_file/1`
+cannot find the file.
+
+**Validate:** `mix test test/credo/layer_rules_test.exs && MIX_ENV=prod mix compile --warnings-as-errors && mix credo --strict`
+
+**Expect:** exit 0; `4 tests, 0 failures`; Credo reports no issues on the
+whole project (the new check passes on the existing code); the prod
+compile succeeds, proving no `lib/` module needs Credo. Credo's last line reads `found no issues.`
+
+**If it fails:** `module Credo.Test.Case is not available` means the test
+ran in an env without Credo; run it with `mix test`. A Credo error about
+`requires` means the path in `.credo.exs` is not
+`"credo/checks/layer_rules.ex"`. If the check reports an issue on existing
+code under `lib/gamio/domain/`, stop and report the file and line: it is a
+real layering violation, not a check bug.
 
 ### Step 27 — Update architecture.md
 
@@ -2710,52 +4854,116 @@ for `Mix.Project` (once alias node and once call), dedupe by
 - edit `.opencode/docs/architecture.md`
 
 **Do:**
-1. In the §1 current-state table replace the row
-   `| Importers, `report` and `diff` | not started |` with
-   `| Importers, `report` and `diff` | built |`.
-2. In §2 replace the sentence
-   `The only custom Credo check allowed is the one acceptance criterion AC-5
-   asks for (feature 005).` with
-   `The only custom Credo check is Gamio.Credo.LayerRules, which enforces
-   the purity rules of design rule 6 and the domain-layer ban on Mix,
-   Exqlite and File (feature 005).`
-3. In §3 under Facts store, replace the fragment
-   `` `coverage` and `issues` with feature 005 `` with
-   `` `coverage` and `issues` (built by feature 005) ``.
-4. In §3 under Domain, add:
-   `` - `Gamio.Report` — composes a report profile document and `Gamio.Diff`
-   — compares two run snapshots and their cycle groups. Files:
-   `lib/gamio/domain/report.ex` and `lib/gamio/domain/diff.ex`. ``
-5. In §3 under Ports, replace the `Gamio.Renderer` bullet with:
-   `` - `Gamio.Renderer` — implemented by `Gamio.Render.Mermaid`,
-   `Gamio.Render.Markdown` and `Gamio.Render.Table`, each returning text
-   from data (feature 005). File: `lib/gamio/ports/renderer.ex`. ``
-6. In §3 under Extractors, append to the `priv/extractors/elixir/` entry:
-   `Its importers (feature 005) are coverage.ex, credo.ex and ecto.ex,
-   registered in extractor.exs and the launcher's embedded sources.`
-7. In §3 under Renderers, add `lib/gamio/render/table.ex` beside
-   `markdown.ex` and `mermaid.ex`, and state: `Text encoders only:
-   Mermaid.graph/1 and render/1, Markdown.render/1 and findings/1,
-   Table.render/1.`
-8. In §4 add a table row for the custom check:
-   `| Credo check | lib/gamio/credo/layer_rules.ex | The one custom Credo
-   check; enforces purity and domain references |`
-9. Update the suite counts and coverage percentage from the commands
-   `mix test` and `mix test --cover` run in this build: in §2 replace the
-   number after `Today the suite has ` with the count of tests reported by
-   `mix test`; in §7 replace the number after `Today's suite: ` with the
-   same count and replace the percentage before `on` in the `(the Total
-   line of mix test --cover, ...)` parenthetical with the percentage on the
-   `Total` line; keep every other word of those sentences.
-10. In §8 in the `Ownership and the write boundary` bullet add one sentence:
-    `A version 1 store is upgraded to version 2 only by collect's write
-    transaction; read-only commands reject version 1 until then.`
+Each edit below names the text to find by its first words, as features
+002, 003 and 004 and the 2026-12-22 revision (decisions D-15 and D-16,
+design rule 16, section 6) left it. If one of them is not in the file,
+stop and report the nearest lines; do not reword anything else.
+1. Run `mix test` and note the number `NNN` of tests in the summary line;
+   run `mix test --cover` and note the `Total` percentage `NN.NN` and
+   today's date `YYYY-MM-DD` for the substitutions below.
+2. In §1's current-state table replace the row
+   ``| Importers, `report` and `diff` | not started |`` with
+   ``| Importers, `report` and `diff` | built |``.
+3. In §1, replace the whole bullet that starts with `- Last reconciled:`
+   (all its lines) with one line:
+   `- Last reconciled: YYYY-MM-DD, after feature 005 (importers, report and diff).`
+4. In §2, replace the number after `Today the suite has ` with `NNN`.
+   Then replace the two lines
 
-**Validate:** `grep -n 'Importers,.*built' .opencode/docs/architecture.md && grep -n 'Gamio.Credo.LayerRules' .opencode/docs/architecture.md && grep -n 'lib/gamio/domain/report.ex' .opencode/docs/architecture.md && grep -n 'lib/gamio/render/table.ex' .opencode/docs/architecture.md`
+```
+  configuration. The only custom Credo check allowed is the one acceptance
+  criterion AC-5 asks for (feature 005).
+```
 
-**Expect:** four matching lines print.
+   with these five lines:
 
-**If it fails:** stop and report the missing grep text and file line.
+```
+  configuration plus one custom check: `Gamio.Credo.LayerRules` in
+  `credo/checks/layer_rules.ex`, outside `lib/` because Credo is a dev/test
+  dependency, loaded through `requires` in `.credo.exs`. It enforces the
+  purity rules of design rule 6 and the domain-layer ban on `Mix`,
+  `Exqlite` and `File` (feature 005).
+```
+
+5. In §3 "Domain", after the bullet that starts with
+   ``- `Gamio.Centrality` — degree centrality`` (it ends
+   `(feature 004).`), add:
+
+```
+- `Gamio.Report` — composes a report document from data: a collapsed
+  dependency graph of dependency edge kinds capped at 100 nodes, the
+  optional association graph and the sections the `report` command
+  computed. `Gamio.Diff` — compares two run snapshots and their cycle
+  groups. Neither calls an analysis. Files: `lib/gamio/domain/report.ex`
+  and `lib/gamio/domain/diff.ex` (feature 005).
+```
+
+6. In §3 "Ports", replace the whole `Gamio.Renderer` bullet (it starts
+   ``- `Gamio.Renderer` — implemented by each text renderer (feature 005).``
+   and ends `directly (decision D-9).`) with:
+
+```
+- `Gamio.Renderer` — implemented by `Gamio.Render.Mermaid`,
+  `Gamio.Render.Markdown` and `Gamio.Render.Table`, each returning text
+  from data. File: `lib/gamio/ports/renderer.ex` (feature 005). The JSON
+  output is not a renderer: the command line encodes with `Jason`
+  directly (decision D-9).
+```
+
+7. In §3 "Facts store", replace the text
+   ``; `coverage` and `issues` with feature 005.`` with
+   ``; `coverage` and `issues` (feature 005).``
+8. In §3 "Extractors", at the end of the bullet that starts with
+   ``- `priv/extractors/elixir/` — the Elixir extractor itself`` (it ends
+   `importers (feature 005).`), add on the same paragraph:
+   ``The importers are `coverage.ex`, `credo.ex` and `ecto.ex`, required by `extractor.exs` and listed in the `@files` list of `Gamio.Extract.BuiltinElixir`.``
+9. In §3 "Renderers", replace the bullet that starts with
+   ``- `Gamio.Render.Mermaid` (`lib/gamio/render/mermaid.ex`) — Mermaid text``
+   (all its lines; feature 003 wrote it) with:
+
+```
+- `Gamio.Render.Mermaid` (`lib/gamio/render/mermaid.ex`, feature 003),
+  `Gamio.Render.Markdown` (`lib/gamio/render/markdown.ex`) and
+  `Gamio.Render.Table` (`lib/gamio/render/table.ex`) (feature 005) — text
+  encoders only: `Mermaid.graph/1` and `render/1`, `Markdown.render/1`
+  and `findings/1`, `Table.render/1`.
+```
+
+10. In §4's table, directly after the row that starts with
+    `| Renderers |`, add the row:
+    ``| Credo check | `credo/checks/layer_rules.ex` | The one custom Credo check, loaded by `.credo.exs`; never compiled into the package; enforces purity and domain references |``
+11. In §6's command-surface table:
+    - in the `collect` row, at the end of its parameter cell (the third
+      cell), append
+      ``; `coverage` and `credo-json` (file paths) add the coverage and credo phases, and `phases` also accepts `coverage`, `credo` and `ecto` (feature 005)``;
+    - replace the whole row that starts with ``| `analyze` |`` with:
+      ``| `analyze` | Run one analysis from the catalog | `id`, `params` (JSON object; `limit` among them), `format` (json default; md or table on request), `run` | Findings with evidence (at most 20 per finding, with `metrics.evidence_total`), plus `total` and `truncated`; `md` and `table` print text |``
+    - replace the whole row that starts with ``| `diff` |`` with:
+      ``| `diff` | Compare two runs | `from`, `to`, `db` | Units added and removed, cycles that appeared or disappeared, and metric deltas |``
+12. In §7, replace the coverage figure in the sentence that contains
+    `mix test --cover`, ` on ` and a date (written by feature 004 as
+    `NN.NN% on YYYY-MM-DD`) with the `Total` percentage and date read in
+    Do.1. Replace the sentence that starts with `Today's suite:` up to the
+    end of its golden-file list with:
+
+```
+Today's suite: NNN tests under `test/gamio/`, `test/support/` and `test/credo/`, plus the
+golden files `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json`, `test/golden/query.json`, `test/golden/elixir_single.jsonl`, `test/golden/analyze_coupling_cycles.json` and `test/golden/report_boundaries.md`, compared after decoding (the Markdown golden byte for byte);
+```
+
+    Keep the rest of that paragraph after the golden-file list unchanged.
+13. In §8, at the end of the bullet that starts with
+    `- **Ownership and the write boundary:**`, add one sentence:
+    `A version 1 store is upgraded to version 2 only by collect's write transaction; read-only commands reject version 1 until then.`
+
+**Validate:** `grep -n 'Importers, .report. and .diff. | built' .opencode/docs/architecture.md && grep -n 'after feature 005' .opencode/docs/architecture.md && grep -n 'Gamio.Credo.LayerRules' .opencode/docs/architecture.md && grep -n 'lib/gamio/domain/report.ex' .opencode/docs/architecture.md && grep -n 'lib/gamio/ports/renderer.ex' .opencode/docs/architecture.md && grep -n 'lib/gamio/render/table.ex' .opencode/docs/architecture.md && grep -n '| Credo check |' .opencode/docs/architecture.md && grep -n 'BuiltinElixir`' .opencode/docs/architecture.md && grep -n 'report_boundaries.md' .opencode/docs/architecture.md && grep -n 'upgraded to version 2' .opencode/docs/architecture.md && mix format --check-formatted && mix compile --warnings-as-errors && mix test && mix credo --strict`
+
+**Expect:** each grep prints at least one line; format exits 0; `mix test`
+reports `0 failures`; Credo's last line reads `found no issues.` This is
+the last step of PR 7.
+
+**If it fails:** stop and report the missing grep text and the nearby
+lines of `architecture.md`; do not reword anything beyond the edits above.
 
 ## 5. Final validation
 
@@ -2767,33 +4975,36 @@ summary line of each.
 | 1 | `mix deps.get` | exit 0 |
 | 2 | `mix compile --warnings-as-errors` | exit 0 |
 | 3 | `mix format --check-formatted` | exit 0 |
-| 4 | `mix credo --strict` | exit 0, no violations |
+| 4 | `mix credo --strict` | Credo's last line reads `found no issues.` |
 | 5 | `mix test` | exit 0, 0 failures |
 | 6 | `mix test --cover` | `Total` line at least the baseline recorded in §3 |
 | 7 | `mix escript.build` | exit 0, `./gamio` exists |
 | 8 | `./gamio __no_such_command__` | exit 1, one JSON document with `"ok":false` |
 | 9 | `mix docs` | exit 0 |
 | 10 | `grep -rn "to_atom" lib priv test/support` | no lines |
-| 11 | `grep -rn "mix test\|Mix.Task" priv/extractors/elixir` | no lines |
+| 11 | `grep -n "mix test\|Mix.Task" priv/extractors/elixir/coverage.ex priv/extractors/elixir/credo.ex` | no lines |
 | 12 | `grep -n "mix credo --strict" .github/workflows/ci.yml` | one line in the Lint step |
+| 13 | `MIX_ENV=prod mix compile --warnings-as-errors` | exit 0 (no `lib/` module needs Credo) |
+| 14 | `./gamio help` | exit 0; one JSON document whose `data.commands` names include `diff` and `report` |
+| 15 | `grep -rln "Jason" lib/gamio --include='*.ex' \| sort` | exactly the seven files of convention 18 |
 
 Acceptance criteria. Each one must be proven by a check that passed. Same
 mapping as the product doc §3, with the exact commands.
 
 | AC | Proven by | Command | Expect |
 | --- | --- | --- | --- |
-| AC1 | `Gamio.Extract.ElixirTest` "coverage phase records module and symbol coverage from a coverdata file" | `mix test test/gamio/extract/elixir_test.exs` | exit 0 |
+| AC1 | `Gamio.Extract.BuiltinElixirTest` "coverage phase records module and symbol coverage from a cover data file" | `mix test test/gamio/extract/builtin_elixir_test.exs` | exit 0 |
 | AC2 | `Gamio.Commands.CollectTest` "collect without --coverage warns and records the coverage phase skipped"; `Gamio.Store.SQLite.ReaderTest` "analysis_data reports coverage absent without rows" | `mix test test/gamio/commands/collect_test.exs test/gamio/store/sqlite/reader_test.exs` | exit 0 |
-| AC3 | `Gamio.Extract.ElixirTest` "credo phase stores issues with check, severity, module, file, line and message" | `mix test test/gamio/extract/elixir_test.exs` | exit 0 |
-| AC4 | `Gamio.Extract.ElixirTest` "ecto phase records associations as ecto_assoc edges and resolves through chains" and "an unresolvable association is an unresolved reference" | `mix test test/gamio/extract/elixir_test.exs` | exit 0 |
+| AC3 | `Gamio.Extract.BuiltinElixirTest` "credo phase stores issues with check, severity, module, file, line and message" | `mix test test/gamio/extract/builtin_elixir_test.exs` | exit 0 |
+| AC4 | `Gamio.Extract.BuiltinElixirTest` "ecto phase records associations as ecto_assoc edges and resolves through chains", "an unresolvable association is an unresolved reference" and "a module with a schema block but a wrapper use is a schema"; `Gamio.Analysis.CouplingCyclesTest` "non-dependency edge kinds form no cycle unless named" | `mix test test/gamio/extract/builtin_elixir_test.exs test/gamio/analysis/coupling_cycles_test.exs` | exit 0 |
 | AC5 | `Gamio.Analysis.RiskUntestedComplexityTest`; `Gamio.Commands.AnalyzeTest` "the imported-data analyses fail with missing-data messages on the exploration run" | `mix test test/gamio/analysis/risk_untested_complexity_test.exs test/gamio/commands/analyze_test.exs` | exit 0 |
 | AC6 | `Gamio.Analysis.DataEctoGraphTest`; `Gamio.Commands.AnalyzeTest` "the imported-data analyses fail with missing-data messages on the exploration run" | `mix test test/gamio/analysis/data_ecto_graph_test.exs test/gamio/commands/analyze_test.exs` | exit 0 |
 | AC7 | `Gamio.DiffTest`; `Gamio.Commands.DiffTest` "diff compares two runs and leaves the store unchanged" | `mix test test/gamio/domain/diff_test.exs test/gamio/commands/diff_test.exs` | exit 0 |
-| AC8 | `Gamio.Commands.ReportTest` profile goldens; `Gamio.Render.MarkdownTest` | `mix test test/gamio/commands/report_test.exs test/gamio/render/markdown_test.exs` | exit 0 |
-| AC9 | `Gamio.Credo.LayerRulesTest` "reports Mix, Exqlite and File references in lib/gamio/domain" and `mix credo --strict`; CI Lint step grep | `mix test test/gamio/credo/layer_rules_test.exs && mix credo --strict && grep -n "mix credo --strict" .github/workflows/ci.yml` | exit 0; one CI line |
-| AC10 | `Gamio.Credo.LayerRulesTest` "reports Code.eval_string, System.cmd and Mix.Shell.cmd in the four pure directories" and `mix credo --strict` | `mix test test/gamio/credo/layer_rules_test.exs && mix credo --strict` | exit 0 |
-| AC11 | `Gamio.Credo.LayerRulesTest` purity cases for domain and render paths; `Gamio.Commands.ReportTest` "report is deterministic and writes nothing" | `mix test test/gamio/credo/layer_rules_test.exs test/gamio/commands/report_test.exs` | exit 0 |
-| AC12 | `Gamio.Extract.ElixirTest` coverage and Credo importer tests on fixtures with no tests and no Credo dependency; engine source grep | `mix test test/gamio/extract/elixir_test.exs && grep -rn "mix test\|Mix.Task" priv/extractors/elixir` | exit 0; grep prints no lines |
+| AC8 | `Gamio.Commands.ReportTest` JSON default, `--format md` golden, risk and overview sections; `Gamio.Report` tests; `Gamio.Render.MarkdownTest` | `mix test test/gamio/commands/report_test.exs test/gamio/domain/report_test.exs test/gamio/render/markdown_test.exs` | exit 0 |
+| AC9 | `Gamio.Credo.LayerRulesTest` "reports Mix, Exqlite and File references in lib/gamio/domain" and `mix credo --strict`; CI Lint step grep | `mix test test/credo/layer_rules_test.exs && mix credo --strict && grep -n "mix credo --strict" .github/workflows/ci.yml` | exit 0; one CI line |
+| AC10 | `Gamio.Credo.LayerRulesTest` "reports Code.eval_string, System.cmd and Mix.Shell.cmd in the four pure directories" and `mix credo --strict` | `mix test test/credo/layer_rules_test.exs && mix credo --strict` | exit 0 |
+| AC11 | `Gamio.Credo.LayerRulesTest` purity cases for domain and render paths; `Gamio.Commands.ReportTest` "report is deterministic and writes nothing" | `mix test test/credo/layer_rules_test.exs test/gamio/commands/report_test.exs` | exit 0 |
+| AC12 | `Gamio.Extract.BuiltinElixirTest` coverage and Credo importer tests on fixtures with no tests and no Credo dependency; engine source grep | `mix test test/gamio/extract/builtin_elixir_test.exs && ! grep -n "mix test\|Mix.Task" priv/extractors/elixir/coverage.ex priv/extractors/elixir/credo.ex` | exit 0; grep prints no lines |
 | AC13 | `Gamio.Store.SQLite.ReaderTest` module_info coverage/issues tests; `Gamio.Commands.ModuleTest`; `Gamio.Commands.DescribeTest` and golden | `mix test test/gamio/store/sqlite/reader_test.exs test/gamio/commands/module_test.exs test/gamio/commands/describe_test.exs` | exit 0 |
 | AC14 | `Gamio.Analysis.RiskUntestedComplexityTest`; `Gamio.Analysis.DataEctoGraphTest`; `Gamio.Commands.ReportTest` "missing imported data renders a not-collected note" | `mix test test/gamio/analysis/risk_untested_complexity_test.exs test/gamio/analysis/data_ecto_graph_test.exs test/gamio/commands/report_test.exs` | exit 0 |
 | AC15 | `Gamio.Commands.ReportTest` invalid input and store tests; `Gamio.Interface.CLITest` "report errors stay JSON with status 1" | `mix test test/gamio/commands/report_test.exs test/gamio/interface/cli_test.exs` | exit 0 |

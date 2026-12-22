@@ -11,7 +11,7 @@ never deleted.
 
 **Status:** draft
 **Author:** plan agent, approved by Luis Ezcurdia
-**Date:** 2026-12-21
+**Date:** 2026-12-21; revised 2026-12-22 after the plan audit
 **Architecture version:** commit ed593ce of `.opencode/docs/architecture.md`
 **Build doc:** `.opencode/docs/builds/004-cross-references-and-coupling-analyses.md`
 
@@ -70,19 +70,23 @@ Gamio.
    (AC-1 of `AUDIT.md` section 6.6, with generated proxy fixtures as in
    feature 002).
 2. Given a run with modules that form a cycle, when `coupling.cycles` runs,
-   then each cyclic group is one finding that lists its members and a
-   suggested layering, and whose evidence carries the file and line of the
-   edges inside the cycle.
+   then each cyclic group is one finding that lists its members, a
+   suggested layering (modules the others depend on first) and the
+   `break_edges` whose removal breaks the cycle, and whose evidence carries
+   the file and line of the edges inside the cycle.
 3. Given the fixture umbrella project, when `collect` and then
    `coupling.cycles` run, then the decoded answer matches the golden file
    `test/golden/analyze_coupling_cycles.json` and the command exits 0 (the
    exit check of phase P3 in `AUDIT.md` section 8).
 4. Given an analysis id that is not in the catalog, when `gamio analyze`
-   runs, then the answer is `ok: false` with a message naming the unknown id.
+   runs, then the answer is `ok: false` with a message naming the unknown id
+   and the valid ids.
 5. Given any of the nine analyses, when it returns findings, then each
    finding has the fields `id`, `severity`, `title`, `subject`, `metrics`,
-   `evidence` and `rationale`, and its evidence locations are sorted by file
-   and line (`AUDIT.md` section 6.5).
+   `evidence` and `rationale`, its evidence locations are sorted by file
+   and line and capped at 20, and `metrics["evidence_total"]` gives the
+   count before the cap (`AUDIT.md` section 6.5). The `analyze` answer
+   carries `total` (findings before the limit) and `truncated`.
 6. Given a run, when each of `size.largest_modules`, `complexity.hotspots`,
    `coupling.hubs`, `coupling.cycles`, `coupling.compile_time_chains`,
    `boundaries.cross_app`, `boundaries.namespace_leaks`,
@@ -95,7 +99,8 @@ Gamio.
    as doctests that act as golden cases.
 9. Given this feature built, when `gamio describe` runs, then the catalog
    lists the nine analyses for an elixir run, the question each answers, its
-   parameters and its languages.
+   parameters and its languages; `gamio help` lists the `analyze` command
+   and its options.
 10. Given an analysis whose `languages/0` does not include any of the run's
     languages, when `gamio analyze` runs it, then the answer is `ok: false`
     with a message naming the languages it supports.
@@ -139,6 +144,7 @@ below; Gate 1 and Gate 2 had no corrections.
 | E5 | Confirm the `analyze` command contract: JSON object `--params`, json-only `--format`, `{run_id, analysis, findings}`, seven finding fields, exact messages? | Confirm contract. |
 | E6 | Confirm the DSM and centrality APIs: string vertices and `{from, to}` edges, deterministic results, doctests? | Confirm both APIs. |
 | G2 | Corrections to the Gate 2 engineering design summary? | None — write both docs. |
+| R1 | Plan audit of 2026-12-22: what changes? | Approved by the owner: Elixir 1.18 minimum; paths relative to the extractor's working directory; `alias` is not a compile-time kind; compile-time chains follow Mix's compile-connected rule; cycles order members inside the group and list `break_edges`; evidence capped at 20 with `evidence_total`; `analyze` applies the limit and reports `total`/`truncated`; complexity hotspots skip complexity 1; unknown-parameter messages name the valid parameters; `gamio help` lists `analyze`; five pull requests; Credo on every step. |
 
 ---
 
@@ -197,8 +203,10 @@ produce a meaningful check of undeclared cross-application edges.
 
 **Default edge kinds for analyses.** Option A: graph analyses read every
 edge kind the run declares, with an optional `edge_kinds` parameter to
-restrict them; compile-time chains defaults to kinds whose declared
-`compile_time` is true and intersects explicit lists with them. Option B:
+restrict them; compile-time chains also reads every included kind, but
+only the included kinds whose declared `compile_time` is true start a
+recompile chain (revised 2026-12-22, R1: Mix's compile-connected rule).
+Option B:
 hard-code a call-like subset per analysis. Chosen: A, because
 `architecture.md` §5 rule 15 makes kinds data, and an explicit filter keeps
 the choice visible in the call and in `describe`.
@@ -210,11 +218,13 @@ the choice visible in the call and in `describe`.
   `edge_kinds`, `edges` and `unresolved` tables start carrying data: the
   Elixir extractor's xref phase declares the seven edge kinds
   (`remote_call`, `import`, `alias`, `require`, `struct`, `macro`,
-  `behaviour`) with compile-time flags and meanings, writes edges between
-  recorded units with file and line, and records an unresolved reference
+  `behaviour`) with compile-time flags and meanings (`remote_call` and
+  `alias` are not compile-time: an alias alone creates no dependency),
+  writes edges between recorded units with file and line relative to the
+  extractor's working directory, and records an unresolved reference
   when a referenced project module has no recorded unit. Edges keep the
   facts-file natural key, so repeated references with the same kind,
-  endpoints, symbol and file collapse to the first line, and all lists stay
+  endpoints, symbol and file collapse to the smallest line, and all lists stay
   sorted for determinism. Analyses read a run snapshot: languages, units,
   symbols, edges, edge kinds, groups and group edges.
 - **Behavior and rules:** The extractor's xref phase runs in the target
@@ -227,12 +237,22 @@ the choice visible in the call and in `describe`.
   `lib/gamio/analysis/` holds the nine analyses implementing
   `Gamio.Analysis`, a shared finding builder and shared parameter validator;
   each analysis is a pure function over the run snapshot and returns
-  findings with the seven required fields in a deterministic order. Every
+  findings with the seven required fields in a deterministic order; each
+  finding keeps at most 20 evidence entries and reports
+  `metrics["evidence_total"]`. `analyze`, not the analysis, applies the
+  `limit` parameter and reports `total` and `truncated`. Cycle findings
+  order members inside the group (in-group out-degree minus in-degree,
+  smallest first, then name) and list `break_edges`, the in-group edges
+  from an earlier to a later module. Compile-time chains follow Mix's
+  compile-connected rule: A recompiles when X changes if A has a
+  compile-time reference to a module that reaches X through any
+  references. Complexity hotspots skip functions of complexity 1. Every
   analysis accepts an optional namespace `scope`, matched on dot boundaries
   so `Foo` includes `Foo.Bar` and excludes `Food`; graph analyses accept an
   optional `edge_kinds` list; `boundaries.cross_app` accepts `allowed` and
   `boundaries.namespace_leaks` accepts `internal_segment` (default
-  `Internal`). `Gamio.FactStore` gains a run-snapshot read callback
+  `Internal`). An unknown parameter is refused with a message that names
+  the valid parameters. `Gamio.FactStore` gains a run-snapshot read callback
   implemented by the SQLite reader over a read-only connection; the store
   file is never written.
 - **Screens and routes:** `collect` gains `xref` among the valid `--phases`
@@ -241,7 +261,10 @@ the choice visible in the call and in `describe`.
   one positional analysis id and options `--params` (JSON object, default
   `{}`), `--format` (`json` only in this feature, default `json`), `--run`
   and `--db`, and answers `{"ok": true, "data": {"run_id": ...,
-  "analysis": ..., "findings": [...]}}`. Success states are an empty
+  "analysis": ..., "findings": [...], "total": ..., "truncated": ...}}`.
+  JSON is the only output of `analyze` in this feature. `gamio help`
+  (feature 003) gains the `analyze` entry, and its `collect` entry shows
+  the new `phases` default. Success states are an empty
   finding list when nothing matched and the deterministic finding list when
   something did. Error states: unknown option, wrong argument count,
   malformed or non-object `--params`, non-json `--format`, unknown
@@ -269,8 +292,9 @@ the choice visible in the call and in `describe`.
   default `json`; analysis limits default to 10 for ranked top lists and
   100 for listing analyses (maximum 1000 for every limit); cross-app
   `allowed` default `{}` with external targets always allowed; namespace
-  `internal_segment` default `Internal`; compile-time chains default edge
-  kinds are the declared compile-time kinds. Missing settings fall back to
+  `internal_segment` default `Internal`; compile-time chains read every
+  declared kind and start chains only at compile-time kinds; evidence per
+  finding is capped at 20. Missing settings fall back to
   these defaults and never break a run.
 
 ### 2.3 External dependencies
@@ -302,7 +326,7 @@ the choice visible in the call and in `describe`.
 - Feature 002 and feature 003 are finished (`Status: done`) and the tree is
   clean before this build starts; the build doc makes that a precondition
   rather than planning against moving code.
-- The compiler tracer events and their metadata on Elixir 1.17 through
+- The compiler tracer events and their metadata on Elixir 1.18 through
   1.20 expose the event names and line information the build doc names for
   the seven kinds. The xref test compiles a fixture exercising all seven
   and fails at the step that adds the tracer if any event differs; the
@@ -337,14 +361,14 @@ and every result is observable by command, so there are no human rows.
 | AC | What proves it | Kind |
 | --- | --- | --- |
 | AC1 | `Gamio.Commands.AnalyzeTest` "collect then analyze coupling.cycles succeeds on a generated app and an umbrella without Gamio" | test |
-| AC2 | `Gamio.Analysis.CouplingCyclesTest` "lists each cyclic group with members, suggested layering and closing edge evidence" and `Gamio.Commands.AnalyzeTest` "coupling.cycles returns cycle findings with evidence on the exploration store" | test |
+| AC2 | `Gamio.Analysis.CouplingCyclesTest` "lists each cyclic group with members, suggested layering, break edges and edge evidence" and `Gamio.Commands.AnalyzeTest` "coupling.cycles returns cycle findings with evidence on the exploration store" | test |
 | AC3 | `Gamio.Commands.AnalyzeTest` "umbrella fixture coupling.cycles matches the golden file" comparing decoded output with `test/golden/analyze_coupling_cycles.json` | test |
 | AC4 | `Gamio.Commands.AnalyzeTest` "an unknown analysis id names the id and the valid analyses" | test |
-| AC5 | `Gamio.Analysis.CatalogTest` "each analysis returns findings with the seven required fields on the sample" and `Gamio.Analysis.FindingTest` evidence sorting tests | test |
+| AC5 | `Gamio.Analysis.CatalogTest` "each analysis returns findings with the seven required fields on the sample", `Gamio.Analysis.FindingTest` evidence sorting and cap tests, and `Gamio.Commands.AnalyzeTest` "the limit parameter caps findings and reports total and truncated" | test |
 | AC6 | `Gamio.Analysis.CatalogTest` "each analysis returns identical findings when run twice on the sample" and the ordering assertions in each analysis test | test |
 | AC7 | `Gamio.Analysis.ParamsTest` "in_scope?/2 matches a namespace and its dotted children only" and the scope tests in each analysis test | test |
 | AC8 | `Gamio.DSMTest` and `Gamio.CentralityTest` (each calling `doctest` on its module plus determinism tests) | test |
-| AC9 | `Gamio.Commands.DescribeTest` "plain describe lists every table, the run's edge kinds and the analysis catalog", its topic test, the golden `test/golden/describe.json`, and `Gamio.Analysis.CatalogTest` list tests | test |
+| AC9 | `Gamio.Commands.DescribeTest` "plain describe lists every table, the run's edge kinds and the analysis catalog", its topic test, the golden `test/golden/describe.json`, `Gamio.Analysis.CatalogTest` list tests, and the help golden `test/golden/help.json` with the `analyze` entry | test |
 | AC10 | `Gamio.Commands.AnalyzeTest` "a language-specific analysis fails on a run of another language naming its languages" | test |
 
 ---

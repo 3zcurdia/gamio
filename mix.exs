@@ -5,7 +5,7 @@ defmodule Gamio.MixProject do
     [
       app: :gamio,
       version: "0.1.0",
-      elixir: "~> 1.17",
+      elixir: "~> 1.18",
       description: "A software archaeology tool for Elixir projects",
       start_permanent: Mix.env() == :prod,
       deps: deps(),

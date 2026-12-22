@@ -51,12 +51,19 @@ current templates.
 | Product doc | Build doc | Title | Status | Intent |
 | --- | --- | --- | --- | --- |
 | `000-project-setup.md` | `../builds/000-project-setup.md` | 000 — Project setup | done | The scaffold: every dependency the roadmap needs, tooling, CI, the `gamio` escript and the output contract. Its envelope and error codes were removed by decisions D-8 and D-9. |
-| `001-facts-store-and-runs.md` | `../builds/001-facts-store-and-runs.md` | 001 — Facts store and runs | draft | The facts file reader, a language-neutral SQLite store where each collection is a new run, the escript's SQLite loader, and the `ingest`, `collect` (extractor discovery) and `runs` commands. |
-| `002-source-beam-and-app-collectors.md` | — | 002 — Source, BEAM and app collectors | outline | The built-in Elixir extractor: run inside the target with `mix run --no-start`, it writes modules, functions, complexity, behaviours, structs, OTP apps and app edges to a facts file. |
-| `003-read-only-exploration-commands.md` | — | 003 — Read-only exploration commands | outline | `describe`, `query` (parameterized, SELECT only), `find`, `module` and `graph`. |
-| `004-cross-references-and-coupling-analyses.md` | — | 004 — Cross-references and coupling analyses | outline | Tracer cross-references, pure DSM and centrality, and the analysis catalog with `analyze` for the nine analyses that need no imported data. |
-| `005-importers-report-and-diff.md` | — | 005 — Importers, report and diff | outline | Import coverage, Credo and Ecto facts; the two analyses that need them; `report` (Markdown and Mermaid) and `diff`; the dogfooding checks for AC-5 and AC-6. |
-| `006-git-history.md` | — | 006 — Git history | outline | Collect git history into a run and offer the five history analyses: churn hotspots, bus factor, bug clusters, momentum, firefighting. |
+| `001-facts-store-and-runs.md` | `../builds/001-facts-store-and-runs.md` | 001 — Facts store and runs | done | The facts file reader, a language-neutral SQLite store where each collection is a new run, the escript's SQLite loader, and the `ingest`, `collect` (extractor discovery) and `runs` commands. |
+| `002-source-beam-and-app-collectors.md` | `../builds/002-source-beam-and-app-collectors.md` | 002 — Source, BEAM and app collectors | draft | The built-in Elixir extractor: run inside the target with `mix run --no-start`, it writes modules, functions, complexity, behaviours, structs, OTP apps and app edges to a facts file. |
+| `003-read-only-exploration-commands.md` | `../builds/003-read-only-exploration-commands.md` | 003 — Read-only exploration commands | draft | `describe`, `query` (parameterized, SELECT only), `find`, `module` and `graph`. |
+| `004-cross-references-and-coupling-analyses.md` | `../builds/004-cross-references-and-coupling-analyses.md` | 004 — Cross-references and coupling analyses | draft | Tracer cross-references, pure DSM and centrality, and the analysis catalog with `analyze` for the nine analyses that need no imported data. |
+| `005-importers-report-and-diff.md` | `../builds/005-importers-report-and-diff.md` | 005 — Importers, report and diff | draft | Import coverage, Credo and Ecto facts; the two analyses that need them; `report` (Markdown and Mermaid) and `diff`; the dogfooding checks for AC-5 and AC-6. |
+| `006-git-history.md` | `../builds/006-git-history.md` | 006 — Git history | draft | Collect git history into a run and offer the five history analyses: churn hotspots, bus factor, bug clusters, momentum, firefighting. |
+
+The drafts 002–006 were planned between 2026-12-17 and 2026-12-22 and
+audited on 2026-12-22. The audit fixed their blockers and applied
+decisions D-15 (Elixir 1.18 minimum) and D-16 (agent-first output: JSON by
+default, `gamio help`, bounded lists, UTF-8 normalisation, whole error
+messages). Each build doc now lists its pull requests in §2.5 and runs
+`mix credo --strict` in every step.
 
 ## Build order
 

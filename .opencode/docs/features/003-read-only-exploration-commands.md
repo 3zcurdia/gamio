@@ -11,7 +11,7 @@ never deleted.
 
 **Status:** draft
 **Author:** plan agent, approved by Luis Ezcurdia
-**Date:** 2026-12-21
+**Date:** 2026-12-21 (revised 2026-12-22 after the plan audit)
 **Architecture version:** commit 07b46ad of `.opencode/docs/architecture.md`
 **Build doc:** `.opencode/docs/builds/003-read-only-exploration-commands.md`
 
@@ -29,7 +29,8 @@ run without writing anything: `describe` (the schema, the meaning of each
 column, the edge kinds and the analysis catalog), `query` (SQL with
 parameters, reading only), `find` (a structured query with no SQL), `module`
 (everything known about one module) and `graph` (part of the dependency graph
-as data or Mermaid text). The owner and the agent running on the owner's
+as data, with optional Mermaid text). `gamio help` lists every command and its
+options, so an agent can discover the interface from the tool itself. The owner and the agent running on the owner's
 behalf get answers that always name the run they read, never modify the store,
 and always use the standard one-document JSON contract.
 
@@ -55,8 +56,10 @@ and always use the standard one-document JSON contract.
   or risking a bad statement.
 - As an agent, I want everything known about one module in a single answer, so
   that I can assess it without joining several queries.
-- As an agent, I want a dependency graph extracted as data, or as Mermaid
-  text, so that I can reason over it or pass it on as a diagram.
+- As an agent, I want a dependency graph extracted as data, with Mermaid
+  text on request, so that I can reason over it or pass it on as a diagram.
+- As an agent, I want `gamio help` to list every command with its options and
+  defaults as JSON, so that I can learn the interface without reading docs.
 
 ### 1.4 Acceptance criteria
 
@@ -93,32 +96,47 @@ and always use the standard one-document JSON contract.
    then the answer is `ok: false` with a message naming that module.
 8. Given a module that the run holds, when `gamio module` runs, then one
    answer holds its facts (language, kind, group, file, line, loc, documented,
-   attributes), its symbols, its edges in and out, its unresolved references
-   whose ref equals the unit name or starts with it followed by a dot, and a
-   neighbours list of units within the requested depth (default 1, maximum 3)
-   in either direction. Issues and coverage are not part of the dossier; those
-   tables arrive with feature 005.
+   attributes, a one-item list staying a list), its symbols, its edges in and
+   out collapsed to one entry per `{from, to, kind}` with a `count` and the
+   first reference's file and line (at most 100 each way, with
+   `incoming_total` and `outgoing_total`), its unresolved references whose ref
+   equals the unit name or starts with it followed by a dot, and a neighbours
+   list of units within the requested depth (default 1, maximum 3) in either
+   direction. When units of several languages share the name, the answer is
+   `ok: false` naming the languages and asking for `--language`. Issues and
+   coverage are not part of the dossier; those tables arrive with feature 005.
 9. Given a scope, when `gamio graph` runs, then the answer holds nodes and
-   edges; with `--format mermaid` it holds the same nodes and edges plus the
-   same graph as Mermaid text. The whole graph or a scoped part of it
-   (`unit:NAME` or `group:NAME`), direction, depth, edge-kind filter and the
-   failure states are the ones set out in §2.2.
+   edges collapsed to one entry per `{from, to, kind}` with a `count`, at most
+   `--limit` edges (default 500, maximum 5000) with `total` and `truncated`;
+   with the value-less flag `--mermaid` it holds the same JSON plus the same
+   graph as Mermaid text under a `mermaid` key. The output is always JSON. The
+   whole graph or a scoped part of it (`unit:NAME` or `group:NAME`),
+   direction, depth, edge-kind filter, `--language` and the failure states are
+   the ones set out in §2.2.
 10. Given any of the four entities `units`, `symbols`, `edges` or `groups`,
     when `gamio find --entity NAME` runs with JSON `--where`, `--fields` and
     `--order`, then the answer holds rows with the requested fields, filtered,
     ordered and limited as asked, with boolean fields shown as true or false.
-11. Given invalid input on any of the five commands — an unknown option,
-    entity, field, operator, topic, scope, direction, edge kind or format; a
+11. Given invalid input on any of the five commands — an unknown option
+    (the message names the command's valid options), entity, field, operator,
+    topic, scope, direction or edge kind; a value given to a value-less flag; a
     malformed JSON argument; a wrong argument count; invalid SQL or a wrong
     number of parameters; an out-of-range numeric option — then the answer is
     `ok: false` with one plain message naming the offending input, and nothing
-    is written.
+    is written. Messages are never truncated.
 12. Given any of the five commands against a fixed run, when it answers, then
     the output matches its golden file under `test/golden/`, compared after
     decoding (AC-4).
 13. Given any of the five commands, when it runs, then nothing in the store
     changes: the database file bytes and its directory are identical before
     and after.
+14. Given `gamio help`, `gamio --help` or any command line containing
+    `--help`, when it runs, then the answer is `ok: true` with
+    `data.commands`: every command sorted by name, each with `name`,
+    `summary`, `usage` and `options` (`name`, `value`, `default`,
+    `description`), matching `test/golden/help.json`; exit status 0. The
+    missing-command and unknown-command errors end with `Run gamio help to
+    list the commands.`
 
 ### 1.5 Out of scope
 
@@ -165,6 +183,14 @@ E1–E8 were confirmed at Gate 2.
 | E7 | Which shape should the new query and store code take? | Semantic `Gamio.FactStore` read callbacks (`resolve_run`, `describe_run`, `query`, `module_info`, `graph`) implemented by the SQLite store/reader; pure modules under `lib/gamio/query/` (`Guard`, `Schema`, `Params`, `Builder`); `Gamio.Render.Mermaid`; `Gamio.Analysis.Catalog.list/1` returning `[]` until 004. |
 | G1 | Gate 1 product summary corrections? | None. |
 | G2 | Gate 2 engineering design corrections? | None. |
+| A1 | Plan audit 2026-12-22: which Elixir is the minimum? | 1.18 (decision D-15); `String.replace_invalid/1` is used. |
+| A2 | Plan audit: how does `graph` give Mermaid now that JSON is always the default? | `--format` is removed. The value-less flag `--mermaid` adds a `mermaid` key to the JSON answer. Q6 and E6 are superseded where they name `--format`. |
+| A3 | Plan audit: how are large graph and module answers bounded? | Edges collapse to unique `{from, to, kind}` with `count` and the first reference by (file, line); `graph --limit` 1..5000, default 500, with `total` and `truncated`; module edges capped at 100 each way with `incoming_total` and `outgoing_total` (decision D-16). |
+| A4 | Plan audit: what happens with invalid UTF-8 in stored text? | `query` values, `find` rows and every reader string pass `String.replace_invalid/1`; the bad bytes become U+FFFD and the JSON document always encodes. |
+| A5 | Plan audit: how does an agent discover the commands? | `gamio help` (and `--help` anywhere) prints `Gamio.API.commands/0`; unknown-option errors list the valid options. |
+| A6 | Plan audit: how are units with the same name in several languages chosen? | `module` and `graph` take `--language`; without it, a name held by several languages fails naming them. |
+| A7 | Plan audit: known limits kept as documented behaviour? | SQL that starts with a `--` comment cannot be passed on the command line (the option parser reads it as an option), so start with `SELECT` or `WITH`; `query` pages follow the caller's `ORDER BY`, so SQL without one may page in an unstable order. Both are stated in `gamio help`. |
+| A8 | Plan audit: how are one-item attribute lists stored? | As one JSON row (writer change in build step 1), so `module` returns `["GenServer"]`, not `"GenServer"`. |
 
 ---
 
@@ -244,7 +270,9 @@ placeholder opinions).
   column name like `query` rows. `module` reconstructs a unit's attributes
   from the attribute rows, lists its symbols, direct inbound and outbound
   edges, unresolved references naming it, and depth-limited neighbour
-  summaries. `graph` returns unit summaries as nodes and edge rows as edges.
+  summaries. `graph` returns unit summaries as nodes and collapsed edges
+  (`count`, first file and line) as edges. Strings that are not valid UTF-8
+  are cleaned with `String.replace_invalid/1` before they reach the answer.
 - **Behavior and rules:** The read-only rule lives in `Gamio.Query.Guard`
   (pure tokenizer) and the store's read-only connection; run resolution
   (`resolve_run`), run-scoped querying with temporary views, pagination,
@@ -260,18 +288,24 @@ placeholder opinions).
   `--scope all|unit:NAME|group:NAME` (default `all`), `--direction
   out|in|both` (default `both`), `--depth` 1..5 (default 1),
   `--edge-kinds` a comma-separated subset of the run's declared kinds
-  (default all), and `--format json|mermaid` (default json). A scope that is
+  (default all), `--language LANG`, `--limit N` (default 500, maximum 5000)
+  and the value-less flag `--mermaid`. The output is always JSON. A scope that is
   not `all` seeds from one unit or all units of a group and keeps the units
   within the requested direction and depth; edges are the stored edges of
-  the allowed kinds whose two endpoints are both in the selected node set.
-- **Screens and routes:** Five commands on the existing command line, with
+  the allowed kinds whose two endpoints are both in the selected node set,
+  collapsed and capped as in AC9. `module` takes `--language` and caps its
+  edge lists at 100 each way. Unknown-option messages list the command's
+  valid options. `gamio help` prints the command list from
+  `Gamio.API.commands/0`; `--help` anywhere on the line does the same.
+- **Screens and routes:** Five commands plus `help` on the existing command line, with
   the options listed in §1.6 and §2.1: `describe [--topic …]`,
   `query SQL [--params JSON] [--limit N] [--cursor N]`,
   `find --entity NAME [--where JSON] [--fields JSON] [--order JSON]
   [--limit N] [--cursor N]`,
-  `module NAME [--depth N]`,
+  `module NAME [--depth N] [--language LANG]`,
   `graph [--scope …] [--direction …] [--depth N] [--edge-kinds CSV]
-  [--format json|mermaid]`; all take `--run ID` and `--db PATH`. Defaults:
+  [--language LANG] [--limit N] [--mermaid]`; all take `--run ID` and
+  `--db PATH`; `help` takes nothing. Defaults:
   limits 100 (maximum 1000, rejected above it), cursor 0, run newest, db
   `<cwd>/.gamio/facts.db`. Success is the standard `ok`/`data` document with
   no warnings; every failure is one plain `error` message naming the
@@ -321,8 +355,10 @@ placeholder opinions).
 - Feature 002 is finished (`Status: done`) and the tree is clean before this
   build starts; the build doc makes that a precondition rather than planning
   against moving code.
-- Code stays Elixir `~> 1.17`-compatible (decision D-4) even though the
-  current CI rows skip 1.17; no post-1.17 function or option is used.
+- The minimum Elixir is 1.18 (decision D-15, `elixir: "~> 1.18"` in
+  `mix.exs`); no function or option newer than 1.18 is used.
+- Each build PR stays near 300 lines of library code (the build doc's §2.5)
+  and passes `mix credo --strict` at every step.
 
 ---
 
@@ -340,12 +376,13 @@ and every result is observable by command, so there are no human rows.
 | AC5 | `Gamio.Commands.QueryTest` "truncates with total and next and returns the next page with --cursor" and `Gamio.Commands.FindTest` "paginates find rows with total and next", plus limit-bound tests | test |
 | AC6 | Each command test reads the newest run by default, reads `--run 1` explicitly, fails on an unknown id naming it and on a store with no runs; `Gamio.Commands.ReadTest` for the shared option parsing; `Gamio.Store.SQLite.ReaderTest` for run resolution and scoped query views | test |
 | AC7 | `Gamio.Commands.ModuleTest` "an unknown unit is an error naming it" | test |
-| AC8 | `Gamio.Commands.ModuleTest` "returns unit facts, attributes, symbols, in/out edges and unresolved references", "reconstructs nested attributes from JSON rows" and "depth adds neighbours within the requested hops" | test |
-| AC9 | `Gamio.Commands.GraphTest` scope, direction, depth, edge-kind and format tests and `Gamio.Render.MermaidTest` "renders sorted nodes and edges as Mermaid text" | test |
+| AC8 | `Gamio.Commands.ModuleTest` "returns unit facts, attributes, symbols, collapsed edges and unresolved references", "reconstructs nested attributes from JSON rows", "depth adds neighbours within the requested hops" and "--language chooses between units that share a name"; `Gamio.Store.SQLite.WriterTest` one-item list test | test |
+| AC9 | `Gamio.Commands.GraphTest` scope, direction, depth, edge-kinds, limit, language and `--mermaid` tests, `Gamio.Render.MermaidTest` "renders sorted nodes and edges as Mermaid text" and `Gamio.Interface.CLITest` value-less flag tests | test |
 | AC10 | `Gamio.Commands.FindTest` tests for each entity, where operators, fields, order, limit and boolean conversion | test |
-| AC11 | Validation cases in `GuardTest`, `ParamsTest`, `BuilderTest`, `ReadTest` and every command test asserting the exact message | test |
+| AC11 | Validation cases in `GuardTest`, `ParamsTest`, `BuilderTest`, `OptionsTest`, `ReadTest` and every command test asserting the exact message | test |
 | AC12 | Golden tests in the five command test files comparing decoded output with `test/golden/describe.json`, `query.json`, `find.json`, `module.json`, `graph.json` | test |
 | AC13 | One "leaves the store unchanged" test in each of the five command test files hashing the database file and listing its directory before and after | test |
+| AC14 | `Gamio.APITest` "help lists every command sorted by name" and `Gamio.Interface.CLITest` "help, --help and a command with --help print the help golden with status 0" | test |
 
 ---
 

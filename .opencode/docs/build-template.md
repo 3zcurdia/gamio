@@ -35,8 +35,8 @@ Copy this section verbatim into every build doc.
 9. Stop and report, without guessing, when: an instruction is unclear; an
    instruction conflicts with the code you find; a file, function, column or
    route that the step expects does not exist; a step needs a file or a
-   dependency it does not list; a validation fails 3 times; a step asks for a
-   human check.
+   dependency it does not list; a test this doc writes out contradicts the
+   spec it tests; a validation fails 3 times; a step asks for a human check.
 10. A report gives: the step number, the instruction, what you found (file and
     line, or the command output), and the smallest change that would fix it.
     Then wait for the user.
@@ -73,6 +73,13 @@ one short and checkable. Quote them; do not point at them.}}
 
 1. {{rule, and how to tell it is kept}}
 
+### 2.5 Pull requests
+{{The steps grouped into pull requests, each at most about 300 net new lines
+of lib/ and priv/ code (tests excluded). Each PR ends on a step whose
+Validate runs the full gate set, so every PR is green on its own.}}
+
+- PR 1 — steps {{a–b}}: {{what it delivers}}
+
 ## 3. Preconditions
 Check these before step 1. If one fails, stop and report. Do not fix it.
 
@@ -103,8 +110,9 @@ assertions}}
 **Red check:** {{only when the step adds tests — run `{{command}}` after
 writing the tests and before writing the code; the new tests must fail with
 {{expected failure}}. Otherwise delete this line.}}
-**Validate:** `{{command}}`
-**Expect:** {{the exact pass condition: exit 0; "4 passed, 0 failed"; output
+**Validate:** `{{command}} && mix credo --strict`
+**Expect:** {{the exact pass condition, and Credo's last line reads
+`found no issues.`: exit 0; "4 passed, 0 failed"; output
 contains "..."; HTTP 201 with body {...}; grep prints no lines}}
 **If it fails:** {{the most likely cause and where to look, or "stop and
 report"}}

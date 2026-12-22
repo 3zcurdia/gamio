@@ -17,8 +17,9 @@ code wins and this file is fixed in the same change.
   (findings `F-…`, ideas `K-…`, criteria `AC-…`, sections) stay in the
   documents as historical labels; each citation must state the requirement
   itself, so nothing depends on reading `AUDIT.md`.
-- Last reconciled: 2026-12-11, at commit `940351e` plus feature 001 (the
-  facts reader, the store and the `ingest`, `collect` and `runs` commands).
+- Last reconciled: 2026-12-22, at commit `bf08945`: feature 001 built,
+  features 002–006 drafted, decisions D-15 (Elixir 1.18 minimum) and D-16
+  (agent-first output) recorded.
 
 ---
 
@@ -70,7 +71,7 @@ disagree, this file wins.
 | D-1 | The package is named Gamio, the namespace is `Gamio`, the command is `gamio`. | 2026-12-09 | The working name `archeo` / `Archeo` in `AUDIT.md` section 6 and question Q-1 |
 | D-2 | There is no MCP server. The command-line interface is the only interface, and acceptance criterion AC-7 is retired. | 2026-12-09 | `AUDIT.md` section 6.1 (`interface/mcp/`), section 6.3 ("MCP resources"), section 6.6 (AC-7) and question Q-5 |
 | D-3 | Git history is collected and analysed in v0.1, with the five signals of the `git-autopsy` skill. | 2026-12-09 | `AUDIT.md` section 6.2 (no history tables) and section 6.5 (no history analyses) |
-| D-4 | Supported Elixir is `~> 1.17`, and CI runs one row per minor from 1.17 to the newest stable release. | 2026-12-09 | `AUDIT.md` finding F-601 and question Q-3 ("the latest two minors"), and the pin `~> 1.20` currently in `mix.exs` |
+| D-4 | **Superseded by D-15.** Supported Elixir is `~> 1.17`, and CI runs one row per minor from 1.17 to the newest stable release. | 2026-12-09 | `AUDIT.md` finding F-601 and question Q-3 ("the latest two minors"), and the pin `~> 1.20` currently in `mix.exs` |
 | D-5 | JSON is encoded with the `jason` package, not with Elixir's built-in `JSON` module, which exists only from Elixir 1.18. | 2026-12-09 | `AUDIT.md` finding F-602 ("standard library only") |
 | D-6 | `describe` ships with the read-only commands (feature 003), not with the scaffold. | 2026-12-09 | `AUDIT.md` section 8, phase P0 |
 | D-7 | Mix tasks are not built in v0.1. The command line is the only interface. (D-10 superseded it; D-12 restores it.) | 2026-12-09 | `AUDIT.md` section 6.1 (`interface/mix_tasks/`) and the last row of its section 7 |
@@ -80,7 +81,9 @@ disagree, this file wins.
 | D-11 | `AUDIT.md` is removed from the repository. It was input for initialising the docs only. A feature that needs one of its requirements restates it in its own document. | 2026-12-10 | The "Specification source" line of this file |
 | D-12 | Gamio is a standalone Elixir CLI: the escript `gamio`, published on hex.pm and installed with `mix escript.install hex gamio`. It runs outside the analysed project, which never lists Gamio in its `mix.exs`. The escript ships exqlite's `priv` (`include_priv_for: [:exqlite]`) and, before the store is first opened, extracts exqlite to a versioned directory under `:filename.basedir(:user_cache, "gamio")` and points the code path there with `:code.replace_path/2`. A spike on 2026-12-10 proved it: loading the NIF from inside the escript fails (`errno=20`), and the extraction makes `select ?` with a bound value work. | 2026-12-10 | D-10 (Mix task as dev dependency); it restores design rule 8's "no dependency" intent and criterion AC-1 |
 | D-13 | The core is language-neutral. Facts enter the store only through a facts file (JSON Lines, versioned) written by a language extractor and described in `facts-format.md`. Elixir is the first and only language built in v0.1; another language is added as an external executable `gamio-extract-<language>` on `PATH`. Go is the second reference language: every schema change is checked against Elixir and Go, but no Go extractor is built in v0.1. The store's tables use neutral names (groups, units, symbols, edges); language-specific facts are data (kinds, `attributes`), never columns. | 2026-12-10 | The Elixir-named tables (`apps`, `modules`, `functions`, `app_edges`) and the collectors under `lib/gamio/collect/` that ran in Gamio's own VM |
-| D-14 | The Elixir extractor is plain Elixir source under `priv/extractors/elixir/`, embedded in Gamio at compile time. `collect` writes it to a temporary directory and runs it in the target with `mix run --no-start`, so the target's own Elixir compiles it and it sees the target's Mix project through public APIs. It uses no dependency and supports targets on Elixir `~> 1.17`. | 2026-12-10 | The tracer and Mix-API questions of features 002 and 004, which assumed Gamio's VM was the target's |
+| D-14 | The Elixir extractor is plain Elixir source under `priv/extractors/elixir/`, embedded in Gamio at compile time. `collect` writes it to a temporary directory and runs it in the target with `mix run --no-start`, so the target's own Elixir compiles it and it sees the target's Mix project through public APIs. It uses no dependency and supports targets on Elixir 1.18 or newer (D-15). | 2026-12-10 | The tracer and Mix-API questions of features 002 and 004, which assumed Gamio's VM was the target's |
+| D-15 | Supported Elixir is `~> 1.18`, for Gamio and for the targets the Elixir extractor runs in. CI runs one row per minor from 1.18 to the newest stable release (1.18.6, 1.19.7, 1.20.5). No function or option newer than Elixir 1.18 may be used. Gamio itself keeps Jason (D-5). The Elixir extractor encodes the facts file with Elixir's built-in `JSON` module, which every supported target now has; it stays dependency-free (D-14). `JSON.encode!/1` writes the same bytes for the same map, so facts files stay deterministic for one toolchain, and goldens are compared after decoding. | 2026-12-22 | D-4 (`~> 1.17` and the 1.17.3 CI row, removed from CI in commit `07b46ad`) |
+| D-16 | Output is written for agents first. (1) JSON is always the default; text (`md`, `table`) is printed only when the caller passes an explicit `--format`, and errors are always the JSON document. There is no terminal detection. (2) `gamio help`, `gamio --help` and `gamio <command> --help` list every command with its options, defined once in `Gamio.API.commands/0`. (3) Output is bounded: lists that can grow with the project carry a cap plus a `total` (or `*_total`) and a `truncated` flag. (4) Every string from outside Gamio (SQLite values, git output, extractor output) passes `String.replace_invalid/1` before it enters a result, so encoding never fails. (5) Error messages are never truncated: an extractor's captured output is kept whole. | 2026-12-22 | Section 6's "`json` (the default when stdout is not a terminal)", the 2000-character cut in `Gamio.Extract.Runner`, and `graph --format mermaid` (now the flag `--mermaid`) |
 
 ### 1.1 Monetization
 
@@ -94,7 +97,7 @@ disagree, this file wins.
 
 ## 2. Stack
 
-- Elixir, pinned with `elixir: "~> 1.17"` in `mix.exs` (decision D-4). Change
+- Elixir, pinned with `elixir: "~> 1.18"` in `mix.exs` (decision D-15). Change
   the pin and this line together or neither.
 - Toolchain used for this revision: Elixir 1.20.3 on Erlang/OTP 29, with Hex
   2.3.2. Version pinning exists only in `mix.exs`; the repository has no
@@ -114,8 +117,8 @@ disagree, this file wins.
 - JSON: the `jason` package, installed (decision D-5).
 - Authentication, background work, caching and file storage: none. No
   accounts, no jobs, no hosted storage, no network calls.
-- Testing: ExUnit through `mix test`. Today the suite has 6 tests in
-  `test/gamio/`, mirroring `lib/`, plus the golden file
+- Testing: ExUnit through `mix test`. Today the suite has 104 tests in
+  `test/gamio/` and `test/support/`, mirroring `lib/`, plus the golden file
   `test/golden/cli_unknown_command.json`.
 - Lint and formatting: `mix format` with `.formatter.exs`, working today.
   `mix credo --strict` is wired up by feature 000 with Credo's default
@@ -152,7 +155,7 @@ Which commands work today, and which feature wires up the rest:
 | `mix compile --warnings-as-errors` | Yes | Already present |
 | `mix format --check-formatted` | Yes, and the project is formatted | Already present |
 | `mix credo --strict` | Yes | Feature 000 |
-| `mix test` | Yes: 6 tests | Already present |
+| `mix test` | Yes: 104 tests (2026-12-22) | Already present |
 | `mix escript.build` | Yes: writes the `gamio` escript | Feature 000 |
 | `mix docs` | Yes | Feature 000 |
 
@@ -165,8 +168,7 @@ Notes on the commands:
 - `mix compile --warnings-as-errors --force` recompiles everything;
   `AGENTS.md` names it the preferred compile check.
 - `mix test test/gamio/api_test.exs:9` runs a single test by file and line.
-- Every command must pass on each CI row (Elixir 1.17.3, 1.18.6, 1.19.7 and
-  1.20.5), except the format check, which runs on the newest row only because
+- Every command must pass on each CI row (Elixir 1.18.6, 1.19.7 and 1.20.5), except the format check, which runs on the newest row only because
   the formatter's output is not guaranteed to be identical across versions.
 - Building the `exqlite` dependency needs `make` and a C compiler on the
   machine; hex.pm lists `make` as a build tool for exqlite 0.44.0.
@@ -265,7 +267,9 @@ Facts store (target; feature 001):
   language and name, symbols by unit, name, arity and kind.
 - Edge kinds are data, declared by each facts file. The Elixir extractor
   declares `remote_call`, `import`, `alias`, `require`, `struct`, `macro`
-  and `behaviour`; `ecto_assoc` comes with feature 005.
+  and `behaviour`; `ecto_assoc` comes with feature 005 and declares
+  `dependency: false`, so coupling analyses, report graphs and diff edge
+  counts leave it out unless asked for by name.
 - History tables are added by feature 006. Git history is language-neutral,
   so the core collects it itself, not an extractor.
 
@@ -279,10 +283,10 @@ Extractors (target; contract in `facts-format.md`):
   argument list, a working directory and a timeout, and returns the path of
   the facts file or a message with the captured output. File:
   `lib/gamio/extract/runner.ex` (feature 001).
-- `Gamio.Extract.Elixir` — the built-in Elixir extractor's launcher: writes
+- `Gamio.Extract.BuiltinElixir` — the built-in Elixir extractor's launcher: writes
   the embedded sources to a temporary directory and runs them with
   `mix run --no-start` in the target (decision D-14). File:
-  `lib/gamio/extract/elixir.ex` (feature 002).
+  `lib/gamio/extract/builtin_elixir.ex` (feature 002; not named `Elixir`, because an alias `Elixir` would shadow the root namespace).
 - `priv/extractors/elixir/` — the Elixir extractor itself, run inside the
   target, not inside Gamio: its source, BEAM and group phases (feature 002),
   its cross-reference phase with the compiler tracer (feature 004) and its
@@ -342,7 +346,7 @@ Later (no v0.1 feature builds these):
 | Ports | `lib/gamio/ports/` | Behaviour definitions only; no implementations |
 | Facts file reader | `lib/gamio/facts.ex`, `lib/gamio/facts/reader.ex` | `Gamio.Facts` is pure decoding and validation; `Gamio.Facts.Reader` is the only reader of facts files on disk |
 | Extractor launcher | `lib/gamio/extract.ex`, `lib/gamio/extract/` | Detects languages, runs extractors as external programs, returns a facts file path. The only core code that names a language |
-| Elixir extractor | `priv/extractors/elixir/` | Plain Elixir run inside the target by `mix run --no-start` (decision D-14). Dependency-free, public Mix APIs only, Elixir `~> 1.17`. Writes the facts file; never touches the store |
+| Elixir extractor | `priv/extractors/elixir/` | Plain Elixir run inside the target by `mix run --no-start` (decision D-14). Dependency-free, public Mix APIs only, Elixir `~> 1.18`. Writes the facts file; never touches the store |
 | SQLite store | `lib/gamio/store/sqlite/` | The only place that references `Exqlite`. The adapter, the migrations, the batch writer and the read-only reader live here |
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL and builds SQL with parameters from a structured query. No database access of its own |
 | Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs `git` with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git |
@@ -464,6 +468,14 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
     language means writing an extractor (and, if needed, analyses); it never
     adds a column for one language. A schema change is checked against Elixir
     and Go before it lands. Source: decision D-13.
+16. **Output is for agents first.** JSON is the default on every command;
+    text only with an explicit `--format`. Lists that grow with the project
+    are capped and report `total`/`truncated`; strings from outside pass
+    `String.replace_invalid/1`; error messages are never cut. Example:
+    `graph` answers at most 500 collapsed edges with `"total": 1840,
+    "truncated": true`, not 40,000 call sites. Reason: the main reader is an
+    agent with a bounded context that parses stdout as JSON. Source:
+    decision D-16.
 
 ### Elixir specifics that follow from the rules
 
@@ -478,9 +490,9 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
   inside the target, does.
 - `System.halt/1` is called only in the escript's `main/1`.
 - The Elixir extractor under `priv/extractors/elixir/` is compiled by the
-  target's Elixir, not by Gamio's: it must run on Elixir 1.17 to the newest
-  release, use no dependency (it carries its own JSON encoder, because the
-  built-in `JSON` module starts at Elixir 1.18), and stay inside
+  target's Elixir, not by Gamio's: it must run on Elixir 1.18 to the newest
+  release, use no dependency (it encodes with Elixir's built-in `JSON` module,
+  decision D-15), and stay inside
   `.formatter.exs`'s inputs. Feature 002 adds that path to the formatter and,
   if Credo needs it, a `.credo.exs`.
 - The extractor's own stdout (Mix's compile messages) is captured by
@@ -490,12 +502,13 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
   lines, `Gamio.Store.SQLite.Writer` encodes the JSON rows of
   `unit_attributes`, and the interface edge encodes the output document
   (decision D-9). No other module calls `Jason`. Do not use Elixir's
-  built-in `JSON` module: it does not exist on Elixir 1.17 (decision D-5).
+  built-in `JSON` module in Gamio's own code (decision D-5); only the
+  Elixir extractor, which runs in the target, uses it (decision D-15).
   Test code may decode with `Jason.decode!/1`, because golden outputs are
   compared after decoding (section 7).
 - Code must compile without warnings and pass `mix credo --strict` on Elixir
-  1.17.3, 1.18.6, 1.19.7 and 1.20.5. No function or option introduced after
-  Elixir 1.17 may be used (decision D-4).
+  1.18.6, 1.19.7 and 1.20.5. No function or option introduced after
+  Elixir 1.18 may be used (decision D-15).
 - Every module has a `@moduledoc`: real text for modules that agents or
   developers call, and `@moduledoc false` for internal ones. Every public
   function has `@doc` and `@spec`.
@@ -523,10 +536,24 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 ## 6. Interface conventions
 
 - **Default output:** one compact JSON document on stdout, written for
-  agents: `ok` plus `data` or `error` (decision D-9). `--format` selects
-  `json` (the default when stdout is not a terminal), `md` or `table` for
-  people. The one exception is `report`, which produces a Markdown document
-  by design. Source: `AUDIT.md` section 6.1 and finding F-501.
+  agents: `ok` plus `data` or `error` (decision D-9). JSON is always the
+  default, whether or not stdout is a terminal (decision D-16). A command
+  that offers text takes an explicit `--format md` or `--format table` and
+  then prints only that text; errors stay the JSON document with exit 1.
+  `report` answers JSON with the whole Markdown document in
+  `data.markdown`, and prints raw Markdown only with `--format md`.
+  Source: `AUDIT.md` section 6.1 and finding F-501, changed by D-16.
+- **Discovery:** `gamio help` (also `--help` on any command) lists every
+  command, its usage and its options, from `Gamio.API.commands/0`. Missing
+  and unknown command messages end with `Run gamio help to list the
+  commands.`; an unknown option or parameter message names the valid ones.
+- **Bounded output:** a list that grows with the project has a cap and
+  reports `total` (or `*_total`) and `truncated`; edges are collapsed to
+  unique `{from, to, kind}` with a `count`; a finding's `evidence` holds at
+  most 20 locations, with `metrics.evidence_total` (decision D-16).
+- **Encoding:** strings from outside Gamio pass `String.replace_invalid/1`
+  before they enter a result, so the document always encodes. Error
+  messages are never truncated.
 - **Component library:** not applicable, because there is no graphical
   interface. The command line builds its result map and encodes it with
   `Jason.encode!/1`; it never concatenates JSON text by hand. Text renderers
@@ -553,14 +580,15 @@ command is the only interface:
 | --- | --- | --- | --- |
 | `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` and `include_deps` arrive with feature 002 | A run summary and the result of each phase |
 | `ingest` | Store a facts file written by any extractor as a new run | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
+| `help` | List every command with its usage and options (also `--help` on any command) | none | Commands from `Gamio.API.commands/0` (feature 003) |
 | `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |
 | `describe` | The schema, the meaning of columns, the edge kinds declared by the run's facts files and the analyses for its languages | `topic` (optional) | A schema document |
 | `query` | Read-only SQL with `?` parameters | `sql`, `params`, `limit`, `run` | Rows, columns and a `truncated` flag |
 | `find` | A structured query without SQL | `entity`, `where`, `fields`, `order`, `limit` | Rows |
 | `module` | Everything known about one unit (an Elixir module, a Go package) | `name`, `depth` | A dossier |
-| `graph` | Part of the dependency graph | `scope`, `direction`, `depth`, `edge_kinds` | Nodes and edges, optionally as Mermaid |
-| `analyze` | Run one analysis from the catalog | `id`, `params` | Findings with evidence |
-| `report` | Compose analyses into a document | `profile` (overview, boundaries or risk), `scope` | A Markdown document |
+| `graph` | Part of the dependency graph | `scope`, `direction`, `depth`, `edge-kinds`, `limit`, `mermaid` (flag) | Nodes and collapsed edges with `total` and `truncated`; `--mermaid` adds a `mermaid` key |
+| `analyze` | Run one analysis from the catalog | `id`, `params`, `format` (json default; md or table on request) | Findings with evidence, `total` and `truncated` |
+| `report` | Compose analyses into a document | `profile` (overview, boundaries or risk), `scope`, `format` (json default; md on request) | JSON with the Markdown document in `data.markdown` |
 | `diff` | Compare two runs | `from`, `to` | Added and removed modules, new cycles, metric deltas |
 
 ---
@@ -604,7 +632,7 @@ command is the only interface:
   under `test/golden/`, compared after decoding, so that key order in the
   encoded text does not matter.
 - **Done means:** the seven commands in section 2 all exit with status 0
-  locally, and CI is green on its four rows.
+  locally, and CI is green on its three rows.
 
 Today's suite: 104 tests under `test/gamio/` and `test/support/`, plus the
 golden file `test/golden/cli_unknown_command.json`, compared after decoding;

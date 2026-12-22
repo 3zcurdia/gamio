@@ -64,6 +64,7 @@ Declares every edge kind the file uses, so `describe` can explain it. Key:
 | `name` | string | e.g. `remote_call`, `import` |
 | `compile_time` | boolean | whether a change to the target forces the source to recompile |
 | `meaning` | string | one sentence for people and agents |
+| `dependency` | boolean, optional | `false` for a kind that is not a code dependency (for example an Ecto association); absent means `true`. Coupling analyses, report graphs and diff edge counts use only dependency kinds unless a kind is asked for by name. Added 2026-12-22 for feature 005; optional, so `schema_version` stays 1. |
 
 ### `group`
 
@@ -158,7 +159,7 @@ records.
 - A record type the core does not know, or a field it does not know, is
   ignored and reported as a warning; this keeps newer extractors usable by
   older cores within one schema version.
-- Every field listed in section 2 is required; a field whose type allows
+- Every field listed in section 2 is required unless marked optional; a field whose type allows
   `null` may hold `null` but must be present.
 - A record that misses a required field, holds a field of the wrong type, or
   references a unit or group the file does not define, fails ingestion of the
@@ -208,8 +209,8 @@ How `gamio collect` finds and runs an extractor.
 - Runs inside the target with `mix run --no-start`, so it is compiled by the
   target's own Elixir and sees the target's Mix project. It uses only public
   APIs (`Mix.Project`, the public `--tracer` option of `mix compile`,
-  `:beam_lib`, `Code.fetch_docs/1`) and no dependency, which means it
-  carries its own small JSON encoder.
+  `:beam_lib`, `Code.fetch_docs/1`) and no dependency; it writes JSON with
+  Elixir's built-in `JSON` module (Elixir 1.18 or newer).
 - Parses source with `Code.string_to_quoted/2` and
   `static_atoms_encoder: fn token, _meta -> {:ok, token} end`, and turns the
   atoms that `:beam_lib` returns into strings before writing them.
@@ -223,7 +224,7 @@ How `gamio collect` finds and runs an extractor.
 | unit | module, protocol, impl | package |
 | symbol | `def`, `defp`, `defmacro`, `defmacrop` with arity | `func`, `method`, `type`; arity `null` |
 | edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour` | `import`, `call`, `implements`, `embeds` |
-| compile-time edges | `require`, `macro`, `struct`, `import` of macros | none (only `import`, at build time) |
+| compile-time edges | `require`, `macro`, `struct`, `behaviour`, `import` of macros (`alias` alone is not) | none (only `import`, at build time) |
 | natural sources | source AST, `.beam` chunks, compiler tracer | `golang.org/x/tools/go/packages` with types, `go/callgraph` |
 | attributes example | `behaviours`, `struct`, `exceptions` | `interfaces_implemented` |
 

@@ -1,8 +1,8 @@
 # Build: 003 — Read-only exploration commands
 
 **Product doc:** `.opencode/docs/features/003-read-only-exploration-commands.md`
-**Planned:** 2026-12-21 at commit 07b46ad
-**Steps:** 18
+**Planned:** 2026-12-21 at commit 07b46ad; revised 2026-12-22 (audit fixes)
+**Steps:** 22
 
 ---
 
@@ -28,13 +28,14 @@ Copy this section verbatim into every build doc.
 9. Stop and report, without guessing, when: an instruction is unclear; an
    instruction conflicts with the code you find; a file, function, column or
    route that the step expects does not exist; a step needs a file or a
-   dependency it does not list; a validation fails 3 times; a step asks for a
-   human check.
+   dependency it does not list; a test this doc writes out contradicts the
+   spec it tests; a validation fails 3 times; a step asks for a human check.
 10. A report gives: the step number, the instruction, what you found (file and
     line, or the command output), and the smallest change that would fix it.
     Then wait for the user.
 11. Function bodies are the only thing you design. Keep them short, readable
     top to bottom, and in the style of the files in §2.2.
+
 
 ## 2. Context
 
@@ -43,9 +44,10 @@ Copy this section verbatim into every build doc.
 Give an AI agent and its owner five read-only commands — `describe`, `query`,
 `find`, `module` and `graph` — that explore one collected run of a project's
 facts and answer in the standard JSON document without writing a byte to the
-store. Every command reads the newest run by default or an explicit `--run`
-id, refuses writes, and returns deterministic data, optionally with Mermaid
-text for `graph`.
+store, plus `gamio help`, which lists every command with its options. Every
+exploration command reads the newest run by default or an explicit `--run`
+id, refuses writes, bounds the size of its answer, and returns deterministic
+data, optionally with Mermaid text for `graph`.
 
 ### 2.2 Read before step 1
 
@@ -69,12 +71,18 @@ text for `graph`.
   `@adapters` list the five commands are added to.
 - `lib/gamio/interface/cli.ex` — argument splitting, string option keys,
   `CLI.run/1` returning `{json, 0 | 1}` and `CLI.encode/2`; golden tests call
-  `CLI.run/1`.
+  `CLI.run/1`. The CLI keeps an option name exactly as written after `--`:
+  `--edge-kinds` arrives as the key `"edge-kinds"` (with a hyphen), and a
+  name with `_` is rejected. Every option key in this build uses hyphens.
+- `lib/gamio/commands/options.ex` — `validate/3` and its unknown-option
+  message, which step 2 extends.
 - `lib/gamio/store/sqlite/writer.ex` — the attribute encoding contract that
   `Reader.module_info/4` reconstructs: `unit_attributes` rows carry
-  `value_type` in `string`, `integer`, `boolean`, `null`, `json`; scalar
-  lists use one row per item with `position`, and nested maps or lists are
-  one `json` row.
+  `value_type` in `string`, `integer`, `boolean`, `null`, `json`. After
+  step 1, a scalar list of two or more items is one row per item with
+  `position`; an empty list, a one-item list, a nested map or a list that
+  holds a map or list is one `json` row. So one row means one value and
+  several rows with the same key mean a list.
 - `lib/gamio/store/sqlite/schema.ex` — the fourteen tables and their exact
   column names, types and nullability that `Gamio.Query.Schema` describes
   and `Reader` queries.
@@ -91,7 +99,8 @@ text for `graph`.
   `bind/2` raises `ArgumentError` when the argument count does not match the
   placeholders, so `Reader.query/6` checks `bind_parameter_count/1` before
   binding; `bind/2` converts boolean atoms to the text `"true"`/`"false"`, so
-  booleans are converted to 1/0 before binding.
+  booleans are converted to 1/0 before binding. SQLite blobs come back as
+  binaries that may not be valid UTF-8.
 - `.opencode/docs/architecture.md` — sections 4 to 8, quoted in §2.4.
 - `.opencode/docs/facts-format.md` — the record fields of the new fixtures.
 - `.opencode/docs/features/003-read-only-exploration-commands.md` — the
@@ -103,13 +112,14 @@ text for `graph`.
 | --- | --- | --- |
 | Run one test file | `mix test test/gamio/query/guard_test.exs` | exit 0, all tests in the file pass |
 | Run all tests | `mix test` | exit 0, summary line reports `0 failures` |
-| Lint | `mix credo --strict` | exit 0, no violations |
+| Lint | `mix credo --strict` | exit 0, last line reads `found no issues.` |
 | Format check | `mix format --check-formatted` | exit 0 |
 | Typecheck or build | `mix compile --warnings-as-errors` | exit 0 |
 | Fetch dependencies | `mix deps.get` | exit 0 |
 | Build escript | `mix escript.build` | exit 0, `./gamio` exists |
 | Build docs | `mix docs` | exit 0 |
 | Coverage | `mix test --cover` | read the `Total` line; the exit status follows the 90% threshold rule in `architecture.md` §7 |
+| Full gate (last step of each PR) | `mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict` | exit 0, `0 failures`, Credo's last line reads `found no issues.` |
 
 ### 2.4 Conventions
 
@@ -120,8 +130,10 @@ text for `graph`.
 2. **Read-only by default.** Every command opens the store with
    `SQLite.open_readonly/1`; only `SELECT` or `WITH ... SELECT` text passes
    `Gamio.Query.Guard.check/1`; values are bound as statement parameters and
-   never interpolated into SQL. Temporary views in `Reader.query/6` live
-   only in the connection's temporary schema. Tell: the five "leaves the
+   never interpolated into SQL. The one exception is the integer run id in
+   the temporary views of `Reader.query/6`, because SQLite views cannot hold
+   parameters; `query/6` has an `is_integer(run_id)` guard. Temporary views
+   live only in the connection's temporary schema. Tell: the five "leaves the
    store unchanged" tests pass; `grep -rn "System.cmd\|Code.eval_string" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands` prints no lines.
 3. **A language-neutral core (rule 15).** No code outside `lib/gamio/extract/`
    and `priv/extractors/` knows a language's syntax, file names or tools;
@@ -135,10 +147,10 @@ text for `graph`.
    or `{:error, plain string}`; branch with `with`, `case` and pattern
    matching, never `try`/`rescue`. In the new modules under
    `lib/gamio/query/`, `lib/gamio/render/`, `lib/gamio/analysis/` and
-   `lib/gamio/commands/`, and in `Reader.module_info/4`, the only bang calls
-   are `Jason.decode!/1` for stored JSON attributes in the store reader and
-   `Map.fetch!/2` on graph data inside `Gamio.Render.Mermaid`; test files
-   may use bang functions. Tell: `mix credo --strict` and
+   `lib/gamio/commands/`, and in the new reader functions, the only bang
+   calls are `Jason.decode!/1` for stored JSON attributes in the store
+   reader and `Map.fetch!/2` on graph data inside `Gamio.Render.Mermaid`;
+   test files may use bang functions. Tell: `mix credo --strict` and
    `mix compile --warnings-as-errors` are clean, and
    `grep -rn "try do" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands lib/gamio/store` prints no lines.
 6. **Jason is called in these six production modules, and no others:**
@@ -147,7 +159,9 @@ text for `graph`.
    Test code may call `Jason.decode!/1`. Tell:
    `grep -rln "Jason" lib/gamio --include='*.ex' | sort` lists exactly those six files.
 7. **One JSON document, nothing on stdout (rule 4).** Commands and pure
-   modules write nothing to stdout; the CLI prints the one encoded map. Tell:
+   modules write nothing to stdout; the CLI prints the one encoded map. JSON
+   is always the default: there is no terminal detection, and no command in
+   this build prints text. Tell:
    `grep -rn "IO.puts\|IO.write" lib/gamio/commands lib/gamio/query lib/gamio/render lib/gamio/analysis` prints no lines.
 8. **Exqlite is referenced only inside `lib/gamio/store/sqlite/`.** The
    commands call `adapters[:store]`; `Gamio.Store.SQLite` implements every
@@ -167,21 +181,68 @@ text for `graph`.
     `use ExUnit.Case, async: true`; tests that create files or stores use
     `use ExUnit.Case` without `async: true` and remove temporary directories
     with `on_exit`.
-11. **Coverage and formatting.** After writing code in a step, run
-    `mix format` on the files listed in that step and no others. Coverage
-    (the `Total` line of `mix test --cover`) must not go below the baseline
-    recorded in Preconditions; read the `Total` line, not the exit status.
+11. **Coverage, formatting and Credo.** After writing code in a step, run
+    `mix format` on the files listed in that step and no others. Every
+    step's **Validate** ends with `mix credo --strict`, whose last line must
+    read `found no issues.` Coverage (the `Total` line of `mix test --cover`)
+    must not go below the baseline recorded in Preconditions; read the
+    `Total` line, not the exit status.
 12. **From 001's drifts.** Never write a `~s(...)` sigil around text that
     contains `)`; use `~s{...}` or a double-quoted string. Expected counts
     in a test are derived from the fixture written in the same step. Tests
     never assume `cat` or `git` lives in a particular directory. Do not
     compare `run_id` columns across runs. `Gamio.API` passes the adapters;
     each command computes its db path through `Gamio.Commands.Read`.
+13. **Elixir 1.18 is the minimum.** No function or option newer than
+    Elixir 1.18 may be used. `String.replace_invalid/1` (Elixir 1.16) is the
+    UTF-8 normaliser.
+14. **Every string from outside Gamio is valid UTF-8 before it enters a
+    result map.** The store reader passes every SQLite text or blob value,
+    and every result column name, through `String.replace_invalid/1`, which
+    replaces invalid bytes with U+FFFD. `Jason.encode!/1` in the CLI must
+    never raise on data. Tell: the reader test "query replaces invalid UTF-8
+    with U+FFFD" passes.
+15. **Bounded answers.** `query` and `find` page at 100 rows by default (at
+    most 1000). `graph` and `module` collapse edges to one entry per
+    `{language, from_unit, to_unit, kind}` with a `count`; `graph` returns at
+    most `--limit` collapsed edges (default 500, at most 5000) with `total`
+    and `truncated`; `module` returns at most 100 incoming and 100 outgoing
+    collapsed edges with `incoming_total` and `outgoing_total`. No string in
+    an answer is cut short.
 
-### 2.5 Message catalog
+### 2.5 Pull requests
+
+Each PR is at most about 300 net new lines of `lib/` code (tests excluded),
+and its last step's **Validate** runs the full gate from §2.3, so every PR is
+green on its own.
+
+- PR 1 — steps 1–4: the one-item-list fix in the store writer, unknown
+  options that name the valid ones, the read-only SQL guard and the static
+  schema metadata.
+- PR 2 — steps 5–10: `--params` decoding, the exploration fixtures, the empty
+  analysis catalog, the shared read plumbing, run resolution and the
+  `describe` command.
+- PR 3 — steps 11–12: run-scoped, paginated store queries and the `query`
+  command.
+- PR 4 — steps 13–14: structured find SQL and the `find` command.
+- PR 5 — steps 15–16: the module dossier and the `module` command.
+- PR 6 — steps 17–20: value-less command-line flags, the Mermaid renderer,
+  the graph read and the `graph` command.
+- PR 7 — steps 21–22: `gamio help` and the architecture update.
+
+### 2.6 Message catalog
 
 Every string below is the exact text; a step that uses one references its
 id. Messages with `(...)` in tests use `~s{...}`.
+
+Command line and API (`Gamio.Interface.CLI`, `Gamio.API`,
+`Gamio.Commands.Options`):
+- SC1 `Option --NAME takes no value.` (value-less flags `help` and `mermaid`)
+- SC2 `Missing command. Run gamio help to list the commands.`
+- SC3 `Unknown command: "COMMAND". Run gamio help to list the commands.`
+- SC4 `Unknown option --NAME for command "COMMAND". Valid options: OPTIONS.`
+  where `OPTIONS` is the command's allowed option names sorted and joined
+  by `", "`.
 
 Guard (`Gamio.Query.Guard`):
 - SG1 `The SQL statement is empty.`
@@ -210,7 +271,7 @@ Read helper (`Gamio.Commands.Read`):
 - SR3 `Option --cursor needs a non-negative integer.`
 - SR4 `Command "COMMAND" takes no arguments.`
 - SR5 `Command "COMMAND" takes one argument: DESCRIPTION.`
-- SR6 `Option --NAME needs a positive integer no larger than MAX.` (used for `--depth` with max 3 or 5)
+- SR6 `Option --NAME needs a positive integer no larger than MAX.` (used for `--limit` with max 1000 or 5000 and `--depth` with max 3 or 5)
 
 Store (`Gamio.Store.SQLite` and `Gamio.Store.SQLite.Reader`):
 - Existing S1 `No store at PATH. Run gamio collect first.`
@@ -223,10 +284,12 @@ Store (`Gamio.Store.SQLite` and `Gamio.Store.SQLite.Reader`):
 - SS4 `The query failed: REASON.`
 - SS5 `The query returns duplicate column name "NAME".`
 - SS6 `Run ID has no unit named "NAME".`
-- SS7 `Run ID has units named "NAME" in several languages: LANGS.`
+- SS7 `Run ID has units named "NAME" in several languages: LANGS. Pass --language to choose one.`
 - SS8 `Run ID has no group named "NAME".`
 - SS9 `Unknown edge kind "NAME" for run ID. Valid edge kinds: KINDS.`
 - SS10 `Unknown edge kind "NAME" for run ID. The run declares no edge kinds.`
+- SS11 `Run ID has no unit named "NAME" in language "LANG".`
+- SS12 `Run ID has no group named "NAME" in language "LANG".`
 
 Describe and Find and Graph:
 - SD1 `Unknown topic "TOPIC". Valid topics: tables, edge_kinds, analyses, or table:<one of edge_kinds, edges, group_edges, groups, meta, phase_counts, phase_results, run_sources, runs, source_toolchains, symbols, unit_attributes, units, unresolved>.`
@@ -234,8 +297,15 @@ Describe and Find and Graph:
 - SF2 uses SB1 for an unknown entity.
 - SGR1 `Invalid scope "SCOPE"; expected all, unit:NAME or group:NAME.`
 - SGR2 `Option --direction expects out, in or both.`
-- SGR3 `Option --format expects json or mermaid.`
 - SGR4 `Option --edge-kinds needs a comma-separated list of edge kinds.`
+
+Known limits, documented in `gamio help` and the product doc:
+- The command line reads any element that starts with `-` as an option, so
+  SQL that starts with a `--` comment cannot be passed to `query`; start the
+  SQL with `SELECT` or `WITH`. Any element equal to `--help` turns the
+  whole line into `gamio help`.
+- `query` pages wrap the caller's SQL; pages are stable only when the SQL
+  has an `ORDER BY` that gives every row a unique position.
 
 ## 3. Preconditions
 
@@ -246,13 +316,128 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 | Clean working tree | `git status --short` | empty output |
 | Feature 001 finished | `grep -n "^\*\*Status:\*\* done" .opencode/docs/features/001-facts-store-and-runs.md` | one line printing |
 | Feature 002 finished | `grep -n "^\*\*Status:\*\* done" .opencode/docs/features/002-source-beam-and-app-collectors.md` | one line printing |
-| Base is green | `mix test` | exit 0, `0 failures`; then `mix test --cover` and record the `Total` line for §2.4 rule 11 |
+| Elixir 1.18 minimum | `grep -n 'elixir: "~> 1.18"' mix.exs` | one line printing |
+| Collect options of feature 002 | `grep -c '"include-deps"' lib/gamio/commands/collect.ex` | a number of 1 or more (step 2's collect message lists `include-deps`) |
+| Base is green | `mix test && mix credo --strict` | exit 0, `0 failures`, `found no issues.`; then `mix test --cover` and record the `Total` line for §2.4 rule 11 |
 | Elixir and git present | `mix --version && git --version` | both exit 0 and print versions |
 | Store API is available | `grep -n "def columns" deps/exqlite/lib/exqlite/sqlite3.ex` | one line printing |
 
 ## 4. Steps
 
-### Step 1 — Read-only SQL guard
+### Step 1 — Store one-item lists as one JSON row
+
+**Covers:** AC8 (attributes keep their list shape)
+
+**Files:**
+- edit `lib/gamio/store/sqlite/writer.ex` — `encode_attribute/1`
+- edit `test/gamio/store/sqlite/writer_test.exs` — the expected `behaviours` row and one new test
+
+**Do:**
+1. Edit the tests first, exactly as below.
+2. In `test/gamio/store/sqlite/writer_test.exs`, in the test
+   `"write_run stores attribute scalars, lists and objects per the hybrid encoding"`,
+   replace the line
+   `["behaviours", 0, "string", "GenServer"],`
+   with
+   `["behaviours", 0, "json", ~s(["GenServer"])],`.
+3. Append this test before the final `end` of the module:
+
+```elixir
+  test "write_run stores a one-item list as one json row and longer scalar lists as positioned rows" do
+    db_path = fresh_db()
+
+    lines = [
+      ~s({"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.20.3","otp":"29"},"root":"/r","created_at":"2026-12-22T10:00:00Z"}),
+      ~s({"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":1}}),
+      ~s({"record":"group","name":"g","kind":"otp_app","path":".","external":false}),
+      ~s({"record":"unit","name":"M","kind":"module","group":"g","file":"lib/m.ex","line":1,"loc":1,"documented":false,"attributes":{"none":[],"one":["a"],"two":["a","b"]}})
+    ]
+
+    {:ok, parsed} = Gamio.Facts.parse(lines)
+    assert write(db_path, [parsed]) == {:ok, %{run_id: 1}}
+
+    assert rows(
+             db_path,
+             "SELECT key, position, value_type, value FROM unit_attributes WHERE unit_name = ? ORDER BY key, position",
+             ["M"]
+           ) == [
+             ["none", 0, "json", "[]"],
+             ["one", 0, "json", ~s(["a"])],
+             ["two", 0, "string", "a"],
+             ["two", 1, "string", "b"]
+           ]
+  end
+```
+
+4. In `lib/gamio/store/sqlite/writer.ex`, directly after the clause
+   `defp encode_attribute([]), do: [{0, "json", "[]"}]`, add this clause:
+
+```elixir
+  defp encode_attribute([_item] = list), do: json_row(list)
+```
+
+   Change nothing else. A one-item list is now one `json` row, so a reader
+   can tell `["GenServer"]` (one `json` row) from `"GenServer"` (one
+   `string` row).
+
+**Red check:** `mix test test/gamio/store/sqlite/writer_test.exs` after editing the tests and before editing the writer fails the two attribute tests with `["behaviours", 0, "string", "GenServer"]` and `["one", 0, "string", "a"]` in the left side of the comparison.
+**Validate:** `mix test test/gamio/store/sqlite/writer_test.exs && mix credo --strict`
+**Expect:** exit 0, `5 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** the new clause must come after the `[]` clause and before `encode_attribute(list) when is_list(list)`; a clause placed after that one never runs.
+
+### Step 2 — Unknown options name the valid options
+
+**Covers:** AC11
+
+**Files:**
+- edit `lib/gamio/commands/options.ex` — the private `o1/2` message and its call
+- edit `test/gamio/commands/options_test.exs` — the unknown-option assertion
+- edit `test/gamio/commands/runs_test.exs` — the unknown-option assertion
+- edit `test/gamio/commands/ingest_test.exs` — the unknown-option assertion
+- edit `test/gamio/commands/collect_test.exs` — the unknown-option assertion
+
+**Do:**
+1. Edit the tests first. Replace each expected message exactly:
+   - `test/gamio/commands/options_test.exs`:
+     `{:error, ~s(Unknown option --verbose for command "runs".)}` becomes
+     `{:error, ~s(Unknown option --verbose for command "runs". Valid options: db, limit.)}`
+   - `test/gamio/commands/runs_test.exs`: the same replacement.
+   - `test/gamio/commands/ingest_test.exs`:
+     `{:error, ~s(Unknown option --nope for command "ingest".)}` becomes
+     `{:error, ~s(Unknown option --nope for command "ingest". Valid options: db, root.)}`
+   - `test/gamio/commands/collect_test.exs`:
+     `{:error, ~s(Unknown option --nope for command "collect".)}` becomes
+     `{:error, ~s(Unknown option --nope for command "collect". Valid options: db, include-deps, language, phases, root.)}`
+2. In `lib/gamio/commands/options.ex`, change `validate/3` and `o1` so the
+   message is SC4. The whole module body after the `@moduledoc` becomes:
+
+```elixir
+  @doc """
+  Returns the options unchanged when every key is `cwd` or one of `allowed`,
+  or the first unknown option named with its command and the valid options.
+
+  Keys are strings: nothing here turns an option name into an atom.
+  """
+  @spec validate(map(), String.t(), [String.t()]) :: {:ok, map()} | {:error, String.t()}
+  def validate(opts, command, allowed) do
+    case Enum.sort(Map.keys(opts) -- ["cwd" | allowed]) do
+      [] -> {:ok, opts}
+      [name | _] -> {:error, o1(name, command, allowed)}
+    end
+  end
+
+  defp o1(name, command, allowed) do
+    valid = allowed |> Enum.sort() |> Enum.join(", ")
+    "Unknown option --#{name} for command \"#{command}\". Valid options: #{valid}."
+  end
+```
+
+**Red check:** `mix test test/gamio/commands/options_test.exs` after editing the tests and before editing the module fails with the old message on the left side.
+**Validate:** `mix test test/gamio/commands/options_test.exs test/gamio/commands/runs_test.exs test/gamio/commands/ingest_test.exs test/gamio/commands/collect_test.exs && mix credo --strict`
+**Expect:** exit 0, `0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** if the collect test lists other option names, feature 002 changed the collect options: stop and report the `Options.validate` line of `lib/gamio/commands/collect.ex`.
+
+### Step 3 — Read-only SQL guard
 
 **Covers:** AC1, AC11
 
@@ -262,40 +447,162 @@ Check these before step 1. If one fails, stop and report. Do not fix it.
 
 **Do:**
 1. Write the test file first, exactly as below.
-2. Create `lib/gamio/query/guard.ex` with `@moduledoc` and
-   `@spec check(String.t()) :: {:ok, String.t()} | {:error, String.t()}`.
-3. Implement `check/1` as a pure tokenizer and checker:
-  1. Scan the SQL from left to right byte by byte. Skip whitespace; skip
-     `--` to the end of the line; skip `/* ... */` blocks. If a block
-     comment, single-quoted string, double-quoted identifier, backtick
-     identifier or bracket identifier is not closed before the end of the
-     input, return SG3.
-  2. Emit a word token for a run of ASCII letters, digits, `_` or `$` that
-     starts with a letter or `_`, storing its uppercase text, start offset
-     and end offset. Emit a literal token for a quoted string or identifier
-     (handling doubled quotes inside single and double quotes) and skip its
-     content. Emit symbol tokens for `(`, `)`, `,` and `;` with their
-     offsets. Skip every other character.
-  3. If no token was emitted, return SG1.
-  4. If a `;` token appears anywhere except as the last token, return SG2.
-     If the last token is `;`, drop it; if no tokens remain, return SG1.
-  5. Build the returned SQL as `String.trim/1` of the slice from the first
-     remaining token's start offset to the last remaining token's end
-     offset. Comments before the first token and after the last token are
-     dropped; comments between tokens stay.
-  6. The first remaining token must be the word `SELECT` or `WITH`; any
-     other token returns SG3.
-  7. For `SELECT`, return `{:ok, normalized}`.
-  8. For `WITH`, check that the CTE list is followed by `SELECT`: skip an
-     optional word `RECURSIVE`; repeat for one or more CTEs: read a name
-     token (word or literal), skip a balanced `(...)` column list when the
-     next token is `(`, require the word `AS`, skip an optional `NOT` that
-     must be followed by the word `MATERIALIZED` or an optional word
-     `MATERIALIZED`, require `(` and skip tokens to its matching `)` counting
-     nested parentheses; if the next token is `,`, advance and repeat the
-     next CTE; otherwise the next token must be the word `SELECT`. Any
-     other shape returns SG3. Return `{:ok, normalized}` when the main verb
-     is `SELECT`.
+2. Create `lib/gamio/query/guard.ex` with exactly this code. It is
+   security-critical: do not change it. Every character that is not
+   whitespace or inside a comment becomes a token, so the returned SQL ends
+   at the last real character (numbers, `*`, `?` and operators included).
+
+```elixir
+defmodule Gamio.Query.Guard do
+  @moduledoc """
+  The read-only check for `query`: a pure tokenizer that accepts exactly one
+  `SELECT` statement, or one `WITH` statement whose main verb is `SELECT`.
+
+  Comments and quoted text are skipped, so a keyword inside them never
+  counts. The store connection is opened read-only as a second defense.
+  """
+
+  @empty "The SQL statement is empty."
+  @several "Only one SQL statement is allowed."
+  @not_read_only "The SQL statement is not read-only; only SELECT and WITH queries are allowed."
+  @space [?\s, ?\t, ?\n, ?\r, ?\f]
+
+  @doc """
+  Checks one SQL statement and returns it without the comments and
+  whitespace around it and without its optional trailing semicolon.
+  """
+  @spec check(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def check(sql) when is_binary(sql) do
+    with {:ok, tokens} <- tokenize(sql, 0, []),
+         {:ok, body} <- single_statement(tokens),
+         :ok <- read_only(body) do
+      {:ok, slice(sql, body)}
+    end
+  end
+
+  defp tokenize(sql, pos, acc) when pos >= byte_size(sql), do: {:ok, Enum.reverse(acc)}
+  defp tokenize(sql, pos, acc), do: token(sql, pos, rest_of(sql, pos), acc)
+
+  defp rest_of(sql, pos), do: binary_part(sql, pos, byte_size(sql) - pos)
+
+  defp token(sql, pos, <<c, _::binary>>, acc) when c in @space, do: tokenize(sql, pos + 1, acc)
+
+  defp token(sql, pos, <<"--", rest::binary>>, acc) do
+    case :binary.match(rest, "\n") do
+      {at, 1} -> tokenize(sql, pos + 2 + at + 1, acc)
+      :nomatch -> {:ok, Enum.reverse(acc)}
+    end
+  end
+
+  defp token(sql, pos, <<"/*", rest::binary>>, acc) do
+    case :binary.match(rest, "*/") do
+      {at, 2} -> tokenize(sql, pos + 2 + at + 2, acc)
+      :nomatch -> {:error, @not_read_only}
+    end
+  end
+
+  defp token(sql, pos, <<q, _::binary>>, acc) when q in [?', ?", ?`] do
+    quoted(sql, pos, pos + 1, q, acc)
+  end
+
+  defp token(sql, pos, <<?[, rest::binary>>, acc) do
+    case :binary.match(rest, "]") do
+      {at, 1} -> tokenize(sql, pos + at + 2, [{:literal, nil, pos, pos + at + 2} | acc])
+      :nomatch -> {:error, @not_read_only}
+    end
+  end
+
+  defp token(sql, pos, <<c, _::binary>>, acc) when c in [?(, ?), ?,, ?;] do
+    tokenize(sql, pos + 1, [{:symbol, <<c>>, pos, pos + 1} | acc])
+  end
+
+  defp token(sql, pos, <<c, _::binary>> = rest, acc)
+       when c in ?a..?z or c in ?A..?Z or c == ?_ do
+    size = word_size(rest, 0)
+    word = sql |> binary_part(pos, size) |> String.upcase()
+    tokenize(sql, pos + size, [{:word, word, pos, pos + size} | acc])
+  end
+
+  defp token(sql, pos, _rest, acc) do
+    tokenize(sql, pos + 1, [{:other, nil, pos, pos + 1} | acc])
+  end
+
+  defp quoted(sql, start, pos, q, acc) do
+    case rest_of(sql, pos) do
+      <<^q, ^q, _::binary>> -> quoted(sql, start, pos + 2, q, acc)
+      <<^q, _::binary>> -> tokenize(sql, pos + 1, [{:literal, nil, start, pos + 1} | acc])
+      <<_, _::binary>> -> quoted(sql, start, pos + 1, q, acc)
+      <<>> -> {:error, @not_read_only}
+    end
+  end
+
+  defp word_size(<<c, rest::binary>>, size)
+       when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?_ or c == ?$,
+       do: word_size(rest, size + 1)
+
+  defp word_size(_rest, size), do: size
+
+  defp single_statement(tokens) do
+    body = drop_final_semicolon(tokens)
+
+    cond do
+      body == [] -> {:error, @empty}
+      Enum.any?(body, &semicolon?/1) -> {:error, @several}
+      true -> {:ok, body}
+    end
+  end
+
+  defp drop_final_semicolon(tokens) do
+    case List.last(tokens) do
+      {:symbol, ";", _, _} -> Enum.drop(tokens, -1)
+      _other -> tokens
+    end
+  end
+
+  defp semicolon?({:symbol, ";", _, _}), do: true
+  defp semicolon?(_token), do: false
+
+  defp read_only([{:word, "SELECT", _, _} | _rest]), do: :ok
+  defp read_only([{:word, "WITH", _, _} | rest]), do: rest |> skip_word("RECURSIVE") |> ctes()
+  defp read_only(_tokens), do: {:error, @not_read_only}
+
+  defp ctes([{type, _, _, _} | rest]) when type in [:word, :literal] do
+    with {:ok, rest} <- optional_group(rest),
+         [{:word, "AS", _, _} | rest] <- rest,
+         rest = rest |> skip_word("NOT") |> skip_word("MATERIALIZED"),
+         [{:symbol, "(", _, _} | rest] <- rest,
+         {:ok, rest} <- close(rest, 1) do
+      after_cte(rest)
+    else
+      _other -> {:error, @not_read_only}
+    end
+  end
+
+  defp ctes(_tokens), do: {:error, @not_read_only}
+
+  defp after_cte([{:symbol, ",", _, _} | rest]), do: ctes(rest)
+  defp after_cte([{:word, "SELECT", _, _} | _rest]), do: :ok
+  defp after_cte(_tokens), do: {:error, @not_read_only}
+
+  defp optional_group([{:symbol, "(", _, _} | rest]), do: close(rest, 1)
+  defp optional_group(tokens), do: {:ok, tokens}
+
+  defp close(tokens, 0), do: {:ok, tokens}
+  defp close([], _depth), do: :error
+  defp close([{:symbol, "(", _, _} | rest], depth), do: close(rest, depth + 1)
+  defp close([{:symbol, ")", _, _} | rest], depth), do: close(rest, depth - 1)
+  defp close([_token | rest], depth), do: close(rest, depth)
+
+  defp skip_word([{:word, word, _, _} | rest], word), do: rest
+  defp skip_word(tokens, _word), do: tokens
+
+  defp slice(sql, body) do
+    {_, _, first, _} = hd(body)
+    {_, _, _, last} = List.last(body)
+    binary_part(sql, first, last - first)
+  end
+end
+```
 
 3. Write the tests:
 
@@ -324,12 +631,24 @@ defmodule Gamio.Query.GuardTest do
              {:ok, "WITH x AS MATERIALIZED (SELECT 1), y AS (SELECT 2) SELECT * FROM y"}
   end
 
+  test "keeps numbers, operators and placeholders at the end of the SQL" do
+    assert Guard.check("SELECT * FROM units WHERE loc > 10;") ==
+             {:ok, "SELECT * FROM units WHERE loc > 10"}
+
+    assert Guard.check("SELECT name FROM units WHERE name = ?") ==
+             {:ok, "SELECT name FROM units WHERE name = ?"}
+
+    assert Guard.check("SELECT 1 -- ; DROP TABLE units") == {:ok, "SELECT 1"}
+    assert Guard.check("/* DELETE */ SELECT 2 /* tail */") == {:ok, "SELECT 2"}
+  end
+
   test "rejects statements that are not read-only naming read-only in the message" do
     for sql <- [
           "DELETE FROM units",
           "UPDATE units SET loc = 0",
           "INSERT INTO units (name) VALUES ('x')",
           "PRAGMA table_info(units)",
+          "ATTACH DATABASE 'x.db' AS x",
           "WITH x AS (SELECT 1) DELETE FROM units",
           "WITH x AS (SELECT 1) INSERT INTO units SELECT * FROM x"
         ] do
@@ -337,8 +656,19 @@ defmodule Gamio.Query.GuardTest do
     end
   end
 
+  test "rejects unterminated quotes and comments as not read-only" do
+    for sql <- ["SELECT 'x", ~s{SELECT "x}, "SELECT [x", "SELECT 1 /* open"] do
+      assert Guard.check(sql) == {:error, @not_read_only}
+    end
+  end
+
   test "rejects more than one statement" do
-    for sql <- ["SELECT 1; SELECT 2", "SELECT 1; DROP TABLE units", "SELECT 1;;"] do
+    for sql <- [
+          "SELECT 1; SELECT 2",
+          "SELECT 1; DROP TABLE units",
+          "SELECT 1;;",
+          "WITH x AS (SELECT 1) SELECT 1; DELETE FROM units"
+        ] do
       assert Guard.check(sql) == {:error, "Only one SQL statement is allowed."}
     end
   end
@@ -352,11 +682,11 @@ end
 ```
 
 **Red check:** `mix test test/gamio/query/guard_test.exs` after writing the test and before writing the code fails with `module Gamio.Query.Guard is not available`.
-**Validate:** `mix test test/gamio/query/guard_test.exs`
-**Expect:** exit 0, `4 tests, 0 failures`.
-**If it fails:** re-read items 3.1–3.8; a normalized SQL that keeps a leading comment means the slice started at offset 0 instead of the first token's start.
+**Validate:** `mix test test/gamio/query/guard_test.exs && mix credo --strict`
+**Expect:** exit 0, `6 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** compare the module character by character with the code above; the clause order of `token/4` matters (whitespace, `--`, `/*`, quotes, `[`, symbols, words, everything else).
 
-### Step 2 — Static schema and entity metadata
+### Step 4 — Static schema and entity metadata
 
 **Covers:** AC3, AC4, AC10, AC11
 
@@ -495,7 +825,7 @@ Table data:
 Entity data:
 
 - `units`: fields `["language", "name", "kind", "group_name", "file", "line", "loc", "documented"]`; default order `[{"language", "asc"}, {"name", "asc"}]`; boolean fields `["documented"]`.
-- `symbols`: fields `["language", "unit_name", "name", "arity", "kind", "public", "file", "line_start", "line_end", "loc", "complexity", "documented", "specced"]`; default order `[{"language", "asc"}, {"unit_name", "asc"}, {"name", "asc"}, {"arity", "asc"}, {"kind", "asc"}]`; boolean fields `["public", "documented"]`.
+- `symbols`: fields `["language", "unit_name", "name", "arity", "kind", "public", "file", "line_start", "line_end", "loc", "complexity", "documented", "specced"]`; default order `[{"language", "asc"}, {"unit_name", "asc"}, {"name", "asc"}, {"arity", "asc"}, {"kind", "asc"}]`; boolean fields `["public", "documented", "specced"]` (`specced` may also be null, which stays null).
 - `edges`: fields `["language", "kind", "from_unit", "from_symbol_name", "from_symbol_arity", "to_unit", "to_symbol_name", "to_symbol_arity", "file", "line"]`; default order `[{"language", "asc"}, {"from_unit", "asc"}, {"to_unit", "asc"}, {"kind", "asc"}, {"file", "asc"}, {"line", "asc"}]`; boolean fields `[]`.
 - `groups`: fields `["language", "name", "kind", "path", "external"]`; default order `[{"language", "asc"}, {"name", "asc"}]`; boolean fields `["external"]`.
 
@@ -581,6 +911,7 @@ defmodule Gamio.Query.SchemaTest do
   test "boolean_field?/2 is true only for declared boolean fields" do
     assert Schema.boolean_field?("units", "documented")
     assert Schema.boolean_field?("groups", "external")
+    assert Schema.boolean_field?("symbols", "specced")
     refute Schema.boolean_field?("units", "name")
     refute Schema.boolean_field?("nope", "documented")
   end
@@ -588,11 +919,11 @@ end
 ```
 
 **Red check:** `mix test test/gamio/query/schema_test.exs` after writing the test and before writing the module fails with `module Gamio.Query.Schema is not available`.
-**Validate:** `mix test test/gamio/query/schema_test.exs`
-**Expect:** exit 0, `5 tests, 0 failures`.
+**Validate:** `mix test test/gamio/query/schema_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** exit 0; the schema test file reports `5 tests, 0 failures`; the full suite reports `0 failures`; Credo's last line reads `found no issues.`
 **If it fails:** count the tables and columns against `lib/gamio/store/sqlite/schema.ex`; a missing table name or a column whose nullable flag disagrees with the DDL makes the metadata or fixture wrong.
 
-### Step 3 — Parameter JSON decoding
+### Step 5 — Parameter JSON decoding
 
 **Covers:** AC2, AC11
 
@@ -641,300 +972,18 @@ end
 ```
 
 **Red check:** `mix test test/gamio/query/params_test.exs` after writing the test and before writing the module fails with `module Gamio.Query.Params is not available`.
-**Validate:** `mix test test/gamio/query/params_test.exs`
-**Expect:** exit 0, `4 tests, 0 failures`.
+**Validate:** `mix test test/gamio/query/params_test.exs && mix credo --strict`
+**Expect:** exit 0, `4 tests, 0 failures`; Credo's last line reads `found no issues.`
 **If it fails:** use `Jason.decode/1`, not `Jason.decode!/1`; a raised `Jason.DecodeError` means the non-bang function was not used.
 
-### Step 4 — Structured find SQL and pagination wrapper
-
-**Covers:** AC5, AC10, AC11
-
-**Files:**
-- create `lib/gamio/query/builder.ex`
-- create `test/gamio/query/builder_test.exs`
-
-**Do:**
-1. Write the test file first, exactly as below.
-2. Create `lib/gamio/query/builder.ex` with `@moduledoc` and these public signatures:
-   - `@spec paginate(String.t()) :: %{count_sql: String.t(), page_sql: String.t()}`
-     returns `%{count_sql: "SELECT COUNT(*) FROM (" <> sql <> ")", page_sql: "SELECT * FROM (" <> sql <> ") LIMIT ? OFFSET ?"}`.
-   - `@spec find(String.t(), map()) :: {:ok, %{sql: String.t(), params: [term()], fields: [String.t()]}} | {:error, String.t()}`
-     takes the entity name and the command options map with optional string
-     keys `"where"`, `"fields"` and `"order"`.
-3. Implement `find/2` with these numbered rules:
-  1. `Schema.entity(entity)` must return a map; otherwise return the
-     `{:error, SB1}` with `"ENTITY"` replaced by the entity argument.
-  2. **Fields.** When `opts["fields"]` is absent, use the entity's fields in
-     order. Otherwise `Jason.decode/1` the string: a non-empty list of binary
-     strings is required, otherwise return SB2. Reject a name that appears
-     twice (SB3, naming the first duplicate in list order). Reject a name that
-     is not in the entity's fields (SB4, naming the field and entity).
-  3. **Where.** When `opts["where"]` is absent, use no conditions. Otherwise
-     `Jason.decode/1` the string: a map is required, otherwise return SB5.
-     Sort the map entries by field name. For each field not in the entity's
-     fields return SB4. Each value is either:
-     - `nil`: clause `"FIELD" IS NULL`, no parameter;
-     - a binary, integer, float or boolean: clause `"FIELD" = ?`, with the
-       value converted by rule 4;
-     - a map: an empty map returns SB6; sort its operator entries by
-       operator name. Each operator must be one of `eq`, `ne`, `lt`, `lte`,
-       `gt`, `gte`, `like`, `in`; any other returns SB7 naming the operator.
-       Build: `eq` with nil is `"FIELD" IS NULL`, else `"FIELD" = ?`;
-       `ne` with nil is `"FIELD" IS NOT NULL`, else `"FIELD" != ?`;
-       `lt`/`lte`/`gt`/`gte` require a non-nil binary, number or boolean and
-       produce `"FIELD" < ?` / `<=` / `>` / `>=`; `like` requires a binary
-       (otherwise SB8) and produces `"FIELD" LIKE ?`; `in` requires a
-       non-empty list (otherwise SB9) whose elements are binaries, numbers or
-       booleans (a `nil`, list or map element returns SB6) and produces
-       `"FIELD" IN (?, ?, ...)`; any other operator value returns SB6.
-     - a list returns SB6.
-     Join clauses from one field and from different fields with `" AND "` in
-     the sorted field order and sorted operator order; append each bound
-     value to the params list in the same order.
-  4. **Boolean conversion.** When the field is a boolean field of the entity
-     (`Schema.boolean_field?/2`), convert true to `1` and false to `0`; for
-     any field convert a JSON boolean value to `1` or `0`; integers, floats,
-     binaries and nil stay as they are.
-  5. **Order.** When `opts["order"]` is absent, use the entity's default
-     order. Otherwise `Jason.decode/1` the string: a non-empty list of binary
-     strings is required, otherwise return SB10. For each entry, split it on
-     whitespace (`String.split(String.trim(entry))`): one part is the field
-     with direction `"asc"`; two parts are field and direction. Any other
-     count or an empty field returns SB10. Direction is downcased and must be
-     `"asc"` or `"desc"`, otherwise return SB11 naming the original direction
-     and the field. A field not in the entity's fields returns SB4. Keep the
-     list order.
-  6. Build the SQL as
-     `"SELECT " <> Enum.map_join(fields, ", ", &quoted/1) <> " FROM " <> quoted(entity)`
-     plus, when conditions are non-empty, `" WHERE " <> Enum.join(clauses, " AND ")`,
-     plus `" ORDER BY " <> Enum.map_join(order, ", ", fn {field, dir} -> quoted(field) <> " " <> String.upcase(dir) end)`.
-     `quoted(name)` is `~s("#{name}")`; names come only from the schema
-     metadata validated above.
-  7. Return `{:ok, %{sql: sql, params: params, fields: fields}}`.
-4. Write the tests:
-
-```elixir
-defmodule Gamio.Query.BuilderTest do
-  use ExUnit.Case, async: true
-
-  alias Gamio.Query.Builder
-
-  test "paginate/1 wraps a SELECT for counting and paging" do
-    assert Builder.paginate("SELECT 1") == %{
-             count_sql: "SELECT COUNT(*) FROM (SELECT 1)",
-             page_sql: "SELECT * FROM (SELECT 1) LIMIT ? OFFSET ?"
-           }
-  end
-
-  test "find/2 with no filters selects default fields in the default order" do
-    assert {:ok, result} = Builder.find("units", %{})
-
-    assert result.fields ==
-             ["language", "name", "kind", "group_name", "file", "line", "loc", "documented"]
-
-    assert result.params == []
-    assert result.sql =~ ~s{SELECT "language", "name", "kind", "group_name", "file", "line", "loc", "documented" FROM "units"}
-    assert result.sql =~ ~s{ORDER BY "language" ASC, "name" ASC}
-  end
-
-  test "find/2 builds equality, operator and in filters with bound parameters" do
-    where = ~s({"documented":true,"loc":{"gte":10,"lt":30},"name":{"in":["A","B"]},"file":null})
-    fields = ~s(["name","loc"])
-    order = ~s(["loc desc","name"])
-
-    assert {:ok, result} =
-             Builder.find("units", %{"where" => where, "fields" => fields, "order" => order})
-
-    assert result.fields == ["name", "loc"]
-    assert result.params == [1, 10, 30, "A", "B"]
-
-    assert result.sql ==
-             ~s{SELECT "name", "loc" FROM "units" WHERE "documented" = ? AND "file" IS NULL AND "loc" >= ? AND "loc" < ? AND "name" IN (?, ?) ORDER BY "loc" DESC, "name" ASC}
-  end
-
-  test "find/2 rejects malformed fields, unknown fields and duplicates" do
-    assert Builder.find("units", %{"fields" => "not json"}) ==
-             {:error, "Option --fields needs a JSON array of field names."}
-
-    assert Builder.find("units", %{"fields" => "[]"}) ==
-             {:error, "Option --fields needs a JSON array of field names."}
-
-    assert Builder.find("units", %{"fields" => ~s(["name","nope"])}) ==
-             {:error, ~s{Unknown field "nope" for entity "units".}}
-
-    assert Builder.find("units", %{"fields" => ~s(["name","name"])}) ==
-             {:error, ~s{Option --fields lists field "name" more than once.}}
-  end
-
-  test "find/2 rejects malformed where, unknown operators and bad operator values" do
-    assert Builder.find("units", %{"where" => "[]"}) ==
-             {:error, "Option --where needs a JSON object of field conditions."}
-
-    assert Builder.find("units", %{"where" => ~s({"loc":[1]})}) ==
-             {:error, ~s{Invalid value for field "loc" in --where.}}
-
-    assert Builder.find("units", %{"where" => ~s({"loc":{"between":1}})}) ==
-             {:error,
-              "Unknown operator \"between\" in --where; allowed: eq, ne, lt, lte, gt, gte, like, in."}
-
-    assert Builder.find("units", %{"where" => ~s({"name":{"like":1}})}) ==
-             {:error, ~s{Operator "like" in --where needs a string value.}}
-
-    assert Builder.find("units", %{"where" => ~s({"name":{"in":[]}})}) ==
-             {:error, ~s{Operator "in" in --where needs a non-empty array of values.}}
-
-    assert Builder.find("units", %{"where" => ~s({"name":{"in":[null]}})}) ==
-             {:error, ~s{Invalid value for field "name" in --where.}}
-
-    assert Builder.find("units", %{"where" => ~s({"nope":1})}) ==
-             {:error, ~s{Unknown field "nope" for entity "units".}}
-  end
-
-  test "find/2 rejects malformed order and bad directions" do
-    assert Builder.find("units", %{"order" => "name"}) ==
-             {:error, ~s{Option --order needs a JSON array like ["field", "field desc"].}}
-
-    assert Builder.find("units", %{"order" => "[]"}) ==
-             {:error, ~s{Option --order needs a JSON array like ["field", "field desc"].}}
-
-    assert Builder.find("units", %{"order" => ~s(["loc sideways"])}) ==
-             {:error, ~s{Invalid order direction "sideways" for field "loc"; use asc or desc.}}
-
-    assert Builder.find("units", %{"order" => ~s(["nope"])}) ==
-             {:error, ~s{Unknown field "nope" for entity "units".}}
-  end
-
-  test "find/2 rejects an unknown entity naming the valid entities" do
-    assert Builder.find("tables", %{}) ==
-             {:error, "Unknown entity \"tables\". Valid entities: edges, groups, symbols, units."}
-  end
-end
-```
-
-**Red check:** `mix test test/gamio/query/builder_test.exs` after writing the test and before writing the module fails with `module Gamio.Query.Builder is not available`.
-**Validate:** `mix test test/gamio/query/builder_test.exs`
-**Expect:** exit 0, `7 tests, 0 failures`.
-**If it fails:** check that where fields and operators are sorted before joining (the expected SQL in test 3 orders `loc` operators `gte` before `lt`), and that boolean conversion happens before appending to params.
-
-### Step 5 — Mermaid renderer
-
-**Covers:** AC9
-
-**Files:**
-- create `lib/gamio/render/mermaid.ex`
-- create `test/gamio/render/mermaid_test.exs`
-
-**Do:**
-1. Write the test file first, exactly as below.
-2. Create `lib/gamio/render/mermaid.ex` with `@moduledoc` and
-   `@spec graph(map()) :: String.t()`. Implement `graph/1`:
-   - sort nodes by `{node["language"], node["name"]}`, assign ids `n0`, `n1`,
-     ... in that order, and keep a map from `{language, name}` to id;
-   - node lines are `  ID["LABEL"]` with `"` in the label replaced by `'`;
-   - sort edges by `{language, from_unit, to_unit, kind, file, line || 0}`;
-   - edge lines are `  FROID -->|KIND| TOID`, looking up ids by the edge's
-     language and unit names with `Map.fetch!/2`; replace `"` in the kind
-     with `'`;
-   - return `["flowchart LR" | node_lines ++ edge_lines] |> Enum.join("\n")`.
-3. Write the tests:
-
-```elixir
-defmodule Gamio.Render.MermaidTest do
-  use ExUnit.Case, async: true
-
-  alias Gamio.Render.Mermaid
-
-  test "graph/1 renders sorted nodes and edges as Mermaid text" do
-    data = %{
-      "nodes" => [
-        %{"language" => "elixir", "name" => "Shop.Billing"},
-        %{"language" => "elixir", "name" => "Shop.Accounts"}
-      ],
-      "edges" => [
-        %{
-          "language" => "elixir",
-          "kind" => "import",
-          "from_unit" => "Shop.Billing",
-          "to_unit" => "Shop.Accounts",
-          "file" => "lib/shop/billing.ex",
-          "line" => 1
-        },
-        %{
-          "language" => "elixir",
-          "kind" => "remote_call",
-          "from_unit" => "Shop.Accounts",
-          "to_unit" => "Shop.Billing",
-          "file" => "lib/shop/accounts.ex",
-          "line" => 7
-        }
-      ]
-    }
-
-    assert Mermaid.graph(data) ==
-             "flowchart LR\n  n0[\"Shop.Accounts\"]\n  n1[\"Shop.Billing\"]\n  n0 -->|remote_call| n1\n  n1 -->|import| n0"
-  end
-
-  test "graph/1 returns just the header for an empty graph" do
-    assert Mermaid.graph(%{"nodes" => [], "edges" => []}) == "flowchart LR"
-  end
-
-  test "graph/1 escapes double quotes in labels" do
-    data = %{
-      "nodes" => [%{"language" => "elixir", "name" => ~s{A"B}}],
-      "edges" => []
-    }
-
-    assert Mermaid.graph(data) == "flowchart LR\n  n0[\"A'B\"]"
-  end
-end
-```
-
-**Red check:** `mix test test/gamio/render/mermaid_test.exs` after writing the test and before writing the module fails with `module Gamio.Render.Mermaid is not available`.
-**Validate:** `mix test test/gamio/render/mermaid_test.exs`
-**Expect:** exit 0, `3 tests, 0 failures`.
-**If it fails:** node ids start at `n0`; the header line has no indentation and node and edge lines start with two spaces.
-
-### Step 6 — Empty analysis catalog
-
-**Covers:** AC3
-
-**Files:**
-- create `lib/gamio/analysis/catalog.ex`
-- create `test/gamio/analysis/catalog_test.exs`
-
-**Do:**
-1. Write the test file first, exactly as below.
-2. Create `lib/gamio/analysis/catalog.ex` with `@moduledoc` explaining that
-   feature 004 populates the catalog and until then every run has no
-   analyses, and
-   `@spec list([String.t()]) :: [map()]` returning `[]` for any input list.
-3. Write the tests:
-
-```elixir
-defmodule Gamio.Analysis.CatalogTest do
-  use ExUnit.Case, async: true
-
-  alias Gamio.Analysis.Catalog
-
-  test "list/1 returns an empty list until feature 004 adds analyses" do
-    assert Catalog.list(["elixir"]) == []
-    assert Catalog.list([]) == []
-  end
-end
-```
-
-**Red check:** `mix test test/gamio/analysis/catalog_test.exs` after writing the test and before writing the module fails with `module Gamio.Analysis.Catalog is not available`.
-**Validate:** `mix test test/gamio/analysis/catalog_test.exs`
-**Expect:** exit 0, `1 test, 0 failures`.
-**If it fails:** the function head must accept any list; a clause matching only `["elixir"]` fails the second assertion.
-
-### Step 7 — Exploration fixtures and test helper
+### Step 6 — Exploration fixtures and test helper
 
 **Covers:** setup
 
 **Files:**
 - create `test/fixtures/facts/exploration_v1.jsonl`
 - create `test/fixtures/facts/exploration_minimal.jsonl`
+- create `test/fixtures/facts/exploration_go.jsonl`
 - create `test/support/exploration.ex`
 - create `test/support/exploration_test.exs`
 
@@ -979,13 +1028,33 @@ end
 {"record":"unit","name":"Solo.Mod","kind":"module","group":"solo","file":"lib/solo.ex","line":1,"loc":3,"documented":false,"attributes":{}}
 ```
 
-4. Create `test/support/exploration.ex` with `@moduledoc` and these
-   public functions and specs:
+4. Create `test/fixtures/facts/exploration_go.jsonl` with exactly these
+   eight lines. It holds a second language whose unit `Shop.Accounts` has
+   the same name as an elixir unit, and two references from
+   `Shop.Accounts` to `Shop.Store` of the same kind, so tests can check
+   `--language` and edge collapsing:
+
+```jsonl
+{"record":"header","schema_version":1,"language":"go","extractor":"gamio-extract-go","extractor_version":"0.1.0","toolchain":{"go":"1.23"},"root":"/tmp/gamio-exploration-root","created_at":"2026-12-21T10:00:00Z"}
+{"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":2}}
+{"record":"edge_kind","name":"call","compile_time":false,"meaning":"a call to another package"}
+{"record":"group","name":"shop","kind":"go_module","path":".","external":false}
+{"record":"unit","name":"Shop.Accounts","kind":"package","group":"shop","file":null,"line":null,"loc":8,"documented":false,"attributes":{}}
+{"record":"unit","name":"Shop.Store","kind":"package","group":"shop","file":null,"line":null,"loc":5,"documented":false,"attributes":{}}
+{"record":"edge","kind":"call","from_unit":"Shop.Accounts","from_symbol":null,"to_unit":"Shop.Store","to_symbol":null,"file":"admin.go","line":3}
+{"record":"edge","kind":"call","from_unit":"Shop.Accounts","from_symbol":null,"to_unit":"Shop.Store","to_symbol":null,"file":"accounts.go","line":9}
+```
+
+5. Create `test/support/exploration.ex` with `@moduledoc` and these
+   public functions, each with `@doc` and `@spec`:
    - `facts/0` returns `Gamio.Facts.file()`: read
-     `test/fixtures/facts/exploration_v1.jsonl`, split on `"\n"`, call
-     `Gamio.Facts.parse/1`, and return the parsed file.
+     `test/fixtures/facts/exploration_v1.jsonl` with `File.read!/1`, split
+     on `"\n"`, call `Gamio.Facts.parse/1`, and return the file from its
+     `{:ok, file}` result.
    - `minimal_facts/0` returns `Gamio.Facts.file()`: the same for
      `test/fixtures/facts/exploration_minimal.jsonl`.
+   - `go_facts/0` returns `Gamio.Facts.file()`: the same for
+     `test/fixtures/facts/exploration_go.jsonl`.
    - `seed/1` takes a db path and returns `:ok`: call
      `Gamio.Store.SQLite.Writer.write_run/3` with attrs
      `%{root: "/tmp/gamio-exploration-root", git_sha: "abc123", started_at: "2026-12-21T10:00:00Z", finished_at: "2026-12-21T10:00:01Z"}`
@@ -994,10 +1063,12 @@ end
    - `seed_minimal/1` takes a db path and returns `:ok`: the same with root
      `"/tmp/gamio-minimal-root"`, git_sha `"def456"`, the same times and
      `[minimal_facts()]`.
+   - `seed_mixed/1` takes a db path and returns `:ok`: the same attrs as
+     `seed/1` and the two files `[facts(), go_facts()]` in one run.
    - `seed_twice/1` takes a db path, calls `seed/1` twice and returns `:ok`.
    - `golden/1` takes a name and returns the decoded map of
      `test/golden/<name>.json` using `File.read!/1` and `Jason.decode!/1`.
-5. Write the tests:
+6. Write the tests:
 
 ```elixir
 defmodule Gamio.Test.ExplorationTest do
@@ -1006,7 +1077,7 @@ defmodule Gamio.Test.ExplorationTest do
   alias Gamio.Store.SQLite.Reader
   alias Gamio.Test.{Exploration, Sandbox}
 
-  test "facts/0 parses the exploration fixture with its record counts" do
+  test "facts/0, minimal_facts/0 and go_facts/0 parse the fixtures with their record counts" do
     parsed = Exploration.facts()
     assert parsed.header.language == "elixir"
     assert length(parsed.units) == 4
@@ -1028,9 +1099,14 @@ defmodule Gamio.Test.ExplorationTest do
     minimal = Exploration.minimal_facts()
     assert minimal.header.root == "/tmp/gamio-minimal-root"
     assert length(minimal.units) == 1
+
+    go = Exploration.go_facts()
+    assert go.header.language == "go"
+    assert length(go.units) == 2
+    assert length(go.edges) == 2
   end
 
-  test "seed/1 and seed_twice/1 write readable runs" do
+  test "seed/1, seed_twice/1 and seed_mixed/1 write readable runs" do
     dir = Sandbox.tmp_dir()
     on_exit(fn -> File.rm_rf!(dir) end)
     db = Path.join(dir, "facts.db")
@@ -1046,144 +1122,59 @@ defmodule Gamio.Test.ExplorationTest do
     assert {:ok, %{runs: [newest, older], total: 2}} = Reader.list_runs(db_two, 20)
     assert newest["id"] == 2
     assert older["id"] == 1
+
+    db_mixed = Path.join(dir, "mixed.db")
+    assert Exploration.seed_mixed(db_mixed) == :ok
+    assert {:ok, %{runs: [mixed], total: 1}} = Reader.list_runs(db_mixed, 20)
+    assert mixed["languages"] == ["elixir", "go"]
   end
 
   test "golden/1 decodes a golden file" do
-    assert Exploration.golden("cli_unknown_command") == %{
-             "ok" => false,
-             "error" => "Unknown command: \"__no_such_command__\"."
-           }
+    assert Exploration.golden("cli_unknown_command")["ok"] == false
   end
 end
 ```
 
 **Red check:** `mix test test/support/exploration_test.exs` after writing the test and before writing the helper fails with `module Gamio.Test.Exploration is not available`.
-**Validate:** `mix test test/support/exploration_test.exs`
-**Expect:** exit 0, `3 tests, 0 failures`.
-**If it fails:** check the fixture line count and JSON punctuation; `Gamio.Facts.parse/1` rejects a missing required field by naming its line.
+**Validate:** `mix test test/support/exploration_test.exs && mix credo --strict`
+**Expect:** exit 0, `3 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** check the fixture line counts and JSON punctuation; `Gamio.Facts.parse/1` rejects a missing required field by naming its line.
 
-### Step 8 — Store run resolution and describe data
+### Step 7 — Empty analysis catalog
 
-**Covers:** AC6, AC3
+**Covers:** AC3
 
 **Files:**
-- edit `lib/gamio/ports/fact_store.ex` — add `resolve_run/2` and `describe_run/2` callbacks
-- edit `lib/gamio/store/sqlite.ex` — implement both callbacks with `@impl true`
-- edit `lib/gamio/store/sqlite/reader.ex` — add `resolve_run/2` and `describe_run/2`
-- edit `test/gamio/store/sqlite/reader_test.exs` — add the new tests
+- create `lib/gamio/analysis/catalog.ex`
+- create `test/gamio/analysis/catalog_test.exs`
 
 **Do:**
-1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`
-   (add `alias Gamio.Test.Exploration` next to the existing aliases).
-2. In `lib/gamio/ports/fact_store.ex`, add exactly these callbacks with
-   `@doc` false or concise comments as the file already does; signatures:
+1. Write the test file first, exactly as below.
+2. Create `lib/gamio/analysis/catalog.ex` with `@moduledoc` explaining that
+   feature 004 populates the catalog and until then every run has no
+   analyses, and
+   `@spec list([String.t()]) :: [map()]` returning `[]` for any input list.
+3. Write the tests:
 
 ```elixir
-@callback resolve_run(Gamio.Context.t(), pos_integer() | nil) ::
-            {:ok, map()} | {:error, String.t()}
+defmodule Gamio.Analysis.CatalogTest do
+  use ExUnit.Case, async: true
 
-@callback describe_run(Gamio.Context.t(), pos_integer()) ::
-            {:ok, %{languages: [String.t()], edge_kinds: [map()]}} | {:error, String.t()}
+  alias Gamio.Analysis.Catalog
+
+  test "list/1 returns an empty list until feature 004 adds analyses" do
+    assert Catalog.list(["elixir"]) == []
+    assert Catalog.list([]) == []
+  end
+end
 ```
 
-3. In `lib/gamio/store/sqlite.ex`, implement both callbacks with
-   `@impl true`, `@spec` and delegation:
-   - `resolve_run(ctx, requested)` calls
-     `Reader.resolve_run(ctx.db_path, requested)`;
-   - `describe_run(ctx, run_id)` calls
-     `Reader.describe_run(ctx.db_path, run_id)`.
-4. In `lib/gamio/store/sqlite/reader.ex`, add two public functions with
-   `@doc` and `@spec`:
-   - `resolve_run(db_path, requested)` returns
-     `{:ok, map()} | {:error, String.t()}`. Open the store with
-     `SQLite.open_readonly/1`, close the connection on every path, and:
-     1. When the `runs` table does not exist, return SS1 with the path.
-     2. With `requested == nil`, run
-        `SELECT id, root, git_sha, started_at, finished_at FROM runs ORDER BY id DESC LIMIT 1`;
-        with no rows return SS1.
-     3. With a positive integer `requested`, run
-        `SELECT id, root, git_sha, started_at, finished_at FROM runs WHERE id = ?`
-        binding `[requested]`; with no rows return SS2 with the path and id.
-     4. Read `SELECT language FROM run_sources WHERE run_id = ? ORDER BY language`
-        and return the map
-        `%{"id" => id, "root" => root, "git_sha" => sha, "started_at" => started, "finished_at" => finished, "languages" => languages}`.
-   - `describe_run(db_path, run_id)` returns
-     `{:ok, %{languages: [String.t()], edge_kinds: [map()]}} | {:error, String.t()}`.
-     Open read-only, close on every path, read
-     `SELECT language FROM run_sources WHERE run_id = ? ORDER BY language`,
-     then
-     `SELECT language, name, compile_time, meaning FROM edge_kinds WHERE run_id = ? ORDER BY language, name`,
-     and map each edge kind to
-     `%{"language" => language, "name" => name, "compile_time" => compile_time == 1, "meaning" => meaning}`.
-     Return the two lists as `%{languages: languages, edge_kinds: kinds}`.
-5. Add the tests to `test/gamio/store/sqlite/reader_test.exs`:
+**Red check:** `mix test test/gamio/analysis/catalog_test.exs` after writing the test and before writing the module fails with `module Gamio.Analysis.Catalog is not available`.
+**Validate:** `mix test test/gamio/analysis/catalog_test.exs && mix credo --strict`
+**Expect:** exit 0, `1 test, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** the function head must accept any list; a clause matching only `["elixir"]` fails the second assertion.
 
-```elixir
-  test "resolve_run returns the newest run by default and a requested run by id" do
-    {_dir, db_path} = fresh_db()
-    assert Exploration.seed(db_path) == :ok
-    assert Exploration.seed_minimal(db_path) == :ok
-
-    assert {:ok, newest} = Reader.resolve_run(db_path, nil)
-    assert newest["id"] == 2
-    assert newest["root"] == "/tmp/gamio-minimal-root"
-    assert newest["git_sha"] == "def456"
-    assert newest["languages"] == ["elixir"]
-    assert Map.has_key?(newest, "started_at")
-    assert Map.has_key?(newest, "finished_at")
-
-    assert {:ok, older} = Reader.resolve_run(db_path, 1)
-    assert older["id"] == 1
-    assert older["root"] == "/tmp/gamio-exploration-root"
-  end
-
-  test "resolve_run errors when there are no runs or the id is missing" do
-    {dir, _db_path} = fresh_db()
-    empty = Path.join(dir, "empty.db")
-    File.touch!(empty)
-
-    assert Reader.resolve_run(empty, nil) ==
-             {:error, "No runs in the store at #{empty}. Run gamio collect first."}
-
-    {_dir2, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    assert Reader.resolve_run(db_path, 9) ==
-             {:error, "The store at #{db_path} has no run 9. Run gamio runs to list them."}
-  end
-
-  test "describe_run returns run languages and declared edge kinds sorted" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    assert Reader.describe_run(db_path, 1) ==
-             {:ok,
-              %{
-                languages: ["elixir"],
-                edge_kinds: [
-                  %{
-                    "language" => "elixir",
-                    "name" => "import",
-                    "compile_time" => true,
-                    "meaning" => "an imported module"
-                  },
-                  %{
-                    "language" => "elixir",
-                    "name" => "remote_call",
-                    "compile_time" => false,
-                    "meaning" => "a call to another module"
-                  }
-                ]
-              }}
-  end
-```
-
-**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding the reader functions fails with `undef` for `Reader.resolve_run/2`.
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs`
-**Expect:** exit 0, `9 tests, 0 failures`.
-**If it fails:** confirm the connection is closed before returning an error path and that `describe_run` maps `compile_time` 1 to `true` and 0 to `false`.
-
-### Step 9 — Shared plumbing for read commands
+### Step 8 — Shared plumbing for read commands
 
 **Covers:** AC6, AC11
 
@@ -1303,461 +1294,238 @@ end
 ```
 
 **Red check:** `mix test test/gamio/commands/read_test.exs` after writing the test and before writing the module fails with `module Gamio.Commands.Read is not available`.
-**Validate:** `mix test test/gamio/commands/read_test.exs`
-**Expect:** exit 0, `5 tests, 0 failures`.
+**Validate:** `mix test test/gamio/commands/read_test.exs && mix credo --strict`
+**Expect:** exit 0, `5 tests, 0 failures`; Credo's last line reads `found no issues.`
 **If it fails:** parse integers with `Integer.parse/1` and require the rest to be `""`; `String.to_integer/1` raises on bad input.
 
-### Step 10 — Run-scoped, paginated store queries
+### Step 9 — Store run resolution, describe data and UTF-8 cleaning
 
-**Covers:** AC1, AC2, AC5, AC6, AC13
+**Covers:** AC6, AC3
 
 **Files:**
-- edit `lib/gamio/ports/fact_store.ex` — add the `query/6` callback
-- edit `lib/gamio/store/sqlite.ex` — implement `query/6` with `@impl true`
-- edit `lib/gamio/store/sqlite/reader.ex` — add `query/6`
+- edit `lib/gamio/ports/fact_store.ex` — add `resolve_run/2` and `describe_run/2` callbacks
+- edit `lib/gamio/store/sqlite.ex` — implement both callbacks with `@impl true`
+- edit `lib/gamio/store/sqlite/reader.ex` — add `resolve_run/2`, `describe_run/2` and the private helpers below; change the private `query/3`
 - edit `test/gamio/store/sqlite/reader_test.exs` — add the new tests
 
 **Do:**
-1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`.
-2. In `lib/gamio/ports/fact_store.ex`, add:
+1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`
+   (add `alias Gamio.Test.Exploration` next to the existing aliases).
+2. In `lib/gamio/ports/fact_store.ex`, add exactly these callbacks:
 
 ```elixir
-@callback query(Gamio.Context.t(), pos_integer(), String.t(), [term()], pos_integer(), non_neg_integer()) ::
-            {:ok, %{columns: [String.t()], rows: [map()], total: non_neg_integer(), truncated: boolean()}}
-            | {:error, String.t()}
+  @callback resolve_run(Gamio.Context.t(), pos_integer() | nil) ::
+              {:ok, map()} | {:error, String.t()}
+
+  @callback describe_run(Gamio.Context.t(), pos_integer()) ::
+              {:ok, %{String.t() => list()}} | {:error, String.t()}
 ```
 
-3. In `lib/gamio/store/sqlite.ex`, implement with `@impl true`, `@spec`
-   and delegation to `Reader.query(ctx.db_path, run_id, sql, params, limit, offset)`.
-4. In `lib/gamio/store/sqlite/reader.ex`, add
-   `query(db_path, run_id, sql, params, limit, offset)` with `@doc` and
-   `@spec`. Implement it with these rules:
-   1. Open the store with `SQLite.open_readonly/1` and close the
-      connection on every result path.
-   2. Create temporary views on the connection for the run-scoped tables.
-      Use `CREATE TEMP VIEW NAME AS SELECT * FROM main.NAME WHERE COLUMN = RUN_ID`,
-      with `NAME/COLUMN` for `runs/id` and for each of the twelve tables
-      `run_sources`, `phase_results`, `phase_counts`, `source_toolchains`,
-      `edge_kinds`, `groups`, `group_edges`, `units`, `unit_attributes`,
-      `symbols`, `edges`, `unresolved` with column `run_id`. `run_id` is
-      the integer argument. Any `execute/2` error returns SS4 with the
-      reason formatted as described in rule 6.
-   3. Prepare the original `sql` statement (before wrapping it) and read
-      its parameter count with `Exqlite.Sqlite3.bind_parameter_count(stmt)`.
-      When that count differs from `length(params)`, release the statement
-      and return SS3 with the expected count and `length(params)`. Then
-      read its columns with `Exqlite.Sqlite3.columns(conn, stmt)`: if
-      `columns` has a repeated name, release the statement and return SS5
-      with the first duplicated name in column order. The wrapper in rule 5
-      would rename duplicates, so this check must happen on the original
-      statement. Release the statement without binding or executing it.
-   4. Call `Gamio.Query.Builder.paginate(sql)` to get `count_sql` and
-      `page_sql`. Execute the count statement: prepare `count_sql`, bind
-      `params`, run `fetch_all/2`, release the statement and take the
-      single integer total from the first row.
-   5. Prepare `page_sql`; bind `params ++ [limit, offset]`, run
-      `fetch_all/2`, release the statement. The page query has two more
-      placeholders than the original SQL, so check
-      `bind_parameter_count/1` equals `length(params) + 2` before binding
-      and return SS3 when it differs.
-   6. On any prepare, bind or fetch error return SS4 where `REASON` is the
-      binary reason as-is or `inspect(reason)` for any other term.
-   7. Turn each row into a string-keyed map by zipping `columns` with the
-      row; `truncated` is `offset + length(rows) < total`. Return
-      `{:ok, %{columns: columns, rows: row_maps, total: total, truncated: truncated}}`.
-5. Add the tests:
+3. In `lib/gamio/store/sqlite.ex`, implement both callbacks with
+   `@impl true`, the same `@spec` as the callback and delegation:
+   - `resolve_run(ctx, requested)` calls
+     `Reader.resolve_run(ctx.db_path, requested)`;
+   - `describe_run(ctx, run_id)` calls
+     `Reader.describe_run(ctx.db_path, run_id)`.
+4. In `lib/gamio/store/sqlite/reader.ex`:
+   1. Change the `@moduledoc` to
+      `"Read-only queries over the store: runs, run-scoped queries, module dossiers and graph views."`.
+   2. Replace the private `query/3` with the version below. It cleans every
+      text value with `String.replace_invalid/1` (§2.4 rule 14), so
+      `list_runs/2` is cleaned too.
+   3. Add `resolve_run/2`, `describe_run/2` and the private helpers exactly
+      as below. Keep the existing functions.
 
 ```elixir
-  test "query scopes table names to the selected run and main reaches all runs" do
-    {_dir, db_path} = fresh_db()
-    write(db_path, [parsed_file()])
-    Exploration.seed(db_path)
+  @run_sql "SELECT id, root, git_sha, started_at, finished_at FROM runs"
 
-    assert {:ok, %{rows: [%{"n" => 2}], total: 1, truncated: false}} =
-             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM units", [], 100, 0)
-
-    assert {:ok, %{rows: [%{"n" => 4}]}} =
-             Reader.query(db_path, 2, "SELECT COUNT(*) AS n FROM units", [], 100, 0)
-
-    assert {:ok, %{rows: [%{"n" => 6}]}} =
-             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM main.units", [], 100, 0)
-
-    assert {:ok, %{rows: [%{"id" => 1}]}} =
-             Reader.query(db_path, 1, "SELECT id FROM runs", [], 100, 0)
+  @doc """
+  Returns the requested run, or the newest run when `requested` is `nil`,
+  as a map with its id, root, git sha, times and sorted languages.
+  """
+  @spec resolve_run(String.t(), pos_integer() | nil) :: {:ok, map()} | {:error, String.t()}
+  def resolve_run(db_path, requested) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = find_run(conn, db_path, requested)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
   end
 
-  test "query paginates, counts with WITH queries and returns column-keyed rows" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    assert {:ok, first} =
-             Reader.query(db_path, 1, "SELECT name FROM units ORDER BY name", [], 2, 0)
-
-    assert first.columns == ["name"]
-    assert first.rows == [%{"name" => "Shop.Accounts"}, %{"name" => "Shop.Billing"}]
-    assert first.total == 4
-    assert first.truncated == true
-
-    assert {:ok, second} =
-             Reader.query(db_path, 1, "SELECT name FROM units ORDER BY name", [], 2, 2)
-
-    assert second.rows == [%{"name" => "Shop.Inventory"}, %{"name" => "Shop.Ledger"}]
-    assert second.total == 4
-    assert second.truncated == false
-
-    sql = "WITH u AS (SELECT name FROM units) SELECT name FROM u ORDER BY name DESC"
-
-    assert {:ok, %{rows: [%{"name" => "Shop.Ledger"} | _], total: 4, truncated: false}} =
-             Reader.query(db_path, 1, sql, [], 10, 0)
+  @doc """
+  Returns the run's sorted languages and its declared edge kinds sorted by
+  language and name, with `compile_time` as a boolean.
+  """
+  @spec describe_run(String.t(), pos_integer()) ::
+          {:ok, %{String.t() => list()}} | {:error, String.t()}
+  def describe_run(db_path, run_id) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = read_description(conn, run_id)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
   end
 
-  test "query rejects duplicate columns, wrong parameter counts and invalid SQL" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    assert Reader.query(db_path, 1, "SELECT name AS x, kind AS x FROM units", [], 100, 0) ==
-             {:error, ~s{The query returns duplicate column name "x".}}
-
-    assert Reader.query(db_path, 1, "SELECT ? AS a, ? AS b", [1], 100, 0) ==
-             {:error, "The query expects 2 parameter(s), got 1."}
-
-    assert Reader.query(db_path, 1, "SELECT ? AS a, ? AS b", [1, 2, 3], 100, 0) ==
-             {:error, "The query expects 2 parameter(s), got 3."}
-
-    assert {:error, "The query failed: " <> _rest} =
-             Reader.query(db_path, 1, "SELECT FROM units", [], 100, 0)
+  defp find_run(conn, db_path, requested) do
+    if table?(conn, "runs") do
+      read_run(conn, db_path, requested)
+    else
+      {:error, ss1(db_path)}
+    end
   end
 
-  test "query leaves the store file unchanged" do
-    {dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-    before = {File.read!(db_path), dir |> File.ls!() |> Enum.sort()}
-
-    assert {:ok, _result} =
-             Reader.query(db_path, 1, "SELECT name FROM units", [], 100, 0)
-
-    assert {File.read!(db_path), dir |> File.ls!() |> Enum.sort()} == before
+  defp read_run(conn, db_path, nil) do
+    case read_rows(conn, @run_sql <> " ORDER BY id DESC LIMIT 1", []) do
+      {:ok, [row]} -> run_with_languages(conn, row)
+      {:ok, []} -> {:error, ss1(db_path)}
+      {:error, _message} = error -> error
+    end
   end
+
+  defp read_run(conn, db_path, id) do
+    case read_rows(conn, @run_sql <> " WHERE id = ?", [id]) do
+      {:ok, [row]} -> run_with_languages(conn, row)
+      {:ok, []} -> {:error, ss2(db_path, id)}
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp run_with_languages(conn, [id, root, sha, started, finished]) do
+    with {:ok, languages} <- run_languages(conn, id) do
+      {:ok,
+       %{
+         "id" => id,
+         "root" => root,
+         "git_sha" => sha,
+         "started_at" => started,
+         "finished_at" => finished,
+         "languages" => languages
+       }}
+    end
+  end
+
+  defp run_languages(conn, run_id) do
+    sql = "SELECT language FROM run_sources WHERE run_id = ? ORDER BY language"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      {:ok, Enum.map(rows, &hd/1)}
+    end
+  end
+
+  defp read_description(conn, run_id) do
+    sql =
+      "SELECT language, name, compile_time, meaning FROM edge_kinds WHERE run_id = ? ORDER BY language, name"
+
+    with {:ok, languages} <- run_languages(conn, run_id),
+         {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      {:ok, %{"languages" => languages, "edge_kinds" => Enum.map(rows, &edge_kind/1)}}
+    end
+  end
+
+  defp edge_kind([language, name, compile_time, meaning]) do
+    %{
+      "language" => language,
+      "name" => name,
+      "compile_time" => compile_time == 1,
+      "meaning" => meaning
+    }
+  end
+
+  defp read_rows(conn, sql, params) do
+    case query(conn, sql, params) do
+      {:ok, rows} -> {:ok, rows}
+      {:error, reason} -> {:error, ss4(reason)}
+    end
+  end
+
+  defp query(conn, sql, params) do
+    with {:ok, stmt} <- Exqlite.Sqlite3.prepare(conn, sql),
+         :ok <- Exqlite.Sqlite3.bind(stmt, params),
+         {:ok, rows} <- Exqlite.Sqlite3.fetch_all(conn, stmt) do
+      Exqlite.Sqlite3.release(conn, stmt)
+      {:ok, Enum.map(rows, fn row -> Enum.map(row, &clean/1) end)}
+    end
+  end
+
+  defp clean(value) when is_binary(value), do: String.replace_invalid(value)
+  defp clean(value), do: value
+
+  defp ss1(path), do: "No runs in the store at #{path}. Run gamio collect first."
+  defp ss2(path, id), do: "The store at #{path} has no run #{id}. Run gamio runs to list them."
+  defp ss4(reason), do: "The query failed: #{reason_text(reason)}."
+
+  defp reason_text(reason) when is_binary(reason), do: String.replace_invalid(reason)
+  defp reason_text(reason), do: inspect(reason)
 ```
 
-**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding `Reader.query/6` fails with `undef` for `Reader.query/6`.
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs`
-**Expect:** exit 0, `13 tests, 0 failures`.
-**If it fails:** if `CREATE TEMP VIEW` returns a read-only error, stop and report (assumption in product doc §2.4); do not open the store writable. If the `WITH` count test fails, stop and report the SQLite error.
-
-### Step 11 — Module dossier read
-
-**Covers:** AC7, AC8
-
-**Files:**
-- edit `lib/gamio/ports/fact_store.ex` — add the `module_info/4` callback
-- edit `lib/gamio/store/sqlite.ex` — implement `module_info/4` with `@impl true`
-- edit `lib/gamio/store/sqlite/reader.ex` — add `module_info/4`
-- edit `test/gamio/store/sqlite/reader_test.exs` — add the new tests
-
-**Do:**
-1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`.
-2. In `lib/gamio/ports/fact_store.ex`, add:
+5. Add the tests to `test/gamio/store/sqlite/reader_test.exs`:
 
 ```elixir
-@callback module_info(Gamio.Context.t(), pos_integer(), String.t(), pos_integer()) ::
-            {:ok, map()} | {:error, String.t()}
-```
-
-3. In `lib/gamio/store/sqlite.ex`, implement with `@impl true`, `@spec`
-   and delegation to `Reader.module_info(ctx.db_path, run_id, name, depth)`.
-4. In `lib/gamio/store/sqlite/reader.ex`, add
-   `module_info(db_path, run_id, name, depth)` with `@doc` and `@spec`.
-   It returns `{:ok, dossier}` where `dossier` has exactly the string keys
-   `"unit"`, `"symbols"`, `"incoming"`, `"outgoing"`, `"unresolved"` and
-   `"neighbors"`. Implement it with these rules:
-   1. Open the store read-only and close the connection on every result
-      path (use one connection for every query in this function).
-   2. Read units with
-      `SELECT language, name, kind, group_name, file, line, loc, documented FROM units WHERE run_id = ? AND name = ? ORDER BY language`.
-      With no row return SS6. With more than one row, collect the languages
-      in row order and return SS7 with them joined by `", "`.
-   3. With the single unit row, read attributes:
-      `SELECT key, position, value_type, value FROM unit_attributes WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY key, position`.
-      Group rows by key in query order. For a key with one row, decode by
-      `value_type`: `"string"` is the binary, `"integer"` is
-      `String.to_integer/1`, `"boolean"` is `value == "true"`, `"null"` is
-      `nil`, `"json"` is `Jason.decode!(value)`. For a key with several rows,
-      decode each row the same way and return the list in position order.
-      Build the unit map with keys
-      `%{"language" => language, "name" => name, "kind" => kind, "group" => group_name, "file" => file, "line" => line, "loc" => loc, "documented" => documented == 1, "attributes" => attributes_map}`.
-   4. Read symbols with
-      `SELECT language, name, arity, kind, public, file, line_start, line_end, loc, complexity, documented, specced FROM symbols WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY name, arity, kind`.
-      Map each row to keys `language, name, arity, kind, public (public == 1), file, line_start, line_end, loc, complexity, documented (documented == 1), specced` where specced is `nil` for null, otherwise `specced == 1`.
-   5. Read edges with one query selecting
-      `language, kind, from_unit, from_symbol_name, from_symbol_arity, to_unit, to_symbol_name, to_symbol_arity, file, line`
-      from `edges` where `run_id = ?` and `(from_unit = ? OR to_unit = ?)`.
-      Build each edge map with keys `language, kind, from_unit, from_symbol, to_unit, to_symbol, file, line`; a symbol is `nil` when its name column is null, otherwise `%{"name" => name, "arity" => arity}`. Put edges with `from_unit == name` in `outgoing` sorted by `{to_unit, kind, file, line}` and edges with `to_unit == name` in `incoming` sorted by `{from_unit, kind, file, line}`.
-   6. Read all unresolved rows for the run:
-      `SELECT language, phase, ref, reason, file, line FROM unresolved WHERE run_id = ? ORDER BY phase, ref, file, line`.
-      Keep refs equal to `name` or starting with `name <> "."`; map each to
-      `%{"language" => ..., "phase" => ..., "ref" => ..., "reason" => ..., "file" => ..., "line" => ...}`.
-   7. Read neighbours by breadth-first search over all edges of the run:
-      fetch `SELECT language, from_unit, to_unit FROM edges WHERE run_id = ?`;
-      start from `{unit_language, name}`; repeat `depth` times: from the
-      current frontier take every edge in either direction where one
-      endpoint equals a frontier key and add the other endpoint not yet
-      visited; replace the frontier with the newly added keys. After the
-      last hop, remove the starting key and fetch each visited unit with
-      `SELECT language, name, kind, group_name, file, line, loc FROM units WHERE run_id = ? AND language = ? AND name = ?`.
-      Map each to
-      `%{"language" => ..., "name" => ..., "kind" => ..., "group" => group_name, "file" => ..., "line" => ..., "loc" => ...}`
-      and sort by `{language, name}`.
-   8. Return `{:ok, %{"unit" => unit, "symbols" => symbols, "incoming" => incoming, "outgoing" => outgoing, "unresolved" => unresolved, "neighbors" => neighbors}}`.
-5. Add the tests:
-
-```elixir
-  test "module_info returns unit facts, attributes, symbols, in/out edges and unresolved references" do
+  test "resolve_run returns the newest run by default and a requested run by id" do
     {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
+    assert Exploration.seed(db_path) == :ok
+    assert Exploration.seed_minimal(db_path) == :ok
 
-    assert {:ok, dossier} = Reader.module_info(db_path, 1, "Shop.Accounts", 1)
+    assert {:ok, newest} = Reader.resolve_run(db_path, nil)
+    assert newest["id"] == 2
+    assert newest["root"] == "/tmp/gamio-minimal-root"
+    assert newest["git_sha"] == "def456"
+    assert newest["languages"] == ["elixir"]
+    assert Map.has_key?(newest, "started_at")
+    assert Map.has_key?(newest, "finished_at")
 
-    assert dossier["unit"] == %{
-             "language" => "elixir",
-             "name" => "Shop.Accounts",
-             "kind" => "module",
-             "group" => "shop",
-             "file" => "lib/shop/accounts.ex",
-             "line" => 1,
-             "loc" => 20,
-             "documented" => true,
-             "attributes" => %{"behaviours" => ["GenServer"], "struct" => true}
-           }
-
-    assert Enum.map(dossier["symbols"], & &1["name"]) == ["create_user", "find_user", "validate"]
-
-    assert [outgoing] = dossier["outgoing"]
-    assert outgoing["kind"] == "remote_call"
-    assert outgoing["to_unit"] == "Shop.Billing"
-    assert outgoing["from_symbol"] == %{"name" => "create_user", "arity" => 1}
-    assert outgoing["to_symbol"] == %{"name" => "charge", "arity" => 2}
-
-    assert Enum.map(dossier["incoming"], & &1["from_unit"]) == ["Shop.Billing", "Shop.Inventory"]
-
-    assert [unresolved] = dossier["unresolved"]
-    assert unresolved["ref"] == "Shop.Accounts.legacy/0"
-    assert unresolved["reason"] == "function not found"
-    assert unresolved["line"] == 18
-
-    assert Enum.map(dossier["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+    assert {:ok, older} = Reader.resolve_run(db_path, 1)
+    assert older["id"] == 1
+    assert older["root"] == "/tmp/gamio-exploration-root"
   end
 
-  test "module_info reconstructs nested attribute JSON" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
+  test "resolve_run errors when there are no runs or the id is missing" do
+    {dir, _db_path} = fresh_db()
+    empty = Path.join(dir, "empty.db")
+    File.touch!(empty)
 
-    assert {:ok, dossier} = Reader.module_info(db_path, 1, "Shop.Billing", 1)
+    assert Reader.resolve_run(empty, nil) ==
+             {:error, "No runs in the store at #{empty}. Run gamio collect first."}
 
-    assert dossier["unit"]["attributes"] == %{
-             "meta" => %{"owner" => "core"},
-             "tags" => ["a", "b"]
-           }
+    {_dir2, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.resolve_run(db_path, 9) ==
+             {:error, "The store at #{db_path} has no run 9. Run gamio runs to list them."}
   end
 
-  test "module_info depth adds farther neighbours" do
+  test "describe_run returns run languages and declared edge kinds sorted" do
     {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
+    assert Exploration.seed(db_path) == :ok
 
-    assert {:ok, one} = Reader.module_info(db_path, 1, "Shop.Accounts", 1)
-    assert Enum.map(one["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
-
-    assert {:ok, two} = Reader.module_info(db_path, 1, "Shop.Accounts", 2)
-
-    assert Enum.map(two["neighbors"], & &1["name"]) ==
-             ["Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
-  end
-
-  test "module_info errors for an unknown unit naming it and the run" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    assert Reader.module_info(db_path, 1, "Nope", 1) ==
-             {:error, ~s{Run 1 has no unit named "Nope".}}
+    assert Reader.describe_run(db_path, 1) ==
+             {:ok,
+              %{
+                "languages" => ["elixir"],
+                "edge_kinds" => [
+                  %{
+                    "language" => "elixir",
+                    "name" => "import",
+                    "compile_time" => true,
+                    "meaning" => "an imported module"
+                  },
+                  %{
+                    "language" => "elixir",
+                    "name" => "remote_call",
+                    "compile_time" => false,
+                    "meaning" => "a call to another module"
+                  }
+                ]
+              }}
   end
 ```
 
-**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding `Reader.module_info/4` fails with `undef` for `Reader.module_info/4`.
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs`
-**Expect:** exit 0, `17 tests, 0 failures`.
-**If it fails:** check the `ORDER BY` clauses named above; symbol order and incoming edge order are asserted exactly.
+**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding the reader functions fails with `UndefinedFunctionError` for `Reader.resolve_run/2`.
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
+**Expect:** exit 0, `9 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** the existing `table?/2` helper is reused by `find_run/3`; a `CompileError` about `query/3` defined twice means the old private `query/3` was kept next to the new one.
 
-### Step 12 — Graph read
-
-**Covers:** AC9, AC11
-
-**Files:**
-- edit `lib/gamio/ports/fact_store.ex` — add the `graph/3` callback
-- edit `lib/gamio/store/sqlite.ex` — implement `graph/3` with `@impl true`
-- edit `lib/gamio/store/sqlite/reader.ex` — add `graph/3`
-- edit `test/gamio/store/sqlite/reader_test.exs` — add the new tests
-
-**Do:**
-1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`.
-2. In `lib/gamio/ports/fact_store.ex`, add:
-
-```elixir
-@callback graph(Gamio.Context.t(), pos_integer(), map()) ::
-            {:ok, map()} | {:error, String.t()}
-```
-
-3. In `lib/gamio/store/sqlite.ex`, implement with `@impl true`, `@spec`
-   and delegation to `Reader.graph(ctx.db_path, run_id, opts)`.
-4. In `lib/gamio/store/sqlite/reader.ex`, add `graph(db_path, run_id, opts)`
-   with `@doc` and `@spec`. `opts` is a map with atom keys
-   `scope: :all | {:unit, String.t()} | {:group, String.t()}`,
-   `direction: "out" | "in" | "both"`, `depth: pos_integer()`,
-   `edge_kinds: [String.t()] | nil`. Return `{:ok, %{"nodes" => nodes, "edges" => edges}}`.
-   Implement with these rules:
-   1. Open the store read-only and close the connection on every path.
-   2. Read declared kinds: `SELECT language, name FROM edge_kinds WHERE run_id = ? ORDER BY language, name`.
-      Build the sorted unique list of declared kind names. When
-      `opts.edge_kinds` is `nil`, allowed kinds are that list. When it is a
-      list, every name must be in the declared names; otherwise return SS10
-      when the declared list is empty or SS9 with the sorted, joined
-      declared names.
-   3. Validate the scope: `:all` needs no lookup; `{:unit, name}` reads
-      `SELECT language, name FROM units WHERE run_id = ? AND name = ? ORDER BY language`,
-      returns SS6 when empty and SS7 when it lists several languages, and
-      uses those `{language, name}` keys as seeds; `{:group, name}` reads
-      `SELECT language FROM groups WHERE run_id = ? AND name = ? ORDER BY language`,
-      returns SS8 when empty, then reads
-      `SELECT language, name FROM units WHERE run_id = ? AND group_name = ? ORDER BY language, name`
-      and uses those keys as seeds (an empty list of units is allowed).
-   4. Read the edges of the run that have an allowed kind:
-      select `language, kind, from_unit, from_symbol_name, from_symbol_arity, to_unit, to_symbol_name, to_symbol_arity, file, line`
-      from `edges` where `run_id = ?` and `kind IN (?, ...)` with params
-      `[run_id | allowed_kinds]`; when the allowed list is empty, use no
-      edges. Map each row to keys
-      `language, kind, from_unit, from_symbol, to_unit, to_symbol, file, line`
-      with the same nested symbol rule as `module_info/4`.
-   5. Choose node keys. For `:all`, read all units of the run with
-      `SELECT language, name, kind, group_name, file, line, loc FROM units WHERE run_id = ? ORDER BY language, name`
-      and take every `{language, name}`. For a scoped search, start from the
-      seed keys and repeat `depth` times: from the current frontier add
-      every edge endpoint joined to a frontier key in the direction
-      (`"out"` follows `from_unit -> to_unit`, `"in"` follows
-      `to_unit -> from_unit`, `"both"` both ways, always within the same
-      language) that is not yet visited; replace the frontier with the new
-      keys. Take the visited keys as the node keys.
-   6. Read all units of the run ordered by `language, name` with the query
-      in rule 5.5, keep those whose `{language, name}` is in the node key
-      set, and map each to
-      `%{"language" => language, "name" => name, "kind" => kind, "group" => group_name, "file" => file, "line" => line, "loc" => loc}`.
-      Sort nodes by `{language, name}`.
-   7. Keep the edges from rule 5.4 whose `{language, from_unit}` and
-      `{language, to_unit}` are both in the node key set, sorted by
-      `{language, from_unit, to_unit, kind, file, line || 0}`.
-   8. Return `{:ok, %{"nodes" => nodes, "edges" => kept_edges}}`.
-5. Add the tests:
-
-```elixir
-  test "graph returns all units and edges sorted for scope all" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    opts = %{scope: :all, direction: "both", depth: 1, edge_kinds: nil}
-    assert {:ok, graph} = Reader.graph(db_path, 1, opts)
-
-    assert Enum.map(graph["nodes"], & &1["name"]) ==
-             ["Shop.Accounts", "Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
-
-    assert length(graph["edges"]) == 5
-    first = hd(graph["edges"])
-    assert first["from_unit"] == "Shop.Accounts"
-    assert first["to_unit"] == "Shop.Billing"
-    assert first["kind"] == "remote_call"
-    assert first["from_symbol"] == %{"name" => "create_user", "arity" => 1}
-  end
-
-  test "graph scopes to a unit with direction and depth" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    opts = %{scope: {:unit, "Shop.Inventory"}, direction: "out", depth: 1, edge_kinds: nil}
-    assert {:ok, graph} = Reader.graph(db_path, 1, opts)
-
-    assert Enum.map(graph["nodes"], & &1["name"]) ==
-             ["Shop.Accounts", "Shop.Inventory", "Shop.Ledger"]
-
-    assert Enum.map(graph["edges"], &{&1["from_unit"], &1["to_unit"]}) ==
-             [{"Shop.Inventory", "Shop.Accounts"}, {"Shop.Inventory", "Shop.Ledger"}]
-
-    deeper = %{scope: {:unit, "Shop.Inventory"}, direction: "out", depth: 2, edge_kinds: nil}
-    assert {:ok, deep} = Reader.graph(db_path, 1, deeper)
-    assert length(deep["nodes"]) == 4
-    assert length(deep["edges"]) == 5
-
-    incoming = %{scope: {:unit, "Shop.Inventory"}, direction: "in", depth: 1, edge_kinds: nil}
-    assert {:ok, inc} = Reader.graph(db_path, 1, incoming)
-    assert Enum.map(inc["nodes"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
-    assert length(inc["edges"]) == 1
-  end
-
-  test "graph scopes to a group and filters edge kinds" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    opts = %{scope: {:group, "shop"}, direction: "both", depth: 1, edge_kinds: nil}
-    assert {:ok, graph} = Reader.graph(db_path, 1, opts)
-    assert length(graph["nodes"]) == 4
-    assert length(graph["edges"]) == 5
-
-    empty_group = %{scope: {:group, "dep"}, direction: "both", depth: 1, edge_kinds: nil}
-    assert {:ok, %{"nodes" => [], "edges" => []}} = Reader.graph(db_path, 1, empty_group)
-
-    import_only = %{scope: :all, direction: "both", depth: 1, edge_kinds: ["import"]}
-    assert {:ok, filtered} = Reader.graph(db_path, 1, import_only)
-    assert length(filtered["nodes"]) == 4
-    assert [edge] = filtered["edges"]
-    assert edge["kind"] == "import"
-  end
-
-  test "graph errors name unknown units, groups and edge kinds" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed(db_path)
-
-    opts = %{scope: {:unit, "Nope"}, direction: "both", depth: 1, edge_kinds: nil}
-
-    assert Reader.graph(db_path, 1, opts) ==
-             {:error, ~s{Run 1 has no unit named "Nope".}}
-
-    group_opts = %{scope: {:group, "nope"}, direction: "both", depth: 1, edge_kinds: nil}
-
-    assert Reader.graph(db_path, 1, group_opts) ==
-             {:error, ~s{Run 1 has no group named "nope".}}
-
-    kind_opts = %{scope: :all, direction: "both", depth: 1, edge_kinds: ["nope"]}
-
-    assert Reader.graph(db_path, 1, kind_opts) ==
-             {:error, ~s{Unknown edge kind "nope" for run 1. Valid edge kinds: import, remote_call.}}
-  end
-
-  test "graph handles a run without edge kinds" do
-    {_dir, db_path} = fresh_db()
-    Exploration.seed_minimal(db_path)
-
-    opts = %{scope: :all, direction: "both", depth: 1, edge_kinds: nil}
-    assert {:ok, %{"nodes" => [%{"name" => "Solo.Mod"}], "edges" => []}} = Reader.graph(db_path, 1, opts)
-
-    bad = %{scope: :all, direction: "both", depth: 1, edge_kinds: ["import"]}
-
-    assert Reader.graph(db_path, 1, bad) ==
-             {:error, ~s{Unknown edge kind "import" for run 1. The run declares no edge kinds.}}
-  end
-```
-
-**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding `Reader.graph/3` fails with `undef` for `Reader.graph/3`.
-**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs`
-**Expect:** exit 0, `22 tests, 0 failures`.
-**If it fails:** scope all includes isolated units; a scoped search removes the starting unit only from `neighbors`, never from `graph` nodes; check the edge sort key and the allowed-kind query params order.
-
-### Step 13 — Describe command
+### Step 10 — Describe command
 
 **Covers:** AC3, AC4, AC6, AC11, AC12, AC13
 
@@ -1782,7 +1550,7 @@ end
    3. Build the context with `Read.context(opts, adapters)`, resolve the run
       with `Read.resolve_run(opts, adapters, ctx)`, and call
       `adapters[:store].describe_run(ctx, run["id"])` to get
-      `%{languages: languages, edge_kinds: edge_kinds}`.
+      `%{"languages" => languages, "edge_kinds" => edge_kinds}`.
    4. Build the data map by topic:
       - `nil`: `%{"run_id" => run["id"], "tables" => Schema.tables(), "edge_kinds" => edge_kinds, "analyses" => Gamio.Analysis.Catalog.list(languages)}`
       - `:tables`: `%{"run_id" => run["id"], "tables" => Schema.tables()}`
@@ -2133,12 +1901,242 @@ end
 }
 ```
 
-**Red check:** `mix test test/gamio/commands/describe_test.exs` after writing the tests, command stub and golden file and before implementing the command fails with `module Gamio.Commands.Describe is not available` or a failing assertion.
-**Validate:** `mix test test/gamio/commands/describe_test.exs`
-**Expect:** exit 0, `7 tests, 0 failures`.
-**If it fails:** compare the golden table data against the Step 2 metadata list; a single meaning or nullable difference fails the decoded comparison. The unknown topic message lists table names from `Schema.table_names()` joined by `", "`.
+**Red check:** `mix test test/gamio/commands/describe_test.exs` after writing the tests and the golden file and before creating the command module fails with `Unknown command: "describe"` in the left side of the assertions.
+**Validate:** `mix test test/gamio/commands/describe_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** exit 0; the describe test file reports `7 tests, 0 failures`; the full suite reports `0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** compare the golden table data against the step 4 metadata list; a single meaning or nullable difference fails the decoded comparison. The unknown topic message lists table names from `Schema.table_names()` joined by `", "`.
 
-### Step 14 — Query command
+### Step 11 — Run-scoped, paginated store queries
+
+**Covers:** AC1, AC2, AC5, AC6, AC13
+
+**Files:**
+- edit `lib/gamio/ports/fact_store.ex` — add the `query/6` callback
+- edit `lib/gamio/store/sqlite.ex` — implement `query/6` with `@impl true`
+- edit `lib/gamio/store/sqlite/reader.ex` — add `query/6` and its private helpers
+- edit `test/gamio/store/sqlite/reader_test.exs` — add the new tests
+
+**Do:**
+1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`.
+2. In `lib/gamio/ports/fact_store.ex`, add:
+
+```elixir
+  @callback query(
+              Gamio.Context.t(),
+              pos_integer(),
+              String.t(),
+              [term()],
+              pos_integer(),
+              non_neg_integer()
+            ) ::
+              {:ok,
+               %{
+                 columns: [String.t()],
+                 rows: [map()],
+                 total: non_neg_integer(),
+                 truncated: boolean()
+               }}
+              | {:error, String.t()}
+```
+
+3. In `lib/gamio/store/sqlite.ex`, implement `query/6` with `@impl true`,
+   the same `@spec` as the callback and delegation to
+   `Reader.query(ctx.db_path, run_id, sql, params, limit, offset)`.
+4. In `lib/gamio/store/sqlite/reader.ex`, add exactly this code. The
+   temporary views make unqualified table names see only the selected run
+   while `main.<table>` still reaches every run; the views live only in the
+   connection's temporary schema. The run id is the only interpolated value
+   (an integer, guarded), because SQLite views cannot hold parameters.
+
+```elixir
+  @scoped_tables ~w(run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved)
+
+  @doc """
+  Runs one read-only statement against one run and returns one page of rows
+  keyed by column name, the total row count and whether rows remain.
+
+  Unqualified table names see only `run_id`; `main.<table>` sees every run.
+  """
+  @spec query(String.t(), pos_integer(), String.t(), [term()], pos_integer(), non_neg_integer()) ::
+          {:ok, map()} | {:error, String.t()}
+  def query(db_path, run_id, sql, params, limit, offset) when is_integer(run_id) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = run_query(conn, %{run_id: run_id, sql: sql, params: params}, limit, offset)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp run_query(conn, %{run_id: run_id, sql: sql, params: params}, limit, offset) do
+    count_sql = "SELECT COUNT(*) FROM (" <> sql <> ")"
+    page_sql = "SELECT * FROM (" <> sql <> ") LIMIT ? OFFSET ?"
+
+    with :ok <- scope_views(conn, run_id),
+         {:ok, columns} <- inspect_statement(conn, sql, length(params)),
+         {:ok, [[total]]} <- read_rows(conn, count_sql, params),
+         {:ok, rows} <- read_rows(conn, page_sql, params ++ [limit, offset]) do
+      {:ok,
+       %{
+         columns: columns,
+         rows: Enum.map(rows, fn row -> columns |> Enum.zip(row) |> Map.new() end),
+         total: total,
+         truncated: offset + length(rows) < total
+       }}
+    end
+  end
+
+  defp scope_views(conn, run_id) do
+    views = [{"runs", "id"} | Enum.map(@scoped_tables, &{&1, "run_id"})]
+
+    Enum.reduce_while(views, :ok, fn {table, column}, :ok ->
+      sql =
+        "CREATE TEMP VIEW #{table} AS SELECT * FROM main.#{table} WHERE #{column} = #{run_id}"
+
+      case Exqlite.Sqlite3.execute(conn, sql) do
+        :ok -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, ss4(reason)}}
+      end
+    end)
+  end
+
+  defp inspect_statement(conn, sql, given) do
+    case Exqlite.Sqlite3.prepare(conn, sql) do
+      {:ok, stmt} ->
+        result = statement_columns(conn, stmt, given)
+        Exqlite.Sqlite3.release(conn, stmt)
+        result
+
+      {:error, reason} ->
+        {:error, ss4(reason)}
+    end
+  end
+
+  defp statement_columns(conn, stmt, given) do
+    expected = Exqlite.Sqlite3.bind_parameter_count(stmt)
+
+    if expected == given do
+      columns_of(conn, stmt)
+    else
+      {:error, ss3(expected, given)}
+    end
+  end
+
+  defp columns_of(conn, stmt) do
+    case Exqlite.Sqlite3.columns(conn, stmt) do
+      {:ok, columns} -> unique_columns(Enum.map(columns, &clean/1))
+      {:error, reason} -> {:error, ss4(reason)}
+    end
+  end
+
+  defp unique_columns(columns) do
+    case first_duplicate(columns) do
+      nil -> {:ok, columns}
+      name -> {:error, ss5(name)}
+    end
+  end
+
+  defp first_duplicate(names) do
+    names
+    |> Enum.with_index()
+    |> Enum.find_value(fn {name, index} -> if name in Enum.take(names, index), do: name end)
+  end
+
+  defp ss3(expected, given), do: "The query expects #{expected} parameter(s), got #{given}."
+  defp ss5(name), do: "The query returns duplicate column name \"#{name}\"."
+```
+
+   The parameter count and duplicate columns are checked on the caller's
+   statement before it is wrapped: the page wrapper adds exactly two
+   placeholders (`LIMIT ? OFFSET ?`) and would rename duplicate columns.
+5. Add the tests:
+
+```elixir
+  test "query scopes table names to the selected run and main reaches all runs" do
+    {_dir, db_path} = fresh_db()
+    write(db_path, [parsed_file()])
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, %{rows: [%{"n" => 2}], total: 1, truncated: false}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM units", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"n" => 4}]}} =
+             Reader.query(db_path, 2, "SELECT COUNT(*) AS n FROM units", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"n" => 6}]}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM main.units", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"id" => 1}]}} =
+             Reader.query(db_path, 1, "SELECT id FROM runs", [], 100, 0)
+  end
+
+  test "query paginates, counts with WITH queries and returns column-keyed rows" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, first} =
+             Reader.query(db_path, 1, "SELECT name FROM units ORDER BY name", [], 2, 0)
+
+    assert first.columns == ["name"]
+    assert first.rows == [%{"name" => "Shop.Accounts"}, %{"name" => "Shop.Billing"}]
+    assert first.total == 4
+    assert first.truncated == true
+
+    assert {:ok, second} =
+             Reader.query(db_path, 1, "SELECT name FROM units ORDER BY name", [], 2, 2)
+
+    assert second.rows == [%{"name" => "Shop.Inventory"}, %{"name" => "Shop.Ledger"}]
+    assert second.total == 4
+    assert second.truncated == false
+
+    sql = "WITH u AS (SELECT name FROM units) SELECT name FROM u ORDER BY name DESC"
+
+    assert {:ok, %{rows: [%{"name" => "Shop.Ledger"} | _], total: 4, truncated: false}} =
+             Reader.query(db_path, 1, sql, [], 10, 0)
+  end
+
+  test "query rejects duplicate columns, wrong parameter counts and invalid SQL" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.query(db_path, 1, "SELECT name AS x, kind AS x FROM units", [], 100, 0) ==
+             {:error, ~s{The query returns duplicate column name "x".}}
+
+    assert Reader.query(db_path, 1, "SELECT ? AS a, ? AS b", [1], 100, 0) ==
+             {:error, "The query expects 2 parameter(s), got 1."}
+
+    assert Reader.query(db_path, 1, "SELECT ? AS a, ? AS b", [1, 2, 3], 100, 0) ==
+             {:error, "The query expects 2 parameter(s), got 3."}
+
+    assert {:error, "The query failed: " <> _rest} =
+             Reader.query(db_path, 1, "SELECT FROM units", [], 100, 0)
+  end
+
+  test "query replaces invalid UTF-8 with U+FFFD" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, %{rows: [%{"b" => "\uFFFD"}]}} =
+             Reader.query(db_path, 1, "SELECT x'ff' AS b", [], 100, 0)
+  end
+
+  test "query leaves the store file unchanged" do
+    {dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+    before = {File.read!(db_path), dir |> File.ls!() |> Enum.sort()}
+
+    assert {:ok, _result} =
+             Reader.query(db_path, 1, "SELECT name FROM units", [], 100, 0)
+
+    assert {File.read!(db_path), dir |> File.ls!() |> Enum.sort()} == before
+  end
+```
+
+**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding `Reader.query/6` fails with `UndefinedFunctionError` for `Reader.query/6`.
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
+**Expect:** exit 0, `14 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** if `CREATE TEMP VIEW` returns a read-only error, stop and report (assumption in product doc §2.4); do not open the store writable. If the `WITH` count test fails, stop and report the SQLite error.
+
+### Step 12 — Query command
 
 **Covers:** AC1, AC2, AC5, AC6, AC11, AC12, AC13
 
@@ -2293,7 +2291,8 @@ defmodule Gamio.Commands.QueryTest do
              {:error, "Option --cursor needs a non-negative integer."}
 
     assert call(db, dir, "SELECT 1", %{"run" => "1", "verbose" => "1"}) ==
-             {:error, ~s{Unknown option --verbose for command "query".}}
+             {:error,
+              ~s{Unknown option --verbose for command "query". Valid options: cursor, db, limit, params, run.}}
 
     assert Gamio.API.run("query", [], %{"cwd" => dir, "db" => db}) ==
              {:error, ~s{Command "query" takes one argument: the SQL statement.}}
@@ -2334,12 +2333,337 @@ end
 }
 ```
 
-**Red check:** `mix test test/gamio/commands/query_test.exs` after writing the tests, command stub and golden file and before implementing the command fails with `module Gamio.Commands.Query is not available` or a failing assertion.
-**Validate:** `mix test test/gamio/commands/query_test.exs`
-**Expect:** exit 0, `7 tests, 0 failures`.
+**Red check:** `mix test test/gamio/commands/query_test.exs` after writing the tests and the golden file and before creating the command module fails with `Unknown command: "query"` in the left side of the assertions.
+**Validate:** `mix test test/gamio/commands/query_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** exit 0; the query test file reports `7 tests, 0 failures`; the full suite reports `0 failures`; Credo's last line reads `found no issues.`
 **If it fails:** check that `Query` calls `Guard.check/1` before the store and passes `opts["params"]` through `Params.parse/1`; a raw SQL string in `Reader.query/6` fails the wrong-parameter-count test only if the count check is before bind.
 
-### Step 15 — Find command
+### Step 13 — Structured find SQL
+
+**Covers:** AC10, AC11
+
+**Files:**
+- create `lib/gamio/query/builder.ex`
+- create `test/gamio/query/builder_test.exs`
+
+**Do:**
+1. Write the test file first, exactly as below.
+2. Create `lib/gamio/query/builder.ex` with exactly this code. Field names
+   in the SQL come only from `Gamio.Query.Schema` after validation; every
+   value is a bound parameter. Where fields and their operators are sorted
+   by name; order entries keep the caller's order.
+
+```elixir
+defmodule Gamio.Query.Builder do
+  @moduledoc """
+  Turns the structured `find` options (`--where`, `--fields`, `--order`)
+  into one parameterized SQL statement over one entity.
+
+  Field names come only from `Gamio.Query.Schema`; every value is a bound
+  parameter, so no input is ever pasted into the SQL text.
+  """
+
+  alias Gamio.Query.Schema
+
+  @comparisons %{"eq" => "=", "ne" => "!=", "lt" => "<", "lte" => "<=", "gt" => ">", "gte" => ">="}
+
+  @sb2 "Option --fields needs a JSON array of field names."
+  @sb5 "Option --where needs a JSON object of field conditions."
+  @sb8 ~s{Operator "like" in --where needs a string value.}
+  @sb9 ~s{Operator "in" in --where needs a non-empty array of values.}
+  @sb10 ~s{Option --order needs a JSON array like ["field", "field desc"].}
+
+  @doc """
+  Builds the SQL, the bound parameters and the selected fields for one
+  entity from the string options `"where"`, `"fields"` and `"order"`.
+  """
+  @spec find(String.t(), map()) ::
+          {:ok, %{sql: String.t(), params: [term()], fields: [String.t()]}}
+          | {:error, String.t()}
+  def find(entity, opts) do
+    case Schema.entity(entity) do
+      nil -> {:error, sb1(entity)}
+      spec -> build(entity, spec, opts)
+    end
+  end
+
+  defp build(entity, spec, opts) do
+    with {:ok, fields} <- fields(entity, spec, opts["fields"]),
+         {:ok, clauses, params} <- where(entity, spec, opts["where"]),
+         {:ok, order} <- order(entity, spec, opts["order"]) do
+      {:ok, %{sql: sql(entity, fields, clauses, order), params: params, fields: fields}}
+    end
+  end
+
+  defp fields(_entity, spec, nil), do: {:ok, spec.fields}
+
+  defp fields(entity, spec, raw) do
+    case Jason.decode(raw) do
+      {:ok, [_ | _] = names} -> check_fields(entity, spec, names)
+      _other -> {:error, @sb2}
+    end
+  end
+
+  defp check_fields(entity, spec, names) do
+    cond do
+      not Enum.all?(names, &is_binary/1) -> {:error, @sb2}
+      duplicate = first_duplicate(names) -> {:error, sb3(duplicate)}
+      unknown = Enum.find(names, &(&1 not in spec.fields)) -> {:error, sb4(unknown, entity)}
+      true -> {:ok, names}
+    end
+  end
+
+  defp first_duplicate(names) do
+    names
+    |> Enum.with_index()
+    |> Enum.find_value(fn {name, index} -> if name in Enum.take(names, index), do: name end)
+  end
+
+  defp where(_entity, _spec, nil), do: {:ok, [], []}
+
+  defp where(entity, spec, raw) do
+    case Jason.decode(raw) do
+      {:ok, conditions} when is_map(conditions) ->
+        conditions |> Enum.sort() |> conditions(entity, spec, [], [])
+
+      _other ->
+        {:error, @sb5}
+    end
+  end
+
+  defp conditions([], _entity, _spec, clauses, params), do: {:ok, clauses, params}
+
+  defp conditions([{field, value} | rest], entity, spec, clauses, params) do
+    if field in spec.fields do
+      with {:ok, new_clauses, new_params} <- condition(field, value) do
+        conditions(rest, entity, spec, clauses ++ new_clauses, params ++ new_params)
+      end
+    else
+      {:error, sb4(field, entity)}
+    end
+  end
+
+  defp condition(field, nil), do: {:ok, [quoted(field) <> " IS NULL"], []}
+
+  defp condition(field, value) when is_map(value) and map_size(value) == 0,
+    do: {:error, sb6(field)}
+
+  defp condition(field, value) when is_map(value),
+    do: value |> Enum.sort() |> operators(field, [], [])
+
+  defp condition(field, value) when is_list(value), do: {:error, sb6(field)}
+  defp condition(field, value), do: {:ok, [quoted(field) <> " = ?"], [bound(value)]}
+
+  defp operators([], _field, clauses, params), do: {:ok, clauses, params}
+
+  defp operators([{op, value} | rest], field, clauses, params) do
+    with {:ok, clause, new_params} <- operator(op, field, value) do
+      operators(rest, field, clauses ++ [clause], params ++ new_params)
+    end
+  end
+
+  defp operator("eq", field, nil), do: {:ok, quoted(field) <> " IS NULL", []}
+  defp operator("ne", field, nil), do: {:ok, quoted(field) <> " IS NOT NULL", []}
+
+  defp operator("like", field, value) when is_binary(value),
+    do: {:ok, quoted(field) <> " LIKE ?", [value]}
+
+  defp operator("like", _field, _value), do: {:error, @sb8}
+  defp operator("in", field, [_ | _] = values), do: in_clause(field, values)
+  defp operator("in", _field, _value), do: {:error, @sb9}
+
+  defp operator(op, field, value) do
+    cond do
+      not Map.has_key?(@comparisons, op) -> {:error, sb7(op)}
+      scalar?(value) -> {:ok, quoted(field) <> " " <> @comparisons[op] <> " ?", [bound(value)]}
+      true -> {:error, sb6(field)}
+    end
+  end
+
+  defp in_clause(field, values) do
+    if Enum.all?(values, &scalar?/1) do
+      marks = Enum.map_join(values, ", ", fn _value -> "?" end)
+      {:ok, quoted(field) <> " IN (" <> marks <> ")", Enum.map(values, &bound/1)}
+    else
+      {:error, sb6(field)}
+    end
+  end
+
+  defp scalar?(value), do: is_binary(value) or is_number(value) or is_boolean(value)
+
+  defp bound(true), do: 1
+  defp bound(false), do: 0
+  defp bound(value), do: value
+
+  defp order(_entity, spec, nil), do: {:ok, spec.default_order}
+
+  defp order(entity, spec, raw) do
+    case Jason.decode(raw) do
+      {:ok, [_ | _] = entries} -> order_entries(entries, entity, spec, [])
+      _other -> {:error, @sb10}
+    end
+  end
+
+  defp order_entries([], _entity, _spec, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp order_entries([entry | rest], entity, spec, acc) do
+    with {:ok, pair} <- order_entry(entry, entity, spec) do
+      order_entries(rest, entity, spec, [pair | acc])
+    end
+  end
+
+  defp order_entry(entry, entity, spec) when is_binary(entry) do
+    case String.split(entry) do
+      [field] -> order_field(field, "asc", entity, spec)
+      [field, direction] -> order_direction(field, direction, entity, spec)
+      _other -> {:error, @sb10}
+    end
+  end
+
+  defp order_entry(_entry, _entity, _spec), do: {:error, @sb10}
+
+  defp order_direction(field, direction, entity, spec) do
+    case String.downcase(direction) do
+      dir when dir in ["asc", "desc"] -> order_field(field, dir, entity, spec)
+      _other -> {:error, sb11(direction, field)}
+    end
+  end
+
+  defp order_field(field, dir, entity, spec) do
+    if field in spec.fields, do: {:ok, {field, dir}}, else: {:error, sb4(field, entity)}
+  end
+
+  defp sql(entity, fields, clauses, order) do
+    select = "SELECT " <> Enum.map_join(fields, ", ", &quoted/1) <> " FROM " <> quoted(entity)
+    filter = if clauses == [], do: "", else: " WHERE " <> Enum.join(clauses, " AND ")
+
+    sort =
+      " ORDER BY " <>
+        Enum.map_join(order, ", ", fn {field, dir} -> quoted(field) <> " " <> String.upcase(dir) end)
+
+    select <> filter <> sort
+  end
+
+  defp quoted(name), do: ~s{"#{name}"}
+
+  defp sb1(entity),
+    do: ~s{Unknown entity "#{entity}". Valid entities: edges, groups, symbols, units.}
+
+  defp sb3(field), do: ~s{Option --fields lists field "#{field}" more than once.}
+  defp sb4(field, entity), do: ~s{Unknown field "#{field}" for entity "#{entity}".}
+  defp sb6(field), do: ~s{Invalid value for field "#{field}" in --where.}
+
+  defp sb7(op),
+    do: ~s{Unknown operator "#{op}" in --where; allowed: eq, ne, lt, lte, gt, gte, like, in.}
+
+  defp sb11(direction, field),
+    do: ~s{Invalid order direction "#{direction}" for field "#{field}"; use asc or desc.}
+end
+```
+
+3. Write the tests:
+
+```elixir
+defmodule Gamio.Query.BuilderTest do
+  use ExUnit.Case, async: true
+
+  alias Gamio.Query.Builder
+
+  test "find/2 with no filters selects default fields in the default order" do
+    assert {:ok, result} = Builder.find("units", %{})
+
+    assert result.fields ==
+             ["language", "name", "kind", "group_name", "file", "line", "loc", "documented"]
+
+    assert result.params == []
+
+    assert result.sql ==
+             ~s{SELECT "language", "name", "kind", "group_name", "file", "line", "loc", "documented" FROM "units" ORDER BY "language" ASC, "name" ASC}
+  end
+
+  test "find/2 builds equality, operator and in filters with bound parameters" do
+    where = ~s({"documented":true,"loc":{"gte":10,"lt":30},"name":{"in":["A","B"]},"file":null})
+    fields = ~s(["name","loc"])
+    order = ~s(["loc desc","name"])
+
+    assert {:ok, result} =
+             Builder.find("units", %{"where" => where, "fields" => fields, "order" => order})
+
+    assert result.fields == ["name", "loc"]
+    assert result.params == [1, 10, 30, "A", "B"]
+
+    assert result.sql ==
+             ~s{SELECT "name", "loc" FROM "units" WHERE "documented" = ? AND "file" IS NULL AND "loc" >= ? AND "loc" < ? AND "name" IN (?, ?) ORDER BY "loc" DESC, "name" ASC}
+  end
+
+  test "find/2 rejects malformed fields, unknown fields and duplicates" do
+    assert Builder.find("units", %{"fields" => "not json"}) ==
+             {:error, "Option --fields needs a JSON array of field names."}
+
+    assert Builder.find("units", %{"fields" => "[]"}) ==
+             {:error, "Option --fields needs a JSON array of field names."}
+
+    assert Builder.find("units", %{"fields" => ~s(["name","nope"])}) ==
+             {:error, ~s{Unknown field "nope" for entity "units".}}
+
+    assert Builder.find("units", %{"fields" => ~s(["name","name"])}) ==
+             {:error, ~s{Option --fields lists field "name" more than once.}}
+  end
+
+  test "find/2 rejects malformed where, unknown operators and bad operator values" do
+    assert Builder.find("units", %{"where" => "[]"}) ==
+             {:error, "Option --where needs a JSON object of field conditions."}
+
+    assert Builder.find("units", %{"where" => ~s({"loc":[1]})}) ==
+             {:error, ~s{Invalid value for field "loc" in --where.}}
+
+    assert Builder.find("units", %{"where" => ~s({"loc":{}})}) ==
+             {:error, ~s{Invalid value for field "loc" in --where.}}
+
+    assert Builder.find("units", %{"where" => ~s({"loc":{"between":1}})}) ==
+             {:error,
+              "Unknown operator \"between\" in --where; allowed: eq, ne, lt, lte, gt, gte, like, in."}
+
+    assert Builder.find("units", %{"where" => ~s({"name":{"like":1}})}) ==
+             {:error, ~s{Operator "like" in --where needs a string value.}}
+
+    assert Builder.find("units", %{"where" => ~s({"name":{"in":[]}})}) ==
+             {:error, ~s{Operator "in" in --where needs a non-empty array of values.}}
+
+    assert Builder.find("units", %{"where" => ~s({"name":{"in":[null]}})}) ==
+             {:error, ~s{Invalid value for field "name" in --where.}}
+
+    assert Builder.find("units", %{"where" => ~s({"nope":1})}) ==
+             {:error, ~s{Unknown field "nope" for entity "units".}}
+  end
+
+  test "find/2 rejects malformed order and bad directions" do
+    assert Builder.find("units", %{"order" => "name"}) ==
+             {:error, ~s{Option --order needs a JSON array like ["field", "field desc"].}}
+
+    assert Builder.find("units", %{"order" => "[]"}) ==
+             {:error, ~s{Option --order needs a JSON array like ["field", "field desc"].}}
+
+    assert Builder.find("units", %{"order" => ~s(["loc sideways"])}) ==
+             {:error, ~s{Invalid order direction "sideways" for field "loc"; use asc or desc.}}
+
+    assert Builder.find("units", %{"order" => ~s(["nope"])}) ==
+             {:error, ~s{Unknown field "nope" for entity "units".}}
+  end
+
+  test "find/2 rejects an unknown entity naming the valid entities" do
+    assert Builder.find("tables", %{}) ==
+             {:error, "Unknown entity \"tables\". Valid entities: edges, groups, symbols, units."}
+  end
+end
+```
+
+**Red check:** `mix test test/gamio/query/builder_test.exs` after writing the test and before writing the module fails with `module Gamio.Query.Builder is not available`.
+**Validate:** `mix test test/gamio/query/builder_test.exs && mix credo --strict`
+**Expect:** exit 0, `6 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** compare the module with the code above; where fields and operators are sorted before joining (the expected SQL orders `loc` operators `gte` before `lt`).
+
+### Step 14 — Find command
 
 **Covers:** AC5, AC6, AC10, AC11, AC12, AC13
 
@@ -2366,7 +2690,8 @@ end
    6. Convert every row: for each field in `fields`, when
       `Schema.boolean_field?(entity, field)` is true, convert value `1` to
       `true`, `0` to `false` and leave every other value unchanged; other
-      fields keep their values.
+      fields keep their values. `specced` is a boolean field that may be
+      `nil`, which stays `nil`.
    7. `next = if truncated, do: offset + limit, else: nil`.
    8. Return `{:ok, %{data: %{"run_id" => run["id"], "columns" => fields, "rows" => converted_rows, "total" => total, "truncated" => truncated, "next" => next}, warnings: []}}`.
 3. In `lib/gamio/api.ex`, add `Find` to the command alias list and the
@@ -2467,6 +2792,20 @@ defmodule Gamio.Commands.FindTest do
              })
 
     assert groups["rows"] == [%{"name" => "dep", "external" => true}]
+
+    assert {:ok, %{data: specced}} =
+             call(db, dir, %{
+               "run" => "1",
+               "entity" => "symbols",
+               "where" => ~s({"unit_name":"Shop.Accounts"}),
+               "fields" => ~s(["name","specced"])
+             })
+
+    assert specced["rows"] == [
+             %{"name" => "create_user", "specced" => false},
+             %{"name" => "find_user", "specced" => true},
+             %{"name" => "validate", "specced" => nil}
+           ]
 
     assert {:ok, %{data: like}} =
              call(db, dir, %{
@@ -2609,10 +2948,437 @@ end
 }
 ```
 
-**Red check:** `mix test test/gamio/commands/find_test.exs` after writing the tests, command stub and golden file and before implementing the command fails with `module Gamio.Commands.Find is not available` or a failing assertion.
-**Validate:** `mix test test/gamio/commands/find_test.exs`
-**Expect:** exit 0, `7 tests, 0 failures`.
+**Red check:** `mix test test/gamio/commands/find_test.exs` after writing the tests and the golden file and before creating the command module fails with `Unknown command: "find"` in the left side of the assertions.
+**Validate:** `mix test test/gamio/commands/find_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** exit 0; the find test file reports `7 tests, 0 failures`; the full suite reports `0 failures`; Credo's last line reads `found no issues.`
 **If it fails:** confirm boolean conversion happens on returned rows (ids `1/0` must become `true/false`), that `Read.no_args/2` runs before entity validation, and that missing entity uses SF1 while an unknown entity uses SB1.
+
+### Step 15 — Module dossier read
+
+**Covers:** AC7, AC8
+
+**Files:**
+- edit `lib/gamio/ports/fact_store.ex` — add the `module_info/4` callback
+- edit `lib/gamio/store/sqlite.ex` — implement `module_info/4` with `@impl true`
+- edit `lib/gamio/store/sqlite/reader.ex` — add `module_info/4` and its private helpers
+- edit `test/gamio/store/sqlite/reader_test.exs` — add the new tests
+
+**Do:**
+1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`.
+2. In `lib/gamio/ports/fact_store.ex`, add:
+
+```elixir
+  @callback module_info(
+              Gamio.Context.t(),
+              pos_integer(),
+              String.t(),
+              %{depth: pos_integer(), language: String.t() | nil}
+            ) :: {:ok, map()} | {:error, String.t()}
+```
+
+3. In `lib/gamio/store/sqlite.ex`, implement `module_info/4` with
+   `@impl true`, the same `@spec` as the callback and delegation to
+   `Reader.module_info(ctx.db_path, run_id, name, opts)`.
+4. In `lib/gamio/store/sqlite/reader.ex`, add exactly this code. The
+   helpers `find_unit/4`, `with_language/3`, `edge_rows/3`,
+   `collapse_edges/1`, `reach/4`, `unit_summaries/2` and `keep_units/2` are
+   reused by `graph/3` in step 19.
+
+```elixir
+  @edge_cap 100
+
+  @units_sql "SELECT language, name, kind, group_name, file, line, loc FROM units WHERE run_id = ? ORDER BY language, name"
+
+  @doc """
+  Returns everything known about one unit of the run: its facts and
+  attributes, its symbols, its collapsed incoming and outgoing edges (at most
+  100 each, with their totals), the unresolved references that name it and
+  the unit summaries within `depth` hops in either direction.
+
+  `language` chooses between units that share a name; `nil` accepts a name
+  that only one language holds.
+  """
+  @spec module_info(String.t(), pos_integer(), String.t(), map()) ::
+          {:ok, map()} | {:error, String.t()}
+  def module_info(db_path, run_id, name, %{depth: depth, language: language}) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = read_module(conn, run_id, name, depth, language)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp read_module(conn, run_id, name, depth, language) do
+    edges_sql =
+      "SELECT language, kind, from_unit, to_unit, file, line FROM edges WHERE run_id = ? AND language = ? ORDER BY from_unit, to_unit, kind, file, line"
+
+    with {:ok, lang} <- find_unit(conn, run_id, name, language),
+         {:ok, unit} <- unit_facts(conn, run_id, lang, name),
+         {:ok, symbols} <- unit_symbols(conn, run_id, lang, name),
+         {:ok, rows} <- edge_rows(conn, edges_sql, [run_id, lang]),
+         {:ok, unresolved} <- unit_unresolved(conn, run_id, lang, name),
+         {:ok, units} <- unit_summaries(conn, run_id) do
+      keys = [{lang, name}] |> reach(rows, "both", depth) |> MapSet.delete({lang, name})
+
+      {:ok,
+       Map.merge(edge_lists(rows, name), %{
+         "unit" => unit,
+         "symbols" => symbols,
+         "unresolved" => unresolved,
+         "neighbors" => keep_units(units, keys)
+       })}
+    end
+  end
+
+  defp edge_lists(rows, name) do
+    outgoing = rows |> Enum.filter(&(&1["from_unit"] == name)) |> collapse_edges()
+    incoming = rows |> Enum.filter(&(&1["to_unit"] == name)) |> collapse_edges()
+
+    %{
+      "outgoing" => Enum.take(outgoing, @edge_cap),
+      "outgoing_total" => length(outgoing),
+      "incoming" => Enum.take(incoming, @edge_cap),
+      "incoming_total" => length(incoming)
+    }
+  end
+
+  defp find_unit(conn, run_id, name, language) do
+    {sql, params} =
+      with_language(
+        "SELECT language FROM units WHERE run_id = ? AND name = ?",
+        [run_id, name],
+        language
+      )
+
+    case read_rows(conn, sql <> " ORDER BY language", params) do
+      {:ok, [[found]]} -> {:ok, found}
+      {:ok, []} -> {:error, no_unit(run_id, name, language)}
+      {:ok, rows} -> {:error, ss7(run_id, name, Enum.map(rows, &hd/1))}
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp with_language(sql, params, nil), do: {sql, params}
+  defp with_language(sql, params, language), do: {sql <> " AND language = ?", params ++ [language]}
+
+  defp unit_facts(conn, run_id, language, name) do
+    unit_sql =
+      "SELECT kind, group_name, file, line, loc, documented FROM units WHERE run_id = ? AND language = ? AND name = ?"
+
+    attribute_sql =
+      "SELECT key, position, value_type, value FROM unit_attributes WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY key, position"
+
+    params = [run_id, language, name]
+
+    with {:ok, [[kind, group, file, line, loc, documented]]} <- read_rows(conn, unit_sql, params),
+         {:ok, attributes} <- read_rows(conn, attribute_sql, params) do
+      {:ok,
+       %{
+         "language" => language,
+         "name" => name,
+         "kind" => kind,
+         "group" => group,
+         "file" => file,
+         "line" => line,
+         "loc" => loc,
+         "documented" => documented == 1,
+         "attributes" => decode_attributes(attributes)
+       }}
+    end
+  end
+
+  defp decode_attributes(rows) do
+    rows
+    |> Enum.chunk_by(fn [key | _rest] -> key end)
+    |> Map.new(fn [[key | _rest] | _more] = group -> {key, attribute_value(group)} end)
+  end
+
+  defp attribute_value([[_key, _position, type, value]]), do: decode_value(type, value)
+
+  defp attribute_value(group),
+    do: Enum.map(group, fn [_key, _position, type, value] -> decode_value(type, value) end)
+
+  defp decode_value("string", value), do: value
+  defp decode_value("integer", value), do: String.to_integer(value)
+  defp decode_value("boolean", value), do: value == "true"
+  defp decode_value("null", _value), do: nil
+  defp decode_value("json", value), do: Jason.decode!(value)
+
+  defp unit_symbols(conn, run_id, language, name) do
+    sql =
+      "SELECT name, arity, kind, public, file, line_start, line_end, loc, complexity, documented, specced FROM symbols WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY name, arity, kind"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, language, name]) do
+      {:ok, Enum.map(rows, &symbol_map(language, &1))}
+    end
+  end
+
+  defp symbol_map(language, [name, arity, kind, public, file, first, last, loc, complexity, documented, specced]) do
+    %{
+      "language" => language,
+      "name" => name,
+      "arity" => arity,
+      "kind" => kind,
+      "public" => public == 1,
+      "file" => file,
+      "line_start" => first,
+      "line_end" => last,
+      "loc" => loc,
+      "complexity" => complexity,
+      "documented" => documented == 1,
+      "specced" => flag(specced)
+    }
+  end
+
+  defp flag(nil), do: nil
+  defp flag(value), do: value == 1
+
+  defp unit_unresolved(conn, run_id, language, name) do
+    sql =
+      "SELECT language, phase, ref, reason, file, line FROM unresolved WHERE run_id = ? AND language = ? ORDER BY phase, ref, file, line"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, language]) do
+      matching =
+        for [lang, phase, ref, reason, file, line] <- rows,
+            ref == name or String.starts_with?(ref, name <> "."),
+            do: %{
+              "language" => lang,
+              "phase" => phase,
+              "ref" => ref,
+              "reason" => reason,
+              "file" => file,
+              "line" => line
+            }
+
+      {:ok, matching}
+    end
+  end
+
+  defp edge_rows(conn, sql, params) do
+    with {:ok, rows} <- read_rows(conn, sql, params) do
+      {:ok,
+       Enum.map(rows, fn [language, kind, from, to, file, line] ->
+         %{
+           "language" => language,
+           "kind" => kind,
+           "from_unit" => from,
+           "to_unit" => to,
+           "file" => file,
+           "line" => line
+         }
+       end)}
+    end
+  end
+
+  defp collapse_edges(rows) do
+    rows
+    |> Enum.group_by(&{&1["language"], &1["from_unit"], &1["to_unit"], &1["kind"]})
+    |> Enum.map(fn {{language, from, to, kind}, refs} ->
+      first = Enum.min_by(refs, &{&1["file"], &1["line"] || 0})
+
+      %{
+        "language" => language,
+        "kind" => kind,
+        "from_unit" => from,
+        "to_unit" => to,
+        "count" => length(refs),
+        "file" => first["file"],
+        "line" => first["line"]
+      }
+    end)
+    |> Enum.sort_by(&{&1["language"], &1["from_unit"], &1["to_unit"], &1["kind"]})
+  end
+
+  defp reach(seeds, edges, direction, depth) do
+    steps = Enum.flat_map(edges, &steps(&1, direction))
+    seed_set = MapSet.new(seeds)
+    grow(seed_set, seed_set, steps, depth)
+  end
+
+  defp steps(edge, direction) do
+    from = {edge["language"], edge["from_unit"]}
+    to = {edge["language"], edge["to_unit"]}
+
+    case direction do
+      "out" -> [{from, to}]
+      "in" -> [{to, from}]
+      "both" -> [{from, to}, {to, from}]
+    end
+  end
+
+  defp grow(visited, _frontier, _steps, 0), do: visited
+
+  defp grow(visited, frontier, steps, depth) do
+    found =
+      for {source, target} <- steps,
+          MapSet.member?(frontier, source),
+          not MapSet.member?(visited, target),
+          into: MapSet.new(),
+          do: target
+
+    if MapSet.size(found) == 0 do
+      visited
+    else
+      grow(MapSet.union(visited, found), found, steps, depth - 1)
+    end
+  end
+
+  defp unit_summaries(conn, run_id) do
+    with {:ok, rows} <- read_rows(conn, @units_sql, [run_id]) do
+      {:ok,
+       Enum.map(rows, fn [language, name, kind, group, file, line, loc] ->
+         %{
+           "language" => language,
+           "name" => name,
+           "kind" => kind,
+           "group" => group,
+           "file" => file,
+           "line" => line,
+           "loc" => loc
+         }
+       end)}
+    end
+  end
+
+  defp keep_units(units, keys) do
+    Enum.filter(units, &MapSet.member?(keys, {&1["language"], &1["name"]}))
+  end
+
+  defp no_unit(run_id, name, nil), do: ~s{Run #{run_id} has no unit named "#{name}".}
+
+  defp no_unit(run_id, name, language),
+    do: ~s{Run #{run_id} has no unit named "#{name}" in language "#{language}".}
+
+  defp ss7(run_id, name, languages) do
+    ~s{Run #{run_id} has units named "#{name}" in several languages: } <>
+      Enum.join(languages, ", ") <> ". Pass --language to choose one."
+  end
+```
+
+5. Add the tests:
+
+```elixir
+  test "module_info returns unit facts, attributes, symbols, collapsed edges and unresolved references" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+
+    assert dossier["unit"] == %{
+             "language" => "elixir",
+             "name" => "Shop.Accounts",
+             "kind" => "module",
+             "group" => "shop",
+             "file" => "lib/shop/accounts.ex",
+             "line" => 1,
+             "loc" => 20,
+             "documented" => true,
+             "attributes" => %{"behaviours" => ["GenServer"], "struct" => true}
+           }
+
+    assert Enum.map(dossier["symbols"], & &1["name"]) == ["create_user", "find_user", "validate"]
+
+    assert dossier["outgoing"] == [
+             %{
+               "language" => "elixir",
+               "kind" => "remote_call",
+               "from_unit" => "Shop.Accounts",
+               "to_unit" => "Shop.Billing",
+               "count" => 1,
+               "file" => "lib/shop/accounts.ex",
+               "line" => 7
+             }
+           ]
+
+    assert dossier["outgoing_total"] == 1
+    assert Enum.map(dossier["incoming"], & &1["from_unit"]) == ["Shop.Billing", "Shop.Inventory"]
+    assert dossier["incoming_total"] == 2
+
+    assert [unresolved] = dossier["unresolved"]
+    assert unresolved["ref"] == "Shop.Accounts.legacy/0"
+    assert unresolved["reason"] == "function not found"
+    assert unresolved["line"] == 18
+
+    assert Enum.map(dossier["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+  end
+
+  test "module_info reconstructs nested attribute JSON" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Billing", %{depth: 1, language: nil})
+
+    assert dossier["unit"]["attributes"] == %{
+             "meta" => %{"owner" => "core"},
+             "tags" => ["a", "b"]
+           }
+  end
+
+  test "module_info depth adds farther neighbours" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, one} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+
+    assert Enum.map(one["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+
+    assert {:ok, two} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 2, language: nil})
+
+    assert Enum.map(two["neighbors"], & &1["name"]) ==
+             ["Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
+  end
+
+  test "module_info errors for an unknown unit naming it and the run" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.module_info(db_path, 1, "Nope", %{depth: 1, language: nil}) ==
+             {:error, ~s{Run 1 has no unit named "Nope".}}
+  end
+
+  test "module_info chooses a language and collapses repeated edges" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_mixed(db_path) == :ok
+
+    assert Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil}) ==
+             {:error,
+              ~s{Run 1 has units named "Shop.Accounts" in several languages: elixir, go. Pass --language to choose one.}}
+
+    assert Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: "rust"}) ==
+             {:error, ~s{Run 1 has no unit named "Shop.Accounts" in language "rust".}}
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: "go"})
+
+    assert dossier["unit"]["language"] == "go"
+    assert dossier["unit"]["file"] == nil
+
+    assert dossier["outgoing"] == [
+             %{
+               "language" => "go",
+               "kind" => "call",
+               "from_unit" => "Shop.Accounts",
+               "to_unit" => "Shop.Store",
+               "count" => 2,
+               "file" => "accounts.go",
+               "line" => 9
+             }
+           ]
+
+    assert dossier["incoming"] == []
+    assert dossier["incoming_total"] == 0
+    assert Enum.map(dossier["neighbors"], & &1["name"]) == ["Shop.Store"]
+  end
+```
+
+**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding `Reader.module_info/4` fails with `UndefinedFunctionError` for `Reader.module_info/4`.
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
+**Expect:** exit 0, `19 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** compare the helpers with the code above. A `"behaviours" => "GenServer"` mismatch means step 1's writer clause is missing. A collapsed edge whose `line` is 3 means `Enum.min_by/2` sorted by line before file.
 
 ### Step 16 — Module command
 
@@ -2629,11 +3395,11 @@ end
 2. Create `lib/gamio/commands/module.ex` with `@moduledoc` and
    `@spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}`.
    Implement `run/3`:
-   1. `Options.validate(opts, "module", ["depth", "run", "db"])`.
+   1. `Options.validate(opts, "module", ["depth", "language", "run", "db"])`.
    2. `Read.one_arg(args, "module", "the unit name")` gives the unit name.
    3. `Read.bounded_positive(opts, "depth", 1, 3)` gives the depth.
    4. Build the context, resolve the run, and call
-      `adapters[:store].module_info(ctx, run["id"], name, depth)`.
+      `adapters[:store].module_info(ctx, run["id"], name, %{depth: depth, language: opts["language"]})`.
    5. Return `{:ok, %{data: Map.put(dossier, "run_id", run["id"]), warnings: []}}`.
 3. In `lib/gamio/api.ex`, add
    `alias Gamio.Commands.Module, as: ModuleCommand` (the built-in `Module`
@@ -2662,7 +3428,7 @@ defmodule Gamio.Commands.ModuleTest do
 
   defp snapshot(db, dir), do: {File.read!(db), dir |> File.ls!() |> Enum.sort()}
 
-  test "returns unit facts, attributes, symbols, in/out edges and unresolved references" do
+  test "returns unit facts, attributes, symbols, collapsed edges and unresolved references" do
     {dir, db} = seed()
     assert {:ok, %{data: data, warnings: []}} = call(db, dir, ["Shop.Accounts"], %{"run" => "1"})
 
@@ -2683,9 +3449,10 @@ defmodule Gamio.Commands.ModuleTest do
     assert Enum.map(data["symbols"], & &1["name"]) == ["create_user", "find_user", "validate"]
 
     assert [outgoing] = data["outgoing"]
-    assert outgoing["from_symbol"] == %{"name" => "create_user", "arity" => 1}
     assert outgoing["to_unit"] == "Shop.Billing"
-    assert outgoing["to_symbol"] == %{"name" => "charge", "arity" => 2}
+    assert outgoing["count"] == 1
+    assert data["outgoing_total"] == 1
+    assert data["incoming_total"] == 2
 
     assert Enum.map(data["incoming"], & &1["from_unit"]) == ["Shop.Billing", "Shop.Inventory"]
 
@@ -2724,6 +3491,21 @@ defmodule Gamio.Commands.ModuleTest do
 
     assert call(db, dir, ["Nope"], %{"run" => "1"}) ==
              {:error, ~s{Run 1 has no unit named "Nope".}}
+  end
+
+  test "--language chooses between units that share a name" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    db = Path.join(dir, "facts.db")
+    :ok = Exploration.seed_mixed(db)
+
+    assert call(db, dir, ["Shop.Accounts"]) ==
+             {:error,
+              ~s{Run 1 has units named "Shop.Accounts" in several languages: elixir, go. Pass --language to choose one.}}
+
+    assert {:ok, %{data: data}} = call(db, dir, ["Shop.Accounts"], %{"language" => "go"})
+    assert data["unit"]["language"] == "go"
+    assert [%{"to_unit" => "Shop.Store", "count" => 2}] = data["outgoing"]
   end
 
   test "reads the newest run by default and --run selects an older run" do
@@ -2767,6 +3549,10 @@ defmodule Gamio.Commands.ModuleTest do
 
     assert call(db, dir, ["Shop.Accounts"], %{"run" => "1", "depth" => "0"}) ==
              {:error, "Option --depth needs a positive integer no larger than 3."}
+
+    assert call(db, dir, ["Shop.Accounts"], %{"run" => "1", "format" => "json"}) ==
+             {:error,
+              ~s{Unknown option --format for command "module". Valid options: db, depth, language, run.}}
   end
 
   test "module matches the golden file" do
@@ -2848,39 +3634,14 @@ end
       }
     ],
     "incoming": [
-      {
-        "language": "elixir",
-        "kind": "import",
-        "from_unit": "Shop.Billing",
-        "from_symbol": null,
-        "to_unit": "Shop.Accounts",
-        "to_symbol": null,
-        "file": "lib/shop/billing.ex",
-        "line": 1
-      },
-      {
-        "language": "elixir",
-        "kind": "remote_call",
-        "from_unit": "Shop.Inventory",
-        "from_symbol": null,
-        "to_unit": "Shop.Accounts",
-        "to_symbol": {"name": "create_user", "arity": 1},
-        "file": "lib/shop/inventory.ex",
-        "line": 5
-      }
+      {"language": "elixir", "kind": "import", "from_unit": "Shop.Billing", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/billing.ex", "line": 1},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Inventory", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/inventory.ex", "line": 5}
     ],
+    "incoming_total": 2,
     "outgoing": [
-      {
-        "language": "elixir",
-        "kind": "remote_call",
-        "from_unit": "Shop.Accounts",
-        "from_symbol": {"name": "create_user", "arity": 1},
-        "to_unit": "Shop.Billing",
-        "to_symbol": {"name": "charge", "arity": 2},
-        "file": "lib/shop/accounts.ex",
-        "line": 7
-      }
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Accounts", "to_unit": "Shop.Billing", "count": 1, "file": "lib/shop/accounts.ex", "line": 7}
     ],
+    "outgoing_total": 1,
     "unresolved": [
       {
         "language": "elixir",
@@ -2915,12 +3676,503 @@ end
 }
 ```
 
-**Red check:** `mix test test/gamio/commands/module_test.exs` after writing the tests, command stub and golden file and before implementing the command fails with `module Gamio.Commands.Module is not available` or a failing assertion.
-**Validate:** `mix test test/gamio/commands/module_test.exs`
-**Expect:** exit 0, `8 tests, 0 failures`.
-**If it fails:** check symbol order (`name`, `arity`, `kind`), incoming edge order (`from_unit`), and that `unresolved` matches only refs equal to the unit name or prefixed by `name <> "."`.
+**Red check:** `mix test test/gamio/commands/module_test.exs` after writing the tests and the golden file and before creating the command module fails with `Unknown command: "module"` in the left side of the assertions.
+**Validate:** `mix test test/gamio/commands/module_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** exit 0; the module test file reports `9 tests, 0 failures`; the full suite reports `0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** check symbol order (`name`, `arity`, `kind`), incoming edge order (`from_unit`), the totals, and that `unresolved` matches only refs equal to the unit name or prefixed by `name <> "."`.
 
-### Step 17 — Graph command
+### Step 17 — Value-less command-line flags
+
+**Covers:** AC9, AC11
+
+**Files:**
+- edit `lib/gamio/interface/cli.ex` — `@flags`, `assign/4`, `take_value/4`
+- edit `test/gamio/interface/cli_test.exs` — two new tests
+
+**Do:**
+1. Append these two tests before the final `end` of
+   `test/gamio/interface/cli_test.exs`:
+
+```elixir
+  test "parse/2 reads a value-less flag as true without taking the next element" do
+    assert CLI.parse("graph", ["--mermaid", "--depth", "2"]) ==
+             {:ok, [], %{"mermaid" => "true", "depth" => "2"}}
+
+    assert CLI.parse("module", ["--mermaid", "Shop.Accounts"]) ==
+             {:ok, ["Shop.Accounts"], %{"mermaid" => "true"}}
+  end
+
+  test "parse/2 rejects a value given to a value-less flag" do
+    assert CLI.parse("graph", ["--mermaid=x"]) == {:error, "Option --mermaid takes no value."}
+  end
+```
+
+2. In `lib/gamio/interface/cli.ex`:
+   1. Under the aliases add
+      `@flags ["help", "mermaid"]`
+      with the comment line `# Options that never take a value: present means "true".` above it.
+   2. Replace `assign/4` and `take_value/4` with exactly:
+
+```elixir
+  defp assign(element, rest, args, opts) do
+    [head, value] = String.split(element, "=", parts: 2)
+    name = String.replace_prefix(head, "--", "")
+
+    cond do
+      not valid_name?(name) -> {:error, o7(element)}
+      name in @flags -> {:error, o8(name)}
+      true -> walk(rest, args, Map.put(opts, name, value))
+    end
+  end
+
+  defp take_value(element, rest, args, opts) do
+    name = String.replace_prefix(element, "--", "")
+
+    cond do
+      not valid_name?(name) -> {:error, o7(element)}
+      name in @flags -> walk(rest, args, Map.put(opts, name, "true"))
+      true -> next_value(name, rest, args, opts)
+    end
+  end
+```
+
+   3. Add the message helper after `o7/1`:
+      `defp o8(name), do: "Option --#{name} takes no value."`
+
+**Red check:** `mix test test/gamio/interface/cli_test.exs` after adding the tests and before editing the CLI fails the two new tests (`--mermaid` takes `--depth` as its value).
+**Validate:** `mix test test/gamio/interface/cli_test.exs && mix credo --strict`
+**Expect:** exit 0, `12 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** `@flags` must be checked before `next_value/4`; a `"mermaid" => "--depth"` option means the flag branch is missing.
+
+### Step 18 — Mermaid renderer
+
+**Covers:** AC9
+
+**Files:**
+- create `lib/gamio/render/mermaid.ex`
+- create `test/gamio/render/mermaid_test.exs`
+
+**Do:**
+1. Write the test file first, exactly as below.
+2. Create `lib/gamio/render/mermaid.ex` with exactly this code. It draws one
+   arrow per collapsed edge (`graph/3` already collapsed them):
+
+```elixir
+defmodule Gamio.Render.Mermaid do
+  @moduledoc """
+  Renders graph data (`nodes` and collapsed `edges`) as Mermaid flowchart
+  text. Pure: it reads only its argument.
+  """
+
+  @doc """
+  Returns the Mermaid text: a `flowchart LR` header, one node line per node
+  sorted by language and name (ids `n0`, `n1`, ...), then one arrow per edge
+  labelled with its kind, sorted by language, from, to and kind.
+  """
+  @spec graph(map()) :: String.t()
+  def graph(%{"nodes" => nodes, "edges" => edges}) do
+    sorted = Enum.sort_by(nodes, &{&1["language"], &1["name"]})
+
+    ids =
+      sorted
+      |> Enum.with_index()
+      |> Map.new(fn {node, index} -> {{node["language"], node["name"]}, "n#{index}"} end)
+
+    node_lines =
+      Enum.map(sorted, fn node ->
+        id = Map.fetch!(ids, {node["language"], node["name"]})
+        "  " <> id <> "[\"" <> escape(node["name"]) <> "\"]"
+      end)
+
+    edge_lines =
+      edges
+      |> Enum.sort_by(&{&1["language"], &1["from_unit"], &1["to_unit"], &1["kind"]})
+      |> Enum.map(fn edge ->
+        from = Map.fetch!(ids, {edge["language"], edge["from_unit"]})
+        to = Map.fetch!(ids, {edge["language"], edge["to_unit"]})
+        "  #{from} -->|#{escape(edge["kind"])}| #{to}"
+      end)
+
+    Enum.join(["flowchart LR" | node_lines ++ edge_lines], "\n")
+  end
+
+  defp escape(text), do: String.replace(text, ["\"", "|"], "'")
+end
+```
+
+3. Write the tests:
+
+```elixir
+defmodule Gamio.Render.MermaidTest do
+  use ExUnit.Case, async: true
+
+  alias Gamio.Render.Mermaid
+
+  test "graph/1 renders sorted nodes and edges as Mermaid text" do
+    data = %{
+      "nodes" => [
+        %{"language" => "elixir", "name" => "Shop.Billing"},
+        %{"language" => "elixir", "name" => "Shop.Accounts"}
+      ],
+      "edges" => [
+        %{
+          "language" => "elixir",
+          "kind" => "import",
+          "from_unit" => "Shop.Billing",
+          "to_unit" => "Shop.Accounts",
+          "count" => 1,
+          "file" => "lib/shop/billing.ex",
+          "line" => 1
+        },
+        %{
+          "language" => "elixir",
+          "kind" => "remote_call",
+          "from_unit" => "Shop.Accounts",
+          "to_unit" => "Shop.Billing",
+          "count" => 3,
+          "file" => "lib/shop/accounts.ex",
+          "line" => 7
+        }
+      ]
+    }
+
+    assert Mermaid.graph(data) ==
+             Enum.join(
+               [
+                 "flowchart LR",
+                 ~s{  n0["Shop.Accounts"]},
+                 ~s{  n1["Shop.Billing"]},
+                 "  n0 -->|remote_call| n1",
+                 "  n1 -->|import| n0"
+               ],
+               "\n"
+             )
+  end
+
+  test "graph/1 returns just the header for an empty graph" do
+    assert Mermaid.graph(%{"nodes" => [], "edges" => []}) == "flowchart LR"
+  end
+
+  test "graph/1 replaces double quotes and pipes in labels" do
+    data = %{
+      "nodes" => [%{"language" => "elixir", "name" => ~s{A"B|C}}],
+      "edges" => []
+    }
+
+    assert Mermaid.graph(data) == ~s{flowchart LR\n  n0["A'B'C"]}
+  end
+end
+```
+
+**Red check:** `mix test test/gamio/render/mermaid_test.exs` after writing the test and before writing the module fails with `module Gamio.Render.Mermaid is not available`.
+**Validate:** `mix test test/gamio/render/mermaid_test.exs && mix credo --strict`
+**Expect:** exit 0, `3 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** node ids start at `n0`; the header line has no indentation and node and edge lines start with two spaces.
+
+### Step 19 — Graph read
+
+**Covers:** AC9, AC11
+
+**Files:**
+- edit `lib/gamio/ports/fact_store.ex` — add the `graph/3` callback
+- edit `lib/gamio/store/sqlite.ex` — implement `graph/3` with `@impl true`
+- edit `lib/gamio/store/sqlite/reader.ex` — add `graph/3` and its private helpers
+- edit `test/gamio/store/sqlite/reader_test.exs` — add the new tests
+
+**Do:**
+1. Append the tests below to `test/gamio/store/sqlite/reader_test.exs`.
+2. In `lib/gamio/ports/fact_store.ex`, add:
+
+```elixir
+  @callback graph(Gamio.Context.t(), pos_integer(), map()) ::
+              {:ok, map()} | {:error, String.t()}
+```
+
+3. In `lib/gamio/store/sqlite.ex`, implement `graph/3` with `@impl true`,
+   the same `@spec` as the callback and delegation to
+   `Reader.graph(ctx.db_path, run_id, opts)`.
+4. In `lib/gamio/store/sqlite/reader.ex`, add exactly this code. `opts` is
+   a map with the atom keys `scope` (`:all`, `{:unit, name}` or
+   `{:group, name}`), `direction` (`"out"`, `"in"` or `"both"`), `depth`
+   (1..5), `edge_kinds` (a sorted list of names or `nil` for every declared
+   kind), `language` (a string or `nil`) and `limit` (1..5000). It reuses
+   the helpers added in step 15.
+
+```elixir
+  @doc """
+  Reads part of the run's dependency graph: unit summaries as nodes and
+  collapsed edges (one per language, from, to and kind, with `count` and the
+  first reference's `file` and `line`) whose two ends are both nodes.
+
+  At most `limit` edges are returned in (language, from, to, kind) order;
+  `total` counts them all and `truncated` says whether some were left out.
+  """
+  @spec graph(String.t(), pos_integer(), map()) :: {:ok, map()} | {:error, String.t()}
+  def graph(db_path, run_id, opts) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = read_graph(conn, run_id, opts)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp read_graph(conn, run_id, opts) do
+    with {:ok, kinds} <- allowed_kinds(conn, run_id, opts.edge_kinds),
+         {:ok, units} <- unit_summaries(conn, run_id),
+         {:ok, rows} <- kind_edges(conn, run_id, kinds),
+         {:ok, keys} <- node_keys(conn, run_id, opts, units, rows) do
+      edges = rows |> Enum.filter(&both_in?(&1, keys)) |> collapse_edges()
+
+      {:ok,
+       %{
+         "nodes" => keep_units(units, keys),
+         "edges" => Enum.take(edges, opts.limit),
+         "total" => length(edges),
+         "truncated" => length(edges) > opts.limit
+       }}
+    end
+  end
+
+  defp both_in?(edge, keys) do
+    MapSet.member?(keys, {edge["language"], edge["from_unit"]}) and
+      MapSet.member?(keys, {edge["language"], edge["to_unit"]})
+  end
+
+  defp allowed_kinds(conn, run_id, requested) do
+    sql = "SELECT DISTINCT name FROM edge_kinds WHERE run_id = ? ORDER BY name"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      check_kinds(run_id, Enum.map(rows, &hd/1), requested)
+    end
+  end
+
+  defp check_kinds(_run_id, declared, nil), do: {:ok, declared}
+
+  defp check_kinds(run_id, declared, requested) do
+    case Enum.find(requested, &(&1 not in declared)) do
+      nil -> {:ok, requested}
+      unknown when declared == [] -> {:error, ss10(unknown, run_id)}
+      unknown -> {:error, ss9(unknown, run_id, declared)}
+    end
+  end
+
+  defp kind_edges(_conn, _run_id, []), do: {:ok, []}
+
+  defp kind_edges(conn, run_id, kinds) do
+    marks = Enum.map_join(kinds, ", ", fn _kind -> "?" end)
+
+    sql =
+      "SELECT language, kind, from_unit, to_unit, file, line FROM edges WHERE run_id = ? AND kind IN (" <>
+        marks <> ") ORDER BY language, from_unit, to_unit, kind, file, line"
+
+    edge_rows(conn, sql, [run_id | kinds])
+  end
+
+  defp node_keys(_conn, _run_id, %{scope: :all, language: nil}, units, _rows) do
+    {:ok, MapSet.new(units, &{&1["language"], &1["name"]})}
+  end
+
+  defp node_keys(_conn, _run_id, %{scope: :all, language: language}, units, _rows) do
+    keys = for unit <- units, unit["language"] == language, into: MapSet.new(), do: {language, unit["name"]}
+    {:ok, keys}
+  end
+
+  defp node_keys(conn, run_id, %{scope: {:unit, name}} = opts, _units, rows) do
+    with {:ok, language} <- find_unit(conn, run_id, name, opts.language) do
+      {:ok, reach([{language, name}], rows, opts.direction, opts.depth)}
+    end
+  end
+
+  defp node_keys(conn, run_id, %{scope: {:group, name}} = opts, _units, rows) do
+    with {:ok, seeds} <- group_seeds(conn, run_id, name, opts.language) do
+      {:ok, reach(seeds, rows, opts.direction, opts.depth)}
+    end
+  end
+
+  defp group_seeds(conn, run_id, name, language) do
+    {group_sql, group_params} =
+      with_language("SELECT language FROM groups WHERE run_id = ? AND name = ?", [run_id, name], language)
+
+    {unit_sql, unit_params} =
+      with_language(
+        "SELECT language, name FROM units WHERE run_id = ? AND group_name = ?",
+        [run_id, name],
+        language
+      )
+
+    case read_rows(conn, group_sql, group_params) do
+      {:ok, []} -> {:error, no_group(run_id, name, language)}
+      {:ok, _groups} -> unit_keys(conn, unit_sql, unit_params)
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp unit_keys(conn, sql, params) do
+    with {:ok, rows} <- read_rows(conn, sql, params) do
+      {:ok, Enum.map(rows, fn [language, name] -> {language, name} end)}
+    end
+  end
+
+  defp no_group(run_id, name, nil), do: ~s{Run #{run_id} has no group named "#{name}".}
+
+  defp no_group(run_id, name, language),
+    do: ~s{Run #{run_id} has no group named "#{name}" in language "#{language}".}
+
+  defp ss9(kind, run_id, declared) do
+    ~s{Unknown edge kind "#{kind}" for run #{run_id}. Valid edge kinds: } <>
+      Enum.join(declared, ", ") <> "."
+  end
+
+  defp ss10(kind, run_id),
+    do: ~s{Unknown edge kind "#{kind}" for run #{run_id}. The run declares no edge kinds.}
+```
+
+5. Add the tests:
+
+```elixir
+  defp graph_opts(overrides) do
+    Map.merge(
+      %{scope: :all, direction: "both", depth: 1, edge_kinds: nil, language: nil, limit: 500},
+      overrides
+    )
+  end
+
+  test "graph returns all units and collapsed edges sorted for scope all" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, graph} = Reader.graph(db_path, 1, graph_opts(%{}))
+
+    assert Enum.map(graph["nodes"], & &1["name"]) ==
+             ["Shop.Accounts", "Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
+
+    assert length(graph["edges"]) == 5
+    assert graph["total"] == 5
+    assert graph["truncated"] == false
+
+    assert hd(graph["edges"]) == %{
+             "language" => "elixir",
+             "kind" => "remote_call",
+             "from_unit" => "Shop.Accounts",
+             "to_unit" => "Shop.Billing",
+             "count" => 1,
+             "file" => "lib/shop/accounts.ex",
+             "line" => 7
+           }
+  end
+
+  test "graph scopes to a unit with direction and depth" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    opts = graph_opts(%{scope: {:unit, "Shop.Inventory"}, direction: "out"})
+    assert {:ok, graph} = Reader.graph(db_path, 1, opts)
+
+    assert Enum.map(graph["nodes"], & &1["name"]) ==
+             ["Shop.Accounts", "Shop.Inventory", "Shop.Ledger"]
+
+    assert Enum.map(graph["edges"], &{&1["from_unit"], &1["to_unit"]}) ==
+             [{"Shop.Inventory", "Shop.Accounts"}, {"Shop.Inventory", "Shop.Ledger"}]
+
+    assert {:ok, deep} = Reader.graph(db_path, 1, %{opts | depth: 2})
+    assert length(deep["nodes"]) == 4
+    assert length(deep["edges"]) == 5
+
+    assert {:ok, inc} = Reader.graph(db_path, 1, %{opts | direction: "in"})
+    assert Enum.map(inc["nodes"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+    assert length(inc["edges"]) == 1
+  end
+
+  test "graph scopes to a group and filters edge kinds" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, graph} = Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "shop"}}))
+    assert length(graph["nodes"]) == 4
+    assert length(graph["edges"]) == 5
+
+    assert {:ok, %{"nodes" => [], "edges" => [], "total" => 0}} =
+             Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "dep"}}))
+
+    assert {:ok, filtered} = Reader.graph(db_path, 1, graph_opts(%{edge_kinds: ["import"]}))
+    assert length(filtered["nodes"]) == 4
+    assert [edge] = filtered["edges"]
+    assert edge["kind"] == "import"
+  end
+
+  test "graph errors name unknown units, groups and edge kinds" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:unit, "Nope"}})) ==
+             {:error, ~s{Run 1 has no unit named "Nope".}}
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "nope"}})) ==
+             {:error, ~s{Run 1 has no group named "nope".}}
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "shop"}, language: "go"})) ==
+             {:error, ~s{Run 1 has no group named "shop" in language "go".}}
+
+    assert Reader.graph(db_path, 1, graph_opts(%{edge_kinds: ["nope"]})) ==
+             {:error, ~s{Unknown edge kind "nope" for run 1. Valid edge kinds: import, remote_call.}}
+  end
+
+  test "graph handles a run without edge kinds" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_minimal(db_path) == :ok
+
+    assert {:ok, %{"nodes" => [%{"name" => "Solo.Mod"}], "edges" => []}} =
+             Reader.graph(db_path, 1, graph_opts(%{}))
+
+    assert Reader.graph(db_path, 1, graph_opts(%{edge_kinds: ["import"]})) ==
+             {:error, ~s{Unknown edge kind "import" for run 1. The run declares no edge kinds.}}
+  end
+
+  test "graph collapses repeated edges, caps them with a limit and filters by language" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_mixed(db_path) == :ok
+
+    assert {:ok, graph} = Reader.graph(db_path, 1, graph_opts(%{}))
+    assert length(graph["nodes"]) == 6
+    assert graph["total"] == 6
+    assert graph["truncated"] == false
+
+    assert List.last(graph["edges"]) == %{
+             "language" => "go",
+             "kind" => "call",
+             "from_unit" => "Shop.Accounts",
+             "to_unit" => "Shop.Store",
+             "count" => 2,
+             "file" => "accounts.go",
+             "line" => 9
+           }
+
+    assert {:ok, capped} = Reader.graph(db_path, 1, graph_opts(%{limit: 2}))
+    assert length(capped["edges"]) == 2
+    assert capped["total"] == 6
+    assert capped["truncated"] == true
+
+    assert {:ok, go} = Reader.graph(db_path, 1, graph_opts(%{language: "go"}))
+    assert Enum.map(go["nodes"], & &1["name"]) == ["Shop.Accounts", "Shop.Store"]
+    assert length(go["edges"]) == 1
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:unit, "Shop.Accounts"}})) ==
+             {:error,
+              ~s{Run 1 has units named "Shop.Accounts" in several languages: elixir, go. Pass --language to choose one.}}
+
+    assert {:ok, scoped} =
+             Reader.graph(db_path, 1, graph_opts(%{scope: {:unit, "Shop.Accounts"}, language: "go"}))
+
+    assert Enum.map(scoped["nodes"], & &1["name"]) == ["Shop.Accounts", "Shop.Store"]
+  end
+```
+
+**Red check:** `mix test test/gamio/store/sqlite/reader_test.exs` after adding the tests and before adding `Reader.graph/3` fails with `UndefinedFunctionError` for `Reader.graph/3`.
+**Validate:** `mix test test/gamio/store/sqlite/reader_test.exs && mix credo --strict`
+**Expect:** exit 0, `25 tests, 0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** scope all includes isolated units; a scoped search keeps its starting unit among the nodes; check that `kind_edges/3` binds `[run_id | kinds]` in that order.
+
+### Step 20 — Graph command
 
 **Covers:** AC9, AC6, AC11, AC12, AC13
 
@@ -2931,36 +4183,38 @@ end
 - create `test/golden/graph.json`
 
 **Do:**
-1. Write the test file first, exactly as below.
+1. Write the test file and the golden file first, exactly as below.
 2. Create `lib/gamio/commands/graph.ex` with `@moduledoc` and
    `@spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}`.
    Implement `run/3`:
-   1. `Options.validate(opts, "graph", ["scope", "direction", "depth", "edge_kinds", "format", "run", "db"])`
-      and `Read.no_args(args, "graph")`.
+   1. `Options.validate(opts, "graph", ["scope", "direction", "depth", "edge-kinds", "language", "limit", "mermaid", "run", "db"])`
+      and `Read.no_args(args, "graph")`. Option keys are written with
+      hyphens because the command line keeps `--edge-kinds` as
+      `"edge-kinds"`.
    2. Parse `opts["scope"]` (default `"all"`): `"all"` gives
       `{:ok, :all}`; `"unit:" <> name` with a non-empty name gives
       `{:ok, {:unit, name}}`; `"group:" <> name` with a non-empty name gives
       `{:ok, {:group, name}}`; anything else returns SGR1.
    3. Parse `opts["direction"]` (default `"both"`): `"out"`, `"in"` or
       `"both"` pass; anything else returns SGR2.
-   4. `Read.bounded_positive(opts, "depth", 1, 5)` gives depth.
-   5. Parse `opts["edge_kinds"]`: absent gives `{:ok, nil}`; present splits
+   4. `Read.bounded_positive(opts, "depth", 1, 5)` gives depth;
+      `Read.bounded_positive(opts, "limit", 500, 5000)` gives limit.
+   5. Parse `opts["edge-kinds"]`: absent gives `{:ok, nil}`; present splits
       the string on `","` (`String.split(value, ",")`), trims each item
       (`String.trim/1`), returns SGR4 when any item is empty, otherwise
       returns the unique sorted item list.
-   6. Parse `opts["format"]` (default `"json"`): `"json"` or `"mermaid"`
-      pass; anything else returns SGR3.
+   6. `mermaid? = Map.has_key?(opts, "mermaid")`. The command line sets the
+      value-less flag `--mermaid` to `"true"`.
    7. Build the context, resolve the run, and call
-      `adapters[:store].graph(ctx, run["id"], %{scope: scope, direction: direction, depth: depth, edge_kinds: edge_kinds})`
-      to get `%{"nodes" => nodes, "edges" => edges}`.
-   8. `data = %{"run_id" => run["id"], "nodes" => nodes, "edges" => edges}`;
-      when format is `"mermaid"`, add `"mermaid" => Gamio.Render.Mermaid.graph(%{"nodes" => nodes, "edges" => edges})`.
+      `adapters[:store].graph(ctx, run["id"], %{scope: scope, direction: direction, depth: depth, edge_kinds: edge_kinds, language: opts["language"], limit: limit})`
+      to get `graph`, a map with `"nodes"`, `"edges"`, `"total"` and
+      `"truncated"`.
+   8. `data = Map.put(graph, "run_id", run["id"])`; when `mermaid?` is
+      true, add `"mermaid" => Gamio.Render.Mermaid.graph(graph)`.
    9. Return `{:ok, %{data: data, warnings: []}}`.
 3. In `lib/gamio/api.ex`, add `Graph` to the command alias list and the
    matching clause calling `Graph.run(args, opts, @adapters)` with the same
-   `"cwd"` check. Update the `@moduledoc` sentence that lists registered
-   commands to read:
-   `All commands are registered: collect, ingest, runs, describe, query, find, module and graph.`
+   `"cwd"` check as the `"runs"` clause.
 4. Write the tests:
 
 ```elixir
@@ -2984,7 +4238,7 @@ defmodule Gamio.Commands.GraphTest do
 
   defp snapshot(db, dir), do: {File.read!(db), dir |> File.ls!() |> Enum.sort()}
 
-  test "scope all returns every unit as nodes and every edge sorted" do
+  test "scope all returns every unit as nodes and every collapsed edge sorted" do
     {dir, db} = seed()
     assert {:ok, %{data: data, warnings: []}} = call(db, dir, %{"run" => "1"})
 
@@ -2994,10 +4248,13 @@ defmodule Gamio.Commands.GraphTest do
              ["Shop.Accounts", "Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
 
     assert length(data["edges"]) == 5
+    assert data["total"] == 5
+    assert data["truncated"] == false
     first = hd(data["edges"])
     assert first["from_unit"] == "Shop.Accounts"
     assert first["to_unit"] == "Shop.Billing"
     assert first["kind"] == "remote_call"
+    assert first["count"] == 1
     refute Map.has_key?(data, "mermaid")
   end
 
@@ -3018,7 +4275,7 @@ defmodule Gamio.Commands.GraphTest do
     assert length(deep["nodes"]) == 4
     assert length(deep["edges"]) == 5
 
-    incoming = Map.merge(opts, %{"direction" => "in"})
+    incoming = Map.put(opts, "direction", "in")
     assert {:ok, %{data: inc}} = call(db, dir, incoming)
     assert Enum.map(inc["nodes"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
     assert length(inc["edges"]) == 1
@@ -3036,16 +4293,16 @@ defmodule Gamio.Commands.GraphTest do
     assert dep["edges"] == []
 
     assert {:ok, %{data: filtered}} =
-             call(db, dir, %{"run" => "1", "edge_kinds" => "import"})
+             call(db, dir, %{"run" => "1", "edge-kinds" => "import"})
 
     assert length(filtered["nodes"]) == 4
     assert [edge] = filtered["edges"]
     assert edge["kind"] == "import"
   end
 
-  test "format mermaid keeps nodes and edges and adds the text" do
+  test "--mermaid keeps nodes and edges and adds the text" do
     {dir, db} = seed()
-    assert {:ok, %{data: data}} = call(db, dir, %{"run" => "1", "format" => "mermaid"})
+    assert {:ok, %{data: data}} = call(db, dir, %{"run" => "1", "mermaid" => "true"})
     assert length(data["nodes"]) == 4
     assert length(data["edges"]) == 5
 
@@ -3067,7 +4324,29 @@ defmodule Gamio.Commands.GraphTest do
              )
   end
 
-  test "rejects bad scope, direction, depth, edge-kinds, format and arguments" do
+  test "--limit caps collapsed edges and --language chooses between units that share a name" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    db = Path.join(dir, "facts.db")
+    :ok = Exploration.seed_mixed(db)
+
+    assert {:ok, %{data: capped}} = call(db, dir, %{"limit" => "2"})
+    assert length(capped["edges"]) == 2
+    assert capped["total"] == 6
+    assert capped["truncated"] == true
+
+    assert call(db, dir, %{"scope" => "unit:Shop.Accounts"}) ==
+             {:error,
+              ~s{Run 1 has units named "Shop.Accounts" in several languages: elixir, go. Pass --language to choose one.}}
+
+    assert {:ok, %{data: go}} =
+             call(db, dir, %{"scope" => "unit:Shop.Accounts", "language" => "go"})
+
+    assert Enum.map(go["nodes"], & &1["name"]) == ["Shop.Accounts", "Shop.Store"]
+    assert [%{"count" => 2, "file" => "accounts.go", "line" => 9}] = go["edges"]
+  end
+
+  test "rejects bad scope, direction, depth, limit, edge-kinds, options and arguments" do
     {dir, db} = seed()
     base = %{"run" => "1"}
 
@@ -3080,11 +4359,15 @@ defmodule Gamio.Commands.GraphTest do
     assert call(db, dir, Map.put(base, "depth", "6")) ==
              {:error, "Option --depth needs a positive integer no larger than 5."}
 
-    assert call(db, dir, Map.put(base, "edge_kinds", "import,,remote_call")) ==
+    assert call(db, dir, Map.put(base, "limit", "5001")) ==
+             {:error, "Option --limit needs a positive integer no larger than 5000."}
+
+    assert call(db, dir, Map.put(base, "edge-kinds", "import,,remote_call")) ==
              {:error, "Option --edge-kinds needs a comma-separated list of edge kinds."}
 
-    assert call(db, dir, Map.put(base, "format", "dot")) ==
-             {:error, "Option --format expects json or mermaid."}
+    assert call(db, dir, Map.put(base, "format", "mermaid")) ==
+             {:error,
+              ~s{Unknown option --format for command "graph". Valid options: db, depth, direction, edge-kinds, language, limit, mermaid, run, scope.}}
 
     assert call(db, dir, Map.put(base, "scope", "unit:Nope")) ==
              {:error, ~s{Run 1 has no unit named "Nope".}}
@@ -3092,7 +4375,7 @@ defmodule Gamio.Commands.GraphTest do
     assert call(db, dir, Map.put(base, "scope", "group:nope")) ==
              {:error, ~s{Run 1 has no group named "nope".}}
 
-    assert call(db, dir, Map.put(base, "edge_kinds", "nope")) ==
+    assert call(db, dir, Map.put(base, "edge-kinds", "nope")) ==
              {:error,
               ~s{Unknown edge kind "nope" for run 1. Valid edge kinds: import, remote_call.}}
 
@@ -3107,7 +4390,7 @@ defmodule Gamio.Commands.GraphTest do
     :ok = Exploration.seed(db)
     :ok = Exploration.seed_minimal(db)
 
-    assert {:ok, %{data: newest}} = call(db, dir, [])
+    assert {:ok, %{data: newest}} = call(db, dir)
     assert newest["run_id"] == 2
     assert Enum.map(newest["nodes"], & &1["name"]) == ["Solo.Mod"]
     assert newest["edges"] == []
@@ -3122,21 +4405,24 @@ defmodule Gamio.Commands.GraphTest do
     empty = Path.join(dir, "empty.db")
     File.touch!(empty)
 
-    assert call(empty, dir, []) ==
+    assert call(empty, dir) ==
              {:error, "No runs in the store at #{empty}. Run gamio collect first."}
   end
 
-  test "graph matches the golden file" do
+  test "graph matches the golden file and the --mermaid flag works from the command line" do
     {_dir, db} = seed()
     {json, status} = CLI.run(["graph", "--scope", "all", "--db", db, "--run", "1"])
     assert status == 0
     assert Jason.decode!(json) == Exploration.golden("graph")
+
+    {mermaid_json, 0} = CLI.run(["graph", "--mermaid", "--db", db, "--run", "1"])
+    assert Jason.decode!(mermaid_json)["data"]["mermaid"] =~ "flowchart LR"
   end
 
   test "graph leaves the store unchanged" do
     {dir, db} = seed()
     before = snapshot(db, dir)
-    assert {:ok, _result} = call(db, dir, %{"run" => "1"})
+    assert {:ok, _result} = call(db, dir, %{"run" => "1", "mermaid" => "true"})
     assert snapshot(db, dir) == before
   end
 end
@@ -3150,105 +4436,308 @@ end
   "data": {
     "run_id": 1,
     "nodes": [
-      {
-        "language": "elixir",
-        "name": "Shop.Accounts",
-        "kind": "module",
-        "group": "shop",
-        "file": "lib/shop/accounts.ex",
-        "line": 1,
-        "loc": 20
-      },
-      {
-        "language": "elixir",
-        "name": "Shop.Billing",
-        "kind": "module",
-        "group": "shop",
-        "file": "lib/shop/billing.ex",
-        "line": 1,
-        "loc": 15
-      },
-      {
-        "language": "elixir",
-        "name": "Shop.Inventory",
-        "kind": "module",
-        "group": "shop",
-        "file": "lib/shop/inventory.ex",
-        "line": 1,
-        "loc": 12
-      },
-      {
-        "language": "elixir",
-        "name": "Shop.Ledger",
-        "kind": "module",
-        "group": "shop",
-        "file": "lib/shop/ledger.ex",
-        "line": 1,
-        "loc": 10
-      }
+      {"language": "elixir", "name": "Shop.Accounts", "kind": "module", "group": "shop", "file": "lib/shop/accounts.ex", "line": 1, "loc": 20},
+      {"language": "elixir", "name": "Shop.Billing", "kind": "module", "group": "shop", "file": "lib/shop/billing.ex", "line": 1, "loc": 15},
+      {"language": "elixir", "name": "Shop.Inventory", "kind": "module", "group": "shop", "file": "lib/shop/inventory.ex", "line": 1, "loc": 12},
+      {"language": "elixir", "name": "Shop.Ledger", "kind": "module", "group": "shop", "file": "lib/shop/ledger.ex", "line": 1, "loc": 10}
     ],
     "edges": [
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Accounts", "to_unit": "Shop.Billing", "count": 1, "file": "lib/shop/accounts.ex", "line": 7},
+      {"language": "elixir", "kind": "import", "from_unit": "Shop.Billing", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/billing.ex", "line": 1},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Billing", "to_unit": "Shop.Inventory", "count": 1, "file": "lib/shop/billing.ex", "line": 6},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Inventory", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/inventory.ex", "line": 5},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Inventory", "to_unit": "Shop.Ledger", "count": 1, "file": "lib/shop/inventory.ex", "line": 7}
+    ],
+    "total": 5,
+    "truncated": false
+  }
+}
+```
+
+**Red check:** `mix test test/gamio/commands/graph_test.exs` after writing the tests and the golden file and before creating the command module fails with `Unknown command: "graph"` in the left side of the assertions.
+**Validate:** `mix test test/gamio/commands/graph_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** exit 0; the graph test file reports `9 tests, 0 failures`; the full suite reports `0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** `edge-kinds` absent is `nil` (all kinds) and an explicit list is sorted unique; the Mermaid key is added only when `"mermaid"` is a key of the options; an option named `edge_kinds` with an underscore is unreachable from the command line.
+
+### Step 21 — `gamio help`
+
+**Covers:** AC14, AC11
+
+**Files:**
+- edit `lib/gamio/api.ex` — `commands/0`, the `"help"` clause, the missing and unknown command messages, the `@moduledoc`
+- edit `lib/gamio/interface/cli.ex` — `run/1` turns any `--help` into `help`
+- edit `test/gamio/api_test.exs` — two messages and one new test
+- edit `test/gamio/interface/cli_test.exs` — three messages and one new test
+- edit `test/golden/cli_unknown_command.json` — the new unknown-command message
+- create `test/golden/help.json`
+
+**Do:**
+1. Edit the tests and golden files first:
+   1. In `test/gamio/api_test.exs` and `test/gamio/interface/cli_test.exs`,
+      replace every `~s(Unknown command: "__no_such_command__".)` with
+      `~s(Unknown command: "__no_such_command__". Run gamio help to list the commands.)`
+      and every `"Missing command."` with
+      `"Missing command. Run gamio help to list the commands."`.
+   2. Replace the whole content of `test/golden/cli_unknown_command.json`
+      with:
+
+```json
+{
+  "ok": false,
+  "error": "Unknown command: \"__no_such_command__\". Run gamio help to list the commands."
+}
+```
+
+   3. Append this test to `test/gamio/api_test.exs`:
+
+```elixir
+  test "help lists every command sorted by name" do
+    assert {:ok, %{data: %{"commands" => commands}, warnings: []}} = API.run("help", [], %{})
+
+    assert Enum.map(commands, & &1["name"]) ==
+             ["collect", "describe", "find", "graph", "help", "ingest", "module", "query", "runs"]
+
+    assert commands == API.commands()
+  end
+```
+
+   4. Append this test to `test/gamio/interface/cli_test.exs`:
+
+```elixir
+  test "help, --help and a command with --help print the help golden with status 0" do
+    golden = "test/golden/help.json" |> File.read!() |> Jason.decode!()
+
+    for argv <- [["help"], ["--help"], ["runs", "--help"], ["query", "SELECT 1", "--help"]] do
+      {json, status} = CLI.run(argv)
+      assert status == 0
+      assert Jason.decode!(json) == golden
+    end
+  end
+```
+
+   5. Create `test/golden/help.json` with exactly this content:
+
+```json
+{
+  "ok": true,
+  "data": {
+    "commands": [
       {
-        "language": "elixir",
-        "kind": "remote_call",
-        "from_unit": "Shop.Accounts",
-        "from_symbol": {"name": "create_user", "arity": 1},
-        "to_unit": "Shop.Billing",
-        "to_symbol": {"name": "charge", "arity": 2},
-        "file": "lib/shop/accounts.ex",
-        "line": 7
+        "name": "collect",
+        "summary": "Run the language extractors on a clean git repository and store one run.",
+        "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of dependencies (elixir only)."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Collect only this language; default: every language detected under the root."},
+          {"name": "phases", "value": "LIST", "default": "source,beam,groups", "description": "Comma-separated extractor phases (elixir only)."},
+          {"name": "root", "value": "PATH", "default": "<cwd>", "description": "The project root to collect."}
+        ]
       },
       {
-        "language": "elixir",
-        "kind": "import",
-        "from_unit": "Shop.Billing",
-        "from_symbol": null,
-        "to_unit": "Shop.Accounts",
-        "to_symbol": null,
-        "file": "lib/shop/billing.ex",
-        "line": 1
+        "name": "describe",
+        "summary": "Describe the store tables and columns, the run's edge kinds and the analyses for its languages.",
+        "usage": "gamio describe [--topic TOPIC] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "topic", "value": "TOPIC", "default": null, "description": "One of tables, edge_kinds, analyses or table:NAME; default: everything."}
+        ]
       },
       {
-        "language": "elixir",
-        "kind": "remote_call",
-        "from_unit": "Shop.Billing",
-        "from_symbol": {"name": "charge", "arity": 2},
-        "to_unit": "Shop.Inventory",
-        "to_symbol": {"name": "restock", "arity": 2},
-        "file": "lib/shop/billing.ex",
-        "line": 6
+        "name": "find",
+        "summary": "Find units, symbols, edges or groups of one run with a structured filter, without SQL.",
+        "usage": "gamio find --entity NAME [--where JSON] [--fields JSON] [--order JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "cursor", "value": "N", "default": "0", "description": "Offset of the first row; pass the next value of the previous answer."},
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "entity", "value": "NAME", "default": null, "description": "Required: edges, groups, symbols or units."},
+          {"name": "fields", "value": "JSON", "default": null, "description": "JSON array of field names; default: every field of the entity."},
+          {"name": "limit", "value": "N", "default": "100", "description": "Rows per page, 1 to 1000."},
+          {"name": "order", "value": "JSON", "default": null, "description": "JSON array like [\"field\", \"field desc\"]; default: the entity's natural order."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "where", "value": "JSON", "default": null, "description": "JSON object mapping a field to a value, or to {\"op\": value} with op eq, ne, lt, lte, gt, gte, like or in."}
+        ]
       },
       {
-        "language": "elixir",
-        "kind": "remote_call",
-        "from_unit": "Shop.Inventory",
-        "from_symbol": null,
-        "to_unit": "Shop.Accounts",
-        "to_symbol": {"name": "create_user", "arity": 1},
-        "file": "lib/shop/inventory.ex",
-        "line": 5
+        "name": "graph",
+        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
+        "usage": "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Hops from a unit or group scope, 1 to 5."},
+          {"name": "direction", "value": "out|in|both", "default": "both", "description": "Which edges to follow from a unit or group scope."},
+          {"name": "edge-kinds", "value": "LIST", "default": null, "description": "Comma-separated edge kinds; default: every kind the run declares."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Only units of this language; also chooses between units that share a name."},
+          {"name": "limit", "value": "N", "default": "500", "description": "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."},
+          {"name": "mermaid", "value": null, "default": null, "description": "Flag without a value: add the graph as Mermaid text under the mermaid key."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "scope", "value": "all|unit:NAME|group:NAME", "default": "all", "description": "The part of the graph to return."}
+        ]
       },
       {
-        "language": "elixir",
-        "kind": "remote_call",
-        "from_unit": "Shop.Inventory",
-        "from_symbol": null,
-        "to_unit": "Shop.Ledger",
-        "to_symbol": {"name": "post_entry", "arity": 2},
-        "file": "lib/shop/inventory.ex",
-        "line": 7
+        "name": "help",
+        "summary": "List every command with its options. --help after any command prints the same list.",
+        "usage": "gamio help",
+        "options": []
+      },
+      {
+        "name": "ingest",
+        "summary": "Validate one facts file and store it as a new run.",
+        "usage": "gamio ingest FILE [--root PATH] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "root", "value": "PATH", "default": null, "description": "The project root; default: the root named in the facts file."}
+        ]
+      },
+      {
+        "name": "module",
+        "summary": "Everything known about one unit: facts, attributes, symbols, collapsed edges, unresolved references and neighbours.",
+        "usage": "gamio module NAME [--depth N] [--language LANG] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Neighbour hops, 1 to 3."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Choose units of this language when several languages share a name."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "query",
+        "summary": "Run one read-only SELECT or WITH statement with ? parameters against one run. Start the SQL with SELECT or WITH, not a -- comment; add ORDER BY for stable pages.",
+        "usage": "gamio query SQL [--params JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "cursor", "value": "N", "default": "0", "description": "Offset of the first row; pass the next value of the previous answer."},
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "limit", "value": "N", "default": "100", "description": "Rows per page, 1 to 1000."},
+          {"name": "params", "value": "JSON", "default": null, "description": "JSON array of values for the ? placeholders, in order."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "runs",
+        "summary": "List runs newest first with a stale flag against the current git HEAD.",
+        "usage": "gamio runs [--limit N] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "limit", "value": "N", "default": "20", "description": "Maximum runs to list."}
+        ]
       }
     ]
   }
 }
 ```
 
-**Red check:** `mix test test/gamio/commands/graph_test.exs` after writing the tests, command stub and golden file and before implementing the command fails with `module Gamio.Commands.Graph is not available` or a failing assertion.
-**Validate:** `mix test test/gamio/commands/graph_test.exs`
-**Expect:** exit 0, `8 tests, 0 failures`.
-**If it fails:** `edge_kinds` parsed with defaults is `nil` (all kinds), an explicit list is sorted unique, and the Mermaid key is added only for `--format mermaid`, after `run_id` is in the base data.
+2. In `lib/gamio/api.ex`:
+   1. Replace the `@moduledoc` sentence that names the registered commands
+      with `All commands are registered: collect, describe, find, graph, help, ingest, module, query and runs; commands/0 lists them for gamio help.`
+   2. Change the `run(nil, _args, _opts)` clause to return
+      `{:error, "Missing command. Run gamio help to list the commands."}`.
+   3. Add this clause directly before the final catch-all clause:
 
-### Step 18 — Update architecture.md
+```elixir
+  def run("help", _args, _opts), do: {:ok, %{data: %{"commands" => commands()}, warnings: []}}
+```
+
+   4. Change the final catch-all clause to:
+
+```elixir
+  def run(command, _args, _opts) do
+    {:error, "Unknown command: #{inspect(command)}. Run gamio help to list the commands."}
+  end
+```
+
+   5. Add `commands/0` and its helpers exactly as below, after the last
+      `run/3` clause. The option lists must stay equal to each command's
+      `Options.validate/3` allowed list.
+
+```elixir
+  @doc """
+  Lists every command with its summary, usage and options, sorted by name.
+  `gamio help` prints this list; `test/golden/help.json` protects it.
+  """
+  @spec commands() :: [map()]
+  def commands do
+    [
+      command(
+        "collect",
+        "Run the language extractors on a clean git repository and store one run.",
+        "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
+        [db_option(), option("include-deps", "true|false", "false", "Also record the facts of dependencies (elixir only)."), option("language", "LANG", nil, "Collect only this language; default: every language detected under the root."), option("phases", "LIST", "source,beam,groups", "Comma-separated extractor phases (elixir only)."), option("root", "PATH", "<cwd>", "The project root to collect.")]
+      ),
+      command(
+        "describe",
+        "Describe the store tables and columns, the run's edge kinds and the analyses for its languages.",
+        "gamio describe [--topic TOPIC] [--run ID] [--db PATH]",
+        [db_option(), run_option(), option("topic", "TOPIC", nil, "One of tables, edge_kinds, analyses or table:NAME; default: everything.")]
+      ),
+      command(
+        "find",
+        "Find units, symbols, edges or groups of one run with a structured filter, without SQL.",
+        "gamio find --entity NAME [--where JSON] [--fields JSON] [--order JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        [option("cursor", "N", "0", "Offset of the first row; pass the next value of the previous answer."), db_option(), option("entity", "NAME", nil, "Required: edges, groups, symbols or units."), option("fields", "JSON", nil, "JSON array of field names; default: every field of the entity."), option("limit", "N", "100", "Rows per page, 1 to 1000."), option("order", "JSON", nil, "JSON array like [\"field\", \"field desc\"]; default: the entity's natural order."), run_option(), option("where", "JSON", nil, "JSON object mapping a field to a value, or to {\"op\": value} with op eq, ne, lt, lte, gt, gte, like or in.")]
+      ),
+      command(
+        "graph",
+        "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
+        "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        [db_option(), option("depth", "N", "1", "Hops from a unit or group scope, 1 to 5."), option("direction", "out|in|both", "both", "Which edges to follow from a unit or group scope."), option("edge-kinds", "LIST", nil, "Comma-separated edge kinds; default: every kind the run declares."), option("language", "LANG", nil, "Only units of this language; also chooses between units that share a name."), option("limit", "N", "500", "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."), option("mermaid", nil, nil, "Flag without a value: add the graph as Mermaid text under the mermaid key."), run_option(), option("scope", "all|unit:NAME|group:NAME", "all", "The part of the graph to return.")]
+      ),
+      command(
+        "help",
+        "List every command with its options. --help after any command prints the same list.",
+        "gamio help",
+        []
+      ),
+      command(
+        "ingest",
+        "Validate one facts file and store it as a new run.",
+        "gamio ingest FILE [--root PATH] [--db PATH]",
+        [db_option(), option("root", "PATH", nil, "The project root; default: the root named in the facts file.")]
+      ),
+      command(
+        "module",
+        "Everything known about one unit: facts, attributes, symbols, collapsed edges, unresolved references and neighbours.",
+        "gamio module NAME [--depth N] [--language LANG] [--run ID] [--db PATH]",
+        [db_option(), option("depth", "N", "1", "Neighbour hops, 1 to 3."), option("language", "LANG", nil, "Choose units of this language when several languages share a name."), run_option()]
+      ),
+      command(
+        "query",
+        "Run one read-only SELECT or WITH statement with ? parameters against one run. Start the SQL with SELECT or WITH, not a -- comment; add ORDER BY for stable pages.",
+        "gamio query SQL [--params JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        [option("cursor", "N", "0", "Offset of the first row; pass the next value of the previous answer."), db_option(), option("limit", "N", "100", "Rows per page, 1 to 1000."), option("params", "JSON", nil, "JSON array of values for the ? placeholders, in order."), run_option()]
+      ),
+      command(
+        "runs",
+        "List runs newest first with a stale flag against the current git HEAD.",
+        "gamio runs [--limit N] [--db PATH]",
+        [db_option(), option("limit", "N", "20", "Maximum runs to list.")]
+      )
+    ]
+  end
+
+  defp command(name, summary, usage, options) do
+    %{"name" => name, "summary" => summary, "usage" => usage, "options" => options}
+  end
+
+  defp option(name, value, default, description) do
+    %{"name" => name, "value" => value, "default" => default, "description" => description}
+  end
+
+  defp db_option, do: option("db", "PATH", "<cwd>/.gamio/facts.db", "The store file.")
+  defp run_option, do: option("run", "ID", "newest", "The run to read; gamio runs lists them.")
+```
+
+3. In `lib/gamio/interface/cli.ex`, make the first line of `run/1`
+   `argv = if "--help" in argv, do: ["help"], else: argv` and add this
+   sentence to its `@doc`: `Any element equal to "--help" turns the whole
+   line into the help command.`
+
+**Red check:** `mix test test/gamio/api_test.exs test/gamio/interface/cli_test.exs` after editing the tests and golden files and before editing the code fails the message assertions and `UndefinedFunctionError` for `Gamio.API.commands/0`.
+**Validate:** `mix test test/gamio/api_test.exs test/gamio/interface/cli_test.exs && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** exit 0; the two files report `17 tests, 0 failures`; the full suite reports `0 failures`; Credo's last line reads `found no issues.`
+**If it fails:** compare `commands/0` with `test/golden/help.json` entry by entry; a decoded difference names the command. If a command's option list differs from its `Options.validate/3` allowed list, stop and report both lists.
+
+### Step 22 — Update architecture.md
 
 **Covers:** docs
 
@@ -3256,28 +4745,21 @@ end
 - edit `.opencode/docs/architecture.md`
 
 **Do:**
+Each edit below names the line or bullet to find by its first words. If one
+of them is not in the file, stop and report the nearest lines; do not
+reword anything else.
 1. Run `mix test` and note the number `NNN` of tests in the summary line;
-   run `mix test --cover` and note the `Total` percentage `NN.NN` for the
-   two substitutions in item 9.
-2. In §1's current-state table, replace
-   `| Read-only exploration commands (\`describe\`, \`query\`, \`find\`, \`module\`, \`graph\`) | not started |`
-   with
-   `| Read-only exploration commands (\`describe\`, \`query\`, \`find\`, \`module\`, \`graph\`) | built |`.
-3. In §1, replace the two-line "Last reconciled" entry
-   `- Last reconciled: 2026-12-11, at commit \`940351e\` plus feature 001 (the` /
-   `  facts reader, the store and the \`ingest\`, \`collect\` and \`runs\` commands).`
-   with
-   `- Last reconciled: 2026-12-21, at commit \`07b46ad\` plus features 002 and 003 (the Elixir extractor and the read-only exploration commands).`
-   on one line (the formatter of this Markdown file is not checked).
-4. In §3 "Domain", replace the command bullet
-
-   ```
-   - `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs` —
-     one module per command, under `lib/gamio/commands/`;
-     `Gamio.Commands.Options` validates their options.
-   ```
-
-   with
+   run `mix test --cover` and note the `Total` percentage `NN.NN` and
+   today's date `YYYY-MM-DD` for item 9.
+2. In §1's current-state table, replace the row that starts with
+   `| Read-only exploration commands` so its last cell reads `built`:
+   `| Read-only exploration commands (\`describe\`, \`query\`, \`find\`, \`module\`, \`graph\`) and \`gamio help\` | built |`.
+3. In §1, replace the whole bullet that starts with `- Last reconciled:`
+   (all its lines) with one line:
+   `- Last reconciled: YYYY-MM-DD, after feature 003 (the read-only exploration commands and \`gamio help\`).`
+4. In §3 "Domain", replace the whole bullet that starts with
+   ``- `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs` —``
+   with:
 
    ```
    - `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs`,
@@ -3285,35 +4767,32 @@ end
      `Gamio.Commands.Module`, `Gamio.Commands.Graph` — one module per command,
      under `lib/gamio/commands/`; `Gamio.Commands.Options` validates their
      options and `Gamio.Commands.Read` holds the read commands' shared
-     context, run selection and numeric option helpers.
+     context, run selection and numeric option helpers. `Gamio.API.commands/0`
+     is the one list of commands and options that `gamio help` prints.
    - `Gamio.Query.Guard`, `Gamio.Query.Schema`, `Gamio.Query.Params` and
      `Gamio.Query.Builder` — pure query helpers under `lib/gamio/query/`:
      the read-only statement check, the static table and find-entity
-     metadata, `--params` decoding, and structured find SQL and pagination
-     wrapping (feature 003).
+     metadata, `--params` decoding, and structured find SQL (feature 003).
    ```
 
-5. In §3 "Ports", replace
-   `- \`Gamio.FactStore\` — implemented by the SQLite store.`
+5. In §3 "Ports", replace the line
+   ``- `Gamio.FactStore` — implemented by the SQLite store.``
    with
-   `- \`Gamio.FactStore\` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers and graph views).`
-   After the `Gamio.Analysis` bullet paragraph (ending `(feature 004).`), add
-   the bullet:
-   `- \`Gamio.Analysis.Catalog\` — lists the analyses matching a run's languages; returns \`[]\` until feature 004 fills it. File: \`lib/gamio/analysis/catalog.ex\` (feature 003).`
-6. In §3 "Renderers", replace the first bullet
-   `- \`lib/gamio/render/markdown.ex\` and \`lib/gamio/render/mermaid.ex\` — text`
-   plus its continuation `  for people (feature 005).`
-   with
-   `- \`Gamio.Render.Mermaid\` (\`lib/gamio/render/mermaid.ex\`) — Mermaid text for \`graph\`, built by feature 003 and reused by feature 005; \`Gamio.Render.Markdown\` (\`lib/gamio/render/markdown.ex\`) arrives with feature 005.`
-7. In §4's table, replace the "Query guard and builder" row rule cell
-   `Enforces read-only SQL and builds SQL with parameters from a structured query. No database access of its own`
-   with
-   `Enforces read-only SQL, holds the static table and find-entity metadata, decodes option JSON and builds SQL with parameters from a structured query and pagination wrappers. No database access of its own`.
-   Replace the "Analyses" row rule cell
-   `One module per catalog analysis, implementing \`Gamio.Analysis\`. Returns data; never renders, never touches a database or a file`
-   with
+   ``- `Gamio.FactStore` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers and graph views with collapsed edges).``
+   After the `Gamio.Analysis` bullet paragraph (ending `(feature 004).`),
+   add the bullet:
+   ``- `Gamio.Analysis.Catalog` — lists the analyses matching a run's languages; returns `[]` until feature 004 fills it. File: `lib/gamio/analysis/catalog.ex` (feature 003).``
+6. In §3 "Renderers", replace the bullet that starts with
+   ``- `lib/gamio/render/markdown.ex` and `lib/gamio/render/mermaid.ex` — text``
+   (all its lines) with
+   ``- `Gamio.Render.Mermaid` (`lib/gamio/render/mermaid.ex`) — Mermaid text for `graph --mermaid`, built by feature 003 and reused by feature 005; `Gamio.Render.Markdown` (`lib/gamio/render/markdown.ex`) arrives with feature 005.``
+7. In §4's table, replace the rule cell of the row that starts with
+   `| Query guard and builder` with
+   `Enforces read-only SQL, holds the static table and find-entity metadata, decodes option JSON and builds SQL with parameters from a structured query. No database access of its own`.
+   Replace the rule cell of the row that starts with `| Analyses` with
    `One module per catalog analysis, implementing \`Gamio.Analysis\`, plus \`Gamio.Analysis.Catalog\` listing them. Returns data; never renders, never touches a database or a file`.
-8. In §5 "Elixir specifics", replace the Jason bullet (from `- Jason is called in exactly three modules:` through `compared after decoding (section 7).`) with:
+8. In §5, replace the whole bullet that starts with
+   `- Jason is called in exactly` (all its lines) with:
 
    ```
    - Jason is called in exactly six modules: `Gamio.Facts` decodes facts-file
@@ -3322,27 +4801,29 @@ end
      back into unit attributes, `Gamio.Query.Params` decodes `--params`,
      `Gamio.Query.Builder` decodes `--where`, `--fields` and `--order`, and
      the interface edge encodes the output document (decision D-9). No other
-     module calls `Jason`. Do not use Elixir's built-in `JSON` module: it does
-     not exist on Elixir 1.17 (decision D-5). Test code may decode with
-     `Jason.decode!/1`, because golden outputs are compared after decoding
-     (section 7).
+     module calls `Jason`. Do not use Elixir's built-in `JSON` module
+     (decision D-5). Test code may decode with `Jason.decode!/1`, because
+     golden outputs are compared after decoding (section 7).
    ```
 
-9. In §7, replace `87.82% on 2026-12-11` with `NN.NN% on 2026-12-21` where
-   `NN.NN` is the number read in Do.1. Replace
-   `Today's suite: 104 tests under \`test/gamio/\` and \`test/support/\`, plus the`
-   `golden file \`test/golden/cli_unknown_command.json\`, compared after decoding;`
-   with
-   `Today's suite: NNN tests under \`test/gamio/\` and \`test/support/\`, plus the`
-   `golden files \`test/golden/cli_unknown_command.json\`, \`test/golden/describe.json\`, \`test/golden/find.json\`, \`test/golden/graph.json\`, \`test/golden/module.json\` and \`test/golden/query.json\`, compared after decoding;`
-   where `NNN` is the number read in Do.1.
-10. In §8, in the "Ownership and the write boundary" bullet, after
+9. In §6's command table, replace the parameter cell of these rows:
+   - row starting ``| `query` `` → `` `sql`, `params`, `limit` (default 100, at most 1000), `cursor`, `run` ``
+   - row starting ``| `find` `` → `` `entity`, `where`, `fields`, `order`, `limit` (default 100, at most 1000), `cursor`, `run` ``
+   - row starting ``| `module` `` → `` `name`, `depth` (default 1, at most 3), `language`, `run` ``
+   - row starting ``| `graph` `` → `` `scope`, `direction`, `depth`, `edge-kinds`, `language`, `limit` (default 500, at most 5000), `mermaid` (flag), `run` ``
+10. In §7, replace the coverage figure in the sentence that contains
+    `mix test --cover`, ` on ` and a date (today `87.82% on 2026-12-11`)
+    with `NN.NN% on YYYY-MM-DD`. Replace the sentence that starts with
+    `Today's suite:` up to its golden-file list with
+    `Today's suite: NNN tests under \`test/gamio/\` and \`test/support/\`, plus the golden files \`test/golden/cli_unknown_command.json\`, \`test/golden/help.json\`, \`test/golden/describe.json\`, \`test/golden/find.json\`, \`test/golden/graph.json\`, \`test/golden/module.json\` and \`test/golden/query.json\`, compared after decoding;`
+    keeping whatever text followed the old golden-file list.
+11. In §8, in the "Ownership and the write boundary" bullet, after
     `error saying the statement is not read-only.` insert, on the same
     line, ` The exploration commands' temporary views live only in the connection's temporary schema and never touch the file.`
 
-**Validate:** `grep -n "Read-only exploration commands.*built" .opencode/docs/architecture.md && grep -n "Gamio.Commands.Read" .opencode/docs/architecture.md && grep -n "Gamio.Query.Guard" .opencode/docs/architecture.md && grep -n "Gamio.Analysis.Catalog" .opencode/docs/architecture.md && grep -n "Gamio.Render.Mermaid" .opencode/docs/architecture.md && grep -n "Jason is called in exactly six modules" .opencode/docs/architecture.md && grep -n "temporary views live only in the connection" .opencode/docs/architecture.md && grep -n "on 2026-12-21" .opencode/docs/architecture.md`
-**Expect:** every grep matches at least one line and the command exits 0.
-**If it fails:** stop and report the exact surrounding lines that differ; do not reword architecture beyond the ten edits above.
+**Validate:** `grep -n "Read-only exploration commands.*built" .opencode/docs/architecture.md && grep -n "Gamio.Commands.Read" .opencode/docs/architecture.md && grep -n "Gamio.Query.Guard" .opencode/docs/architecture.md && grep -n "Gamio.Analysis.Catalog" .opencode/docs/architecture.md && grep -n "Gamio.Render.Mermaid" .opencode/docs/architecture.md && grep -n "Jason is called in exactly six modules" .opencode/docs/architecture.md && grep -n "temporary views live only in the connection" .opencode/docs/architecture.md && grep -n "test/golden/help.json" .opencode/docs/architecture.md && mix compile --warnings-as-errors && mix format --check-formatted && mix test && mix credo --strict`
+**Expect:** every grep matches at least one line, the full suite reports `0 failures`, the command exits 0 and Credo's last line reads `found no issues.`
+**If it fails:** stop and report the exact surrounding lines that differ; do not reword architecture beyond the eleven edits above.
 
 ## 5. Final validation
 
@@ -3352,21 +4833,23 @@ summary line of each.
 | # | Command | Expect |
 | --- | --- | --- |
 | 1 | `mix format --check-formatted` | exit 0 |
-| 2 | `mix credo --strict` | exit 0, no violations |
+| 2 | `mix credo --strict` | exit 0, last line `found no issues.` |
 | 3 | `mix compile --warnings-as-errors` | exit 0 |
 | 4 | `mix test` | exit 0, `0 failures` |
 | 5 | `mix test --cover` | prints a `Total` line at least the baseline recorded in Preconditions (read the `Total` line; the exit status follows ExUnit's 90% threshold rule in architecture §7) |
 | 6 | `mix escript.build` | exit 0, `./gamio` exists |
-| 7 | `./gamio __no_such_command__` | exit 1, one JSON document with `"ok":false` and `"error"` |
-| 8 | `mix docs` | exit 0, `doc/index.html` exists |
-| 9 | `grep -rln "Jason" lib/gamio --include='*.ex'` | exactly six lines naming `lib/gamio/facts.ex`, `lib/gamio/interface/cli.ex`, `lib/gamio/query/builder.ex`, `lib/gamio/query/params.ex`, `lib/gamio/store/sqlite/reader.ex` and `lib/gamio/store/sqlite/writer.ex` |
-| 10 | `grep -rn "Exqlite" lib/gamio/commands lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/ports lib/gamio/facts.ex lib/gamio/api.ex` | no lines |
-| 11 | `grep -rn "to_atom" lib test/support` | no lines |
-| 12 | `grep -rn "File\.\|System\.\|Mix\.\|Exqlite" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands` | no lines |
-| 13 | `grep -rn "try do" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands lib/gamio/store` | no lines |
-| 14 | `grep -rn "Elixir\|elixir" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands/describe.ex lib/gamio/commands/query.ex lib/gamio/commands/find.ex lib/gamio/commands/module.ex lib/gamio/commands/graph.ex` | no lines |
-| 15 | `grep -rn "IO.puts\|IO.write" lib/gamio/commands lib/gamio/query lib/gamio/render lib/gamio/analysis` | no lines |
-| 16 | `grep -n "Read-only exploration commands.*built" .opencode/docs/architecture.md` | one line printing |
+| 7 | `./gamio __no_such_command__` | exit 1, one JSON document with `"ok":false` and an `"error"` that ends with `Run gamio help to list the commands.` |
+| 8 | `./gamio --help` | exit 0, one JSON document with `"ok":true` and `"commands"` |
+| 9 | `mix docs` | exit 0, `doc/index.html` exists |
+| 10 | `grep -rln "Jason" lib/gamio --include='*.ex'` | exactly six lines naming `lib/gamio/facts.ex`, `lib/gamio/interface/cli.ex`, `lib/gamio/query/builder.ex`, `lib/gamio/query/params.ex`, `lib/gamio/store/sqlite/reader.ex` and `lib/gamio/store/sqlite/writer.ex` |
+| 11 | `grep -rn "Exqlite" lib/gamio/commands lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/ports lib/gamio/facts.ex lib/gamio/api.ex` | no lines |
+| 12 | `grep -rn "to_atom" lib test/support` | no lines |
+| 13 | `grep -rn "File\.\|System\.\|Mix\.\|Exqlite" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands` | no lines |
+| 14 | `grep -rn "try do" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands lib/gamio/store` | no lines |
+| 15 | `grep -rn "Elixir\|elixir" lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/commands/describe.ex lib/gamio/commands/query.ex lib/gamio/commands/find.ex lib/gamio/commands/module.ex lib/gamio/commands/graph.ex` | no lines |
+| 16 | `grep -rn "IO.puts\|IO.write" lib/gamio/commands lib/gamio/query lib/gamio/render lib/gamio/analysis` | no lines |
+| 17 | `grep -n '"edge_kinds"' lib/gamio/commands/graph.ex` | no lines (the graph option key is `"edge-kinds"`, with a hyphen) |
+| 18 | `grep -n "Read-only exploration commands.*built" .opencode/docs/architecture.md` | one line printing |
 
 Acceptance criteria. Each one must be proven by a check that passed. Same
 mapping as the product doc §3, with the exact commands.
@@ -3380,9 +4863,10 @@ mapping as the product doc §3, with the exact commands.
 | AC5 | `Gamio.Commands.QueryTest` "truncates with total and next and returns the next page with --cursor", `Gamio.Commands.FindTest` "paginates find rows with total and next" and `Gamio.Commands.ReadTest` "limit/1 and bounded_positive/4 enforce positive bounds" | `mix test test/gamio/commands/query_test.exs test/gamio/commands/find_test.exs test/gamio/commands/read_test.exs` | exit 0 |
 | AC6 | Each command test's newest/`--run`/unknown-run/no-runs test, `Gamio.Commands.ReadTest` "resolve_run/3 passes nil for no --run and the parsed id for --run", and `Gamio.Store.SQLite.ReaderTest` "resolve_run returns the newest run by default and a requested run by id" | `mix test test/gamio/store/sqlite/reader_test.exs test/gamio/commands/read_test.exs test/gamio/commands/describe_test.exs test/gamio/commands/query_test.exs test/gamio/commands/find_test.exs test/gamio/commands/module_test.exs test/gamio/commands/graph_test.exs` | exit 0 |
 | AC7 | `Gamio.Commands.ModuleTest` "an unknown unit is an error naming it" | `mix test test/gamio/commands/module_test.exs` | exit 0 |
-| AC8 | `Gamio.Commands.ModuleTest` "returns unit facts, attributes, symbols, in/out edges and unresolved references", "reconstructs nested attributes from JSON rows" and "depth adds neighbours within the requested hops" | `mix test test/gamio/commands/module_test.exs` | exit 0 |
-| AC9 | `Gamio.Commands.GraphTest` scope, direction, depth, edge-kinds and format tests and `Gamio.Render.MermaidTest` "renders sorted nodes and edges as Mermaid text" | `mix test test/gamio/commands/graph_test.exs test/gamio/render/mermaid_test.exs` | exit 0 |
+| AC8 | `Gamio.Commands.ModuleTest` "returns unit facts, attributes, symbols, collapsed edges and unresolved references", "reconstructs nested attributes from JSON rows", "depth adds neighbours within the requested hops" and "--language chooses between units that share a name"; `Gamio.Store.SQLite.WriterTest` one-item list test | `mix test test/gamio/commands/module_test.exs test/gamio/store/sqlite/writer_test.exs` | exit 0 |
+| AC9 | `Gamio.Commands.GraphTest` scope, direction, depth, edge-kinds, limit, language and `--mermaid` tests, `Gamio.Render.MermaidTest` "renders sorted nodes and edges as Mermaid text" and `Gamio.Interface.CLITest` value-less flag tests | `mix test test/gamio/commands/graph_test.exs test/gamio/render/mermaid_test.exs test/gamio/interface/cli_test.exs` | exit 0 |
 | AC10 | `Gamio.Commands.FindTest` "filters units with where, fields and order and converts booleans", "filters symbols, edges and groups with operators" and "paginates find rows with total and next" | `mix test test/gamio/commands/find_test.exs` | exit 0 |
-| AC11 | Validation tests in `test/gamio/query/{guard,params,builder}_test.exs`, `test/gamio/commands/read_test.exs` and each of the five command test files | `mix test test/gamio/query/guard_test.exs test/gamio/query/schema_test.exs test/gamio/query/params_test.exs test/gamio/query/builder_test.exs test/gamio/commands/read_test.exs test/gamio/commands/describe_test.exs test/gamio/commands/query_test.exs test/gamio/commands/find_test.exs test/gamio/commands/module_test.exs test/gamio/commands/graph_test.exs` | exit 0 |
+| AC11 | Validation tests in `test/gamio/query/{guard,params,builder}_test.exs`, `test/gamio/commands/{options,read}_test.exs` and each of the five command test files | `mix test test/gamio/query/guard_test.exs test/gamio/query/schema_test.exs test/gamio/query/params_test.exs test/gamio/query/builder_test.exs test/gamio/commands/options_test.exs test/gamio/commands/read_test.exs test/gamio/commands/describe_test.exs test/gamio/commands/query_test.exs test/gamio/commands/find_test.exs test/gamio/commands/module_test.exs test/gamio/commands/graph_test.exs` | exit 0 |
 | AC12 | Golden tests in `test/gamio/commands/describe_test.exs`, `query_test.exs`, `find_test.exs`, `module_test.exs` and `graph_test.exs` | `mix test test/gamio/commands/describe_test.exs test/gamio/commands/query_test.exs test/gamio/commands/find_test.exs test/gamio/commands/module_test.exs test/gamio/commands/graph_test.exs` | exit 0 |
 | AC13 | "leaves the store unchanged" tests in the five command test files and `Gamio.Store.SQLite.ReaderTest` "query leaves the store file unchanged" | `mix test test/gamio/commands/describe_test.exs test/gamio/commands/query_test.exs test/gamio/commands/find_test.exs test/gamio/commands/module_test.exs test/gamio/commands/graph_test.exs test/gamio/store/sqlite/reader_test.exs` | exit 0 |
+| AC14 | `Gamio.APITest` "help lists every command sorted by name" and `Gamio.Interface.CLITest` "help, --help and a command with --help print the help golden with status 0" | `mix test test/gamio/api_test.exs test/gamio/interface/cli_test.exs` | exit 0 |

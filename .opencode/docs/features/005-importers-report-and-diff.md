@@ -12,7 +12,9 @@ never deleted.
 **Status:** draft
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-21
-**Architecture version:** commit e31b4c6 of `.opencode/docs/architecture.md`
+**Architecture version:** commit e31b4c6 of `.opencode/docs/architecture.md`,
+revised 2026-12-22 with the shared decisions S1–S13 (Elixir 1.18 minimum,
+JSON by default, bounded output, `gamio help`, non-dependency edge kinds)
 **Build doc:** `.opencode/docs/builds/005-importers-report-and-diff.md`
 
 ---
@@ -84,13 +86,18 @@ project's purity rules locally and in CI.
    then each association is stored as an edge of its own kind `ecto_assoc`,
    separate from cross-references between modules, with aliases and
    `through:` chains resolved, and an unresolvable association is recorded as
-   an unresolved reference instead of being dropped.
+   an unresolved reference instead of being dropped. The `ecto_assoc` kind
+   declares `dependency: false`, so coupling analyses, report dependency
+   graphs and diff edge counts ignore it unless a caller names it in
+   `edge_kinds`. A module counts as a schema when it uses `Ecto.Schema` or
+   holds a `schema`/`embedded_schema` block (wrapper macros included).
 5. Given a run with coverage data, when `risk.untested_complexity` runs, then
    it returns functions with cyclomatic complexity of at least 5 and less
    than 80% line coverage, ordered by `complexity × uncovered lines` first,
    then complexity, unit, name, arity and kind, with the coverage, complexity,
    uncovered lines and score in each finding and the function's file and line
-   as evidence.
+   as evidence. Like every analysis since feature 004, it returns all its
+   findings; `analyze` and `report` apply the default limit (10).
 6. Given a run with Ecto data and at least one association in scope, when
    `data.ecto_graph` runs, then it returns one finding carrying the graph as
    data: sorted node names and the sorted `ecto_assoc` edges with their file
@@ -98,15 +105,23 @@ project's purity rules locally and in CI.
 7. Given two runs, when `gamio diff --from A --to B` runs, then the answer
    lists the units added and removed, the dependency cycles that appeared and
    disappeared, and `{from, to, delta}` for units, symbols, edges, unresolved
-   references, total lines of code and total complexity, plus covered and
+   references, total lines of code and total complexity (edges count only
+   dependency kinds), plus covered and
    relevant line deltas when both runs hold coverage and total and
    by-severity issue deltas when both runs hold issues.
 8. Given a run and a profile (`overview`, `boundaries` or `risk`), when
-   `gamio report --profile NAME` runs, then stdout is a Markdown document
-   with a Mermaid dependency graph of the scoped units and edges, an Ecto
-   association diagram in `overview` when Ecto data exists, and the profile's
-   analyses rendered in fixed order without color or images.
-9. Given Gamio's source tree, when the custom Credo check runs through
+   `gamio report --profile NAME` runs, then stdout is the standard JSON
+   document `{"ok":true,"data":{"run_id":N,"profile":NAME,"markdown":...}}`
+   holding the whole Markdown document (never cut); with `--format md`
+   stdout is that raw Markdown. The document has a Mermaid dependency graph
+   of the scoped units with one arrow per `{from, to, kind}` (dependency
+   kinds only) and at most 100 nodes, followed by `Graph truncated: showing
+   N of M units.` when cut; an association diagram in `overview` when Ecto
+   data exists; and the profile's analyses in fixed order, each cut to its
+   default limit with `Showing N of M findings.` when cut, without color or
+   images.
+9. Given Gamio's source tree, when the custom Credo check (kept in
+   `credo/checks/`, outside `lib/`, so a `prod` build never needs Credo) runs through
    `mix credo --strict` locally or in CI's existing Lint step, then any
    reference to `Mix`, `Exqlite` or `File` in `lib/gamio/domain/` is reported
    as an issue and fails the check.
@@ -134,8 +149,9 @@ project's purity rules locally and in CI.
     message naming the missing data and the collect option to use; when
     `report` includes that analysis, the report still succeeds and renders a
     not-collected note in place of that section's findings.
-15. Given invalid input to `report` (missing or unknown profile, extra
-    arguments, unknown option, bad scope, unknown run, missing store), then
+15. Given invalid input to `report` (missing or unknown profile, unknown
+    format, extra arguments, unknown option, bad scope, unknown run, missing
+    store), then
     the answer is the standard JSON error document and exit status 1.
 16. Given an analysis and a run, when `analyze ID --format md` or
     `--format table` runs, then stdout is the rendered Markdown findings
@@ -154,7 +170,11 @@ project's purity rules locally and in CI.
     tables and setting the version while keeping earlier runs; read-only
     commands on a version 1 store answer `ok: false` with a message naming
     the store path, version 1 and version 2 and saying to run `gamio collect`
-    to upgrade.
+    to upgrade. The upgrade also adds the edge-kind `dependency` column
+    (default 1).
+19. Given `gamio help`, then the command list includes `diff` and `report`
+    with their options, `analyze`'s `--format json|md|table`, and
+    `collect`'s `--coverage` and `--credo-json` options.
 
 ### 1.5 Out of scope
 
@@ -169,7 +189,7 @@ project's purity rules locally and in CI.
 - Changing the facts file schema version (it stays 1; new record types are
   additive), adding dependencies, or writing report files to disk.
 - `--format` values for commands other than `analyze` and `graph`'s existing
-  Mermaid format; `report` is always Markdown.
+  Mermaid output; `report` takes only `json` (default) and `md`.
 - Blaming or ranking people; there is no people data in this feature.
 
 ### 1.6 Open questions resolved
@@ -198,12 +218,13 @@ mechanism are all resolved below.
 | E2 | What happens to an existing version 1 store when schema version 2 adds `coverage` and `issues`? | Migrate on write inside one transaction, keeping earlier runs; read-only commands reject version 1 with a message naming the path, both versions and telling the user to run `gamio collect` to upgrade. |
 | E3 | How do `--phases`, `--coverage` and `--credo-json` decide which importer phases run? | Phases are opt-in (`coverage`, `credo`, `ecto` added to valid `--phases`, default unchanged `source,beam,groups,xref`); `--coverage PATH` implies coverage plus source and groups; `--credo-json PATH` implies credo; `ecto` is listed in `--phases` and implies source and groups. Naming coverage or credo in `--phases` without its path fails before anything runs. Missing coverage still records the phase skipped and adds one warning that coverage is absent. |
 | E4 | What shape does `data.ecto_graph` return? | One finding (`id` `data.ecto_graph`, severity `low`, title `Ecto association graph`, subject `Ecto schema graph`) whose metrics hold sorted `nodes` and `edges` for `ecto_assoc` edges whose endpoints are in scope; `[]` when Ecto data exists but no association matches; error when the run has no Ecto data. |
-| E5 | Should 005 add the Markdown and table formats that feature 004 deferred for `analyze`? | Yes: `analyze --format json|md|table`, where `md` and `table` print the rendered document on stdout and errors remain JSON; `report` stays Markdown-only. |
+| E5 | Should 005 add the Markdown and table formats that feature 004 deferred for `analyze`? | Yes: `analyze --format json|md|table`, where `md` and `table` print the rendered document on stdout and errors remain JSON; `report` stays Markdown-only. Revised 2026-12-22 (S6, S7): JSON is always the default; `report --format json|md` answers JSON with `data.markdown` unless `md` is asked for. |
 | E6 | What Mermaid content should each report profile include? | Every report begins with a scoped dependency graph Mermaid block; `overview` adds an Ecto association graph block when Ecto data exists. Sections follow in fixed analysis order with not-collected notes or `No findings.`. |
 | E7 | What makes a function both complex and poorly covered for `risk.untested_complexity`, and how is it ranked? | Complexity ≥ 5 and coverage ratio < 0.8 with relevant lines > 0; risk score `complexity × (relevant_lines − covered_lines)`; order score descending, complexity descending, unit, name, arity, kind; limit default 10 (1..1000); scope filters the unit name. |
 | E8 | Feasibility correction to Q4: feature 004's xref phase drops references to external modules, so no store run can show `File`, `Mix` or `Exqlite` references. How should AC9 be enforced? | Extend the same custom Credo check to flag references to `Mix`, `Exqlite` or `File` in `lib/gamio/domain/`; it runs under `mix credo --strict` locally and in CI's existing Lint step; AC9 is reworded to this source-tree check. |
 | E9 | Outline note: how is Gamio's own facts database kept out of git before self-audit? | Already resolved by feature 001: the writer creates `.gamio/.gitignore` containing `*` when it creates the store directory (AC10 of feature 001), so the default store never dirties the tree. |
 | G2 | Engineering design summary corrections before writing both docs? | None — confirmed as summarised. |
+| R1 | Plan review of 2026-12-22: what changes? | Approved by the owner: Elixir 1.18 minimum; JSON default for `report` (`data.markdown`) and text only on request; collapsed, capped report graphs; `gamio help` entries; `ecto_assoc` is a non-dependency edge kind (`dependency: false`), so coupling analyses, report graphs and diff edge counts skip it by default; schema detection also accepts `schema`/`embedded_schema` blocks; the Credo check moves to `credo/checks/` (Credo is dev/test only); coverage export in tests runs in a separate OS process; the coverage importer loads `:tools` and catches `:cover`'s exit on invalid files; `Gamio.Report` composes data only and the `report` command runs the analyses; the build is split into 7 pull requests. |
 
 ---
 
@@ -233,8 +254,8 @@ risk analysis needs, language-specific details stay data (rule 15), and
 migrating on write keeps earlier runs intact (rule 3).
 
 **Credo input.** Option A: read a JSON file the owner exported with
-`mix credo --format json`, using a small own JSON decoder inside the
-extractor so the target needs no dependency, mapping `category` to severity
+`mix credo --format json`, decoded with Elixir's built-in `JSON` module
+inside the extractor so the target needs no dependency, mapping `category` to severity
 and Credo's `scope` to module. Option B: run `mix credo --format json` inside
 the target and parse its output, which requires Credo in the target and
 executes its checks during collect. Chosen: A, because it keeps Gamio outside
@@ -259,9 +280,10 @@ analyses never touch a database or file (section 4), every analysis keeps the
 seven-field finding contract (rule 10), and missing data is distinguishable
 from empty data through phase availability.
 
-**Report and diff composition.** Option A: a pure report builder composes the
-fixed profile analyses, the scoped dependency graph and the optional Ecto
-graph into a document, rendered by a Markdown text renderer behind the
+**Report and diff composition.** Option A: the `report` command runs the
+fixed profile analyses (cut to each one's default limit) and a pure report
+builder composes those sections, the scoped and collapsed dependency graph
+(at most 100 nodes) and the optional Ecto graph into a document, rendered by a Markdown text renderer behind the
 `Gamio.Renderer` behaviour; a pure diff comparator compares snapshots plus the
 cycle groups `coupling.cycles` computes, and `analyze --format md|table` uses
 the same text renderer layer. Option B: write per-command Markdown string
@@ -270,7 +292,8 @@ because text renderers live under `lib/gamio/render/` and stay free of shell
 and code evaluation (rules 1, 6 and 10), and `--format` then works for the
 analysis command feature 004 promised.
 
-**Purity enforcement.** Option A: one custom Credo check checks the four
+**Purity enforcement.** Option A: one custom Credo check, kept in
+`credo/checks/` outside `lib/` because Credo is a dev/test dependency, checks the four
 pure directories for `Code.eval_string`, `System.cmd` and `Mix.Shell.cmd`,
 and `lib/gamio/domain/` for `Mix`, `Exqlite` and `File`; it is wired into
 `.credo.exs` so `mix credo --strict` runs it locally and in CI's existing
@@ -288,13 +311,18 @@ check for feature 005.
   message). A version 1 store is upgraded on the next write and rejected by
   read-only commands until then. The facts file keeps schema version 1 and
   gains two additive record types, `coverage` and `issue`; the Elixir
-  extractor also declares the `ecto_assoc` edge kind. `describe` documents
-  16 tables and 11 Elixir analyses; the run snapshot carries phases,
+  extractor also declares the `ecto_assoc` edge kind with the optional
+  `dependency: false` field, stored in a new `edge_kinds.dependency` column
+  (default 1). `describe` documents 16 tables and 11 Elixir analyses; the run snapshot carries phases,
   coverage, issues and unresolved rows.
 - **Behavior and rules:** The built-in Elixir extractor gains `coverage`
   (OTP `:cover` over `.coverdata`), `credo` (exported JSON with a
-  dependency-free decoder) and `ecto` (source-AST associations) phases and
-  always records seven phase results. `collect` accepts `--coverage`,
+  Elixir's built-in `JSON.decode/1`) and `ecto` (source-AST associations) phases and
+  always records seven phase results (phase counts list only non-zero
+  numbers). `coverage` and `ecto` also run the source phase, which their
+  importers read; the groups phase always runs. Each importer replaces
+  one stub function of the entry script `extractor.exs` and joins the
+  `@files` list of `Gamio.Extract.BuiltinElixir`. `collect` accepts `--coverage`,
   `--credo-json` and the three new phase names, applies the opt-in
   activation rules, and warns when Elixir coverage is absent.
   `risk.untested_complexity` and `data.ecto_graph` join the catalog with
@@ -304,11 +332,14 @@ check for feature 005.
   and `table` formats. The custom Credo check enforces the purity rules.
 - **Screens and routes:** `collect` gains `--coverage PATH`,
   `--credo-json PATH` and phase values `coverage`, `credo`, `ecto`;
-  `report --profile overview|boundaries|risk [--scope NAME] [--run ID]
-  [--db PATH]` prints Markdown (errors are JSON, exit 1); `diff --from ID
+  `report --profile overview|boundaries|risk [--scope NAME] [--format
+  json|md] [--run ID] [--db PATH]` prints the JSON document with the whole
+  Markdown in `data.markdown`, or the raw Markdown with `--format md`
+  (errors are JSON, exit 1); `diff --from ID
   --to ID [--db PATH]` prints the standard JSON document; `analyze --format`
   accepts `json` (default), `md` and `table`; `module` adds `issues` and
-  `coverage`; `describe` lists the new tables and analyses. Empty results,
+  `coverage`; `describe` lists the new tables and analyses; `gamio help`
+  lists `report`, `diff` and the new options. Empty results,
   missing data and invalid input all have explicit plain-message states.
 - **Access:** Unchanged. The owner and the ordinary member may run every
   command; an outsider and an unauthenticated visitor get nothing, because
@@ -322,16 +353,20 @@ check for feature 005.
   file. Per-call options are the only knobs: coverage and Credo file paths,
   phase selection (default `source,beam,groups,xref`), report profile
   (required), optional namespace scope, coverage and Credo formats are fixed
-  (`.coverdata` and Credo JSON), risk limit defaults to 10 (1..1000), and
-  analyze format defaults to `json`.
+  (`.coverdata` and Credo JSON), risk limit defaults to 10 (1..1000,
+  applied by `analyze` and `report`), and `analyze` and `report` formats
+  default to `json`.
 
 ### 2.3 External dependencies
 
 - **OTP `:cover` (Erlang standard library, inside the Elixir extractor).**
   Relied on to start a local cover server, import a `.coverdata` file,
-  list its imported modules and analyse per-module line call counts, then
-  stop the server. When the file is missing, unreadable or not valid cover
-  data, the coverage phase records `failed` with a plain message naming the
+  list its imported modules and analyse per-module line call counts
+  (`{{Module, Line}, Calls}`), then stop the server. Mix prunes the code
+  path, so the importer first calls `Mix.ensure_application!(:tools)`.
+  `:cover.import/1` exits (it does not return an error) on a file that is
+  not cover data; the importer catches that exit. When the file is missing,
+  unreadable or not valid cover data, the coverage phase records `failed` with a plain message naming the
   file, `collect` answers `ok: false` and stores nothing. The owning module
   is the extractor's coverage importer under `priv/extractors/elixir/`.
 - **Credo JSON files (exported by `mix credo --format json`).** Relied on as
@@ -341,8 +376,8 @@ check for feature 005.
   lacks a required field, the Credo phase records `failed` with a message
   naming the file or the issue index and field, `collect` answers `ok: false`
   and stores nothing. The owning module is the extractor's Credo importer.
-- **Elixir source conventions for Ecto (`use Ecto.Schema`, association
-  macros and `alias`).** Read as source text only; Ecto is not a dependency
+- **Elixir source conventions for Ecto (`use Ecto.Schema` or a
+  `schema`/`embedded_schema` block, association macros and `alias`).** Read as source text only; Ecto is not a dependency
   of Gamio or the extractor. Unresolved or non-schema association targets
   become unresolved records and never fail the phase. The owning module is
   the extractor's Ecto importer.
@@ -357,10 +392,14 @@ check for feature 005.
   clean before this build starts; this plan extends their extractor, store,
   command and analysis shapes as drafted.
 - OTP `:cover.import/1`, `:cover.imported_modules/0` and
-  `:cover.analyse/3` behave as probed on the local toolchain and across the
-  supported CI rows; the coverage extractor test generates a real
-  `.coverdata` file from a compiled fixture, so a divergence stops the step
-  that adds the importer.
+  `:cover.analyse/3` behave as probed on 2026-12-22 (OTP 29): analyse
+  returns `{{Module, Line}, Calls}`, and import exits on invalid data. The
+  coverage test exports a real `.coverdata` file from the compiled fixture
+  in a separate `mix run` process, so it never touches the `:cover` server
+  that `mix test --cover` uses in Gamio's own VM.
+- Credo's `line_no` is assumed to be an integer on every issue; an issue
+  with a null `line_no` fails the Credo phase with a message naming its
+  index (unverified for every Credo check).
 - Credo 1.7's JSON formatter emits `check`, `category`, `filename`,
   `line_no`, `message` and `scope` as the importer expects; the build uses a
   hand-written fixture copied from that contract, and a real-golden mismatch
@@ -370,12 +409,15 @@ check for feature 005.
   fixture exercises aliases and a `through:` chain, and any shape mismatch
   stops that step with the observed AST.
 - The existing test suite's goldens and counts that assume 4 phases, 14
-  tables or a 9-analysis catalog are updated in this build's steps; the build
+  tables, 92 schema columns, a 9-analysis catalog or all-kinds edge
+  defaults are updated in this build's steps; the build
   doc lists every affected assertion so no check is weakened.
 - Version 1 stores keep earlier runs through the write migration; a read-only
-  command refuses until then. Only the new tables are added, so the
-  migration never rewrites fact rows.
-- The custom Credo check is the one custom check architecture §2 allows; it
+  command refuses until then. The migration adds the new tables and the
+  `edge_kinds.dependency` column (default 1); it never rewrites fact rows.
+- The custom Credo check is the one custom check architecture §2 allows. It
+  lives in `credo/checks/` and is loaded by `.credo.exs`, never compiled
+  into the package (a `prod` build has no Credo); it
   inspects ASTs rather than text, so comments and strings do not trigger
   false issues, and it does not replace or relax any default Credo check.
 - `:cover` may print analysis notices to the captured extractor output; that
@@ -391,24 +433,25 @@ no human rows.
 
 | AC | What proves it | Kind |
 | --- | --- | --- |
-| AC1 | `Gamio.Extract.ElixirTest` "coverage phase records module and symbol coverage from a coverdata file" | test |
+| AC1 | `Gamio.Extract.BuiltinElixirTest` "coverage phase records module and symbol coverage from a cover data file" | test |
 | AC2 | `Gamio.Commands.CollectTest` "collect without --coverage warns and records the coverage phase skipped" and `Gamio.Store.SQLite.ReaderTest` "analysis_data reports coverage absent without rows" | test |
-| AC3 | `Gamio.Extract.ElixirTest` "credo phase stores issues with check, severity, module, file, line and message" | test |
-| AC4 | `Gamio.Extract.ElixirTest` "ecto phase records associations as ecto_assoc edges and resolves through chains" and "an unresolvable association is an unresolved reference" | test |
+| AC3 | `Gamio.Extract.BuiltinElixirTest` "credo phase stores issues with check, severity, module, file, line and message" | test |
+| AC4 | `Gamio.Extract.BuiltinElixirTest` "ecto phase records associations as ecto_assoc edges and resolves through chains", "an unresolvable association is an unresolved reference" and "a module with a schema block but a wrapper use is a schema"; `Gamio.Analysis.CouplingCyclesTest` "non-dependency edge kinds form no cycle unless named" | test |
 | AC5 | `Gamio.Analysis.RiskUntestedComplexityTest` ranking, threshold, scope and missing-coverage tests plus `Gamio.Commands.AnalyzeTest` "risk.untested_complexity runs on the imports fixture" | test |
 | AC6 | `Gamio.Analysis.DataEctoGraphTest` graph shape, scope, empty and missing-data tests plus `Gamio.Commands.AnalyzeTest` "data.ecto_graph returns the association graph" | test |
 | AC7 | `Gamio.DiffTest` metrics, added/removed units and cycle comparison plus `Gamio.Commands.DiffTest` "diff compares two runs and leaves the store unchanged" | test |
-| AC8 | `Gamio.Commands.ReportTest` profile goldens for overview, boundaries and risk plus `Gamio.Render.MarkdownTest` report formatting | test |
-| AC9 | `Gamio.Credo.LayerRulesTest` "reports Mix, Exqlite and File references in lib/gamio/domain", `mix credo --strict`, and `grep -n "mix credo --strict" .github/workflows/ci.yml` | test + command |
+| AC8 | `Gamio.Commands.ReportTest` JSON default and hand-written `--format md` golden (boundaries), exact risk and overview sections, `sections/3` order; `Gamio.ReportTest` collapse, 100-node cap and Ecto graph; `Gamio.Render.MarkdownTest` report formatting and truncation lines | test |
+| AC9 | `Gamio.Credo.LayerRulesTest` (`test/credo/layer_rules_test.exs`) "reports Mix, Exqlite and File references in lib/gamio/domain", `mix credo --strict`, `MIX_ENV=prod mix compile --warnings-as-errors`, and `grep -n "mix credo --strict" .github/workflows/ci.yml` | test + command |
 | AC10 | `Gamio.Credo.LayerRulesTest` "reports Code.eval_string, System.cmd and Mix.Shell.cmd in the four pure directories" and `mix credo --strict` | test + command |
 | AC11 | `Gamio.Credo.LayerRulesTest` purity cases covering `lib/gamio/domain/` (which holds `Gamio.Report` and `Gamio.Diff`) and `lib/gamio/render/`, plus `Gamio.Commands.ReportTest` "report is deterministic and writes nothing" | test |
-| AC12 | `Gamio.Extract.ElixirTest` coverage and Credo importer tests running on a fixture with no test directory and no Credo dependency, plus `grep -rn "mix test\\|Mix.Task" priv/extractors/elixir` printing nothing | test + command |
+| AC12 | `Gamio.Extract.BuiltinElixirTest` coverage and Credo importer tests running on a fixture with no test directory and no Credo dependency, plus `grep -n "mix test\\|Mix.Task" priv/extractors/elixir/coverage.ex priv/extractors/elixir/credo.ex` printing nothing (004's `xref.ex` calls `Mix.Task.run("compile", ...)` on purpose) | test + command |
 | AC13 | `Gamio.Store.SQLite.ReaderTest` `module_info` coverage/issues tests, `Gamio.Commands.ModuleTest` updated goldens, `Gamio.Commands.DescribeTest` and `test/golden/describe.json` | test |
 | AC14 | `Gamio.Analysis.RiskUntestedComplexityTest` and `Gamio.Analysis.DataEctoGraphTest` missing-data errors plus `Gamio.Commands.ReportTest` "missing imported data renders a not-collected note" | test |
-| AC15 | `Gamio.Commands.ReportTest` invalid profile, scope, argument, run and store tests and `Gamio.Interface.CLITest` "report errors stay JSON with status 1" | test |
+| AC15 | `Gamio.Commands.ReportTest` invalid profile, format, scope, argument, run and store tests and `Gamio.Interface.CLITest` "report errors stay JSON with status 1" | test |
 | AC16 | `Gamio.Commands.AnalyzeTest` md/table format tests, `Gamio.Render.MarkdownTest` findings tests and `Gamio.Render.TableTest` | test |
 | AC17 | `Gamio.Commands.CollectTest` coverage, credo-json, ecto phase, missing-path, mixed-language and default-phase tests | test |
 | AC18 | `Gamio.Store.SQLite.SchemaTest` and `Gamio.Store.SQLite.ReaderTest` version 1 migration and rejection tests plus `Gamio.Commands.CollectTest` "collect upgrades a version 1 store keeping its runs" | test |
+| AC19 | `test/golden/help.json` compared by feature 003's help test, run in build Step 25 | test |
 
 ---
 
