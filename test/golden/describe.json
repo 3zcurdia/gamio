@@ -1,0 +1,189 @@
+{
+  "ok": true,
+  "data": {
+    "run_id": 1,
+    "tables": [
+      {
+        "name": "meta",
+        "meaning": "Store metadata as key/value rows; schema_version names the schema version.",
+        "columns": [
+          {"name": "key", "type": "TEXT", "unit": null, "meaning": "The metadata key.", "nullable": false},
+          {"name": "value", "type": "TEXT", "unit": null, "meaning": "The metadata value as text.", "nullable": false}
+        ]
+      },
+      {
+        "name": "runs",
+        "meaning": "One collection: a numbered snapshot of a project's facts.",
+        "columns": [
+          {"name": "id", "type": "INTEGER", "unit": null, "meaning": "The run id, assigned in increasing order.", "nullable": false},
+          {"name": "root", "type": "TEXT", "unit": null, "meaning": "Absolute path of the project root the run describes.", "nullable": false},
+          {"name": "git_sha", "type": "TEXT", "unit": null, "meaning": "The git commit HEAD at collection time.", "nullable": false},
+          {"name": "started_at", "type": "TEXT", "unit": null, "meaning": "Collection start time, ISO 8601 UTC.", "nullable": false},
+          {"name": "finished_at", "type": "TEXT", "unit": null, "meaning": "Collection finish time, ISO 8601 UTC.", "nullable": false}
+        ]
+      },
+      {
+        "name": "run_sources",
+        "meaning": "One row per facts file ingested into a run, with its language, extractor and versions.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the source belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Lower-case language id.", "nullable": false},
+          {"name": "extractor", "type": "TEXT", "unit": null, "meaning": "Name of the extractor that wrote the facts file.", "nullable": false},
+          {"name": "extractor_version", "type": "TEXT", "unit": null, "meaning": "Version of the extractor.", "nullable": false},
+          {"name": "source_root", "type": "TEXT", "unit": null, "meaning": "Absolute project root recorded in the facts file header.", "nullable": false},
+          {"name": "created_at", "type": "TEXT", "unit": null, "meaning": "Time the extractor wrote the facts file, ISO 8601 UTC.", "nullable": false}
+        ]
+      },
+      {
+        "name": "phase_results",
+        "meaning": "One row per extraction phase of a run source: whether it ran, failed or was skipped.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the phase belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the facts file.", "nullable": false},
+          {"name": "name", "type": "TEXT", "unit": null, "meaning": "Phase name recorded by the extractor.", "nullable": false},
+          {"name": "position", "type": "INTEGER", "unit": "index", "meaning": "Order of the phase within the facts file, starting at 0.", "nullable": false},
+          {"name": "status", "type": "TEXT", "unit": null, "meaning": "ok, failed or skipped.", "nullable": false},
+          {"name": "message", "type": "TEXT", "unit": null, "meaning": "Why the phase failed or was skipped; null when there is no message.", "nullable": true}
+        ]
+      },
+      {
+        "name": "phase_counts",
+        "meaning": "Counts of records written by each phase of a run source.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the count belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the facts file.", "nullable": false},
+          {"name": "phase_name", "type": "TEXT", "unit": null, "meaning": "Phase name the count belongs to.", "nullable": false},
+          {"name": "record_type", "type": "TEXT", "unit": null, "meaning": "Record type counted.", "nullable": false},
+          {"name": "count", "type": "INTEGER", "unit": "records", "meaning": "Number of records of that type written by the phase.", "nullable": false}
+        ]
+      },
+      {
+        "name": "source_toolchains",
+        "meaning": "Versions of the tools a run source's extractor used.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the toolchain belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the facts file.", "nullable": false},
+          {"name": "tool", "type": "TEXT", "unit": null, "meaning": "Tool name.", "nullable": false},
+          {"name": "version", "type": "TEXT", "unit": null, "meaning": "Version of the tool.", "nullable": false}
+        ]
+      },
+      {
+        "name": "edge_kinds",
+        "meaning": "Edge kinds declared by a run's facts files, with their meaning.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the edge kind belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language that declares the edge kind.", "nullable": false},
+          {"name": "name", "type": "TEXT", "unit": null, "meaning": "Edge kind name.", "nullable": false},
+          {"name": "compile_time", "type": "INTEGER", "unit": null, "meaning": "1 when a change to the target forces the source to recompile; 0 otherwise.", "nullable": false},
+          {"name": "meaning", "type": "TEXT", "unit": null, "meaning": "One sentence explaining the edge kind.", "nullable": false}
+        ]
+      },
+      {
+        "name": "groups",
+        "meaning": "Units of build and release recorded by the extractor.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the group belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the group.", "nullable": false},
+          {"name": "name", "type": "TEXT", "unit": null, "meaning": "Group name.", "nullable": false},
+          {"name": "kind", "type": "TEXT", "unit": null, "meaning": "Group kind recorded by the extractor.", "nullable": false},
+          {"name": "path", "type": "TEXT", "unit": null, "meaning": "Directory of the group relative to the project root; . for the root.", "nullable": false},
+          {"name": "external", "type": "INTEGER", "unit": null, "meaning": "1 for a dependency, 0 for the project's own code.", "nullable": false}
+        ]
+      },
+      {
+        "name": "group_edges",
+        "meaning": "Dependency edges between recorded groups.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the edge belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the groups.", "nullable": false},
+          {"name": "from_group", "type": "TEXT", "unit": null, "meaning": "Name of the source group.", "nullable": false},
+          {"name": "to_group", "type": "TEXT", "unit": null, "meaning": "Name of the target group.", "nullable": false},
+          {"name": "kind", "type": "TEXT", "unit": null, "meaning": "Edge kind recorded by the extractor.", "nullable": false}
+        ]
+      },
+      {
+        "name": "units",
+        "meaning": "The language's units of code organisation.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the unit belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the unit.", "nullable": false},
+          {"name": "name", "type": "TEXT", "unit": null, "meaning": "Fully qualified unit name.", "nullable": false},
+          {"name": "kind", "type": "TEXT", "unit": null, "meaning": "Unit kind recorded by the extractor.", "nullable": false},
+          {"name": "group_name", "type": "TEXT", "unit": null, "meaning": "Name of the group the unit belongs to.", "nullable": false},
+          {"name": "file", "type": "TEXT", "unit": null, "meaning": "File that defines the unit; null when it spans several.", "nullable": true},
+          {"name": "line", "type": "INTEGER", "unit": "line number", "meaning": "Line where the definition starts; null when unknown.", "nullable": true},
+          {"name": "loc", "type": "INTEGER", "unit": "lines", "meaning": "Lines of code, without blank and comment lines.", "nullable": false},
+          {"name": "documented", "type": "INTEGER", "unit": null, "meaning": "1 when the unit has documentation; 0 otherwise.", "nullable": false}
+        ]
+      },
+      {
+        "name": "unit_attributes",
+        "meaning": "Language-specific unit attributes as typed rows; the same key with positions forms a list.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the attribute belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the unit.", "nullable": false},
+          {"name": "unit_name", "type": "TEXT", "unit": null, "meaning": "Name of the unit the attribute belongs to.", "nullable": false},
+          {"name": "key", "type": "TEXT", "unit": null, "meaning": "Attribute key.", "nullable": false},
+          {"name": "position", "type": "INTEGER", "unit": "index", "meaning": "Position of the value in a list; 0 for a single value.", "nullable": false},
+          {"name": "value_type", "type": "TEXT", "unit": null, "meaning": "string, integer, boolean, null or json.", "nullable": false},
+          {"name": "value", "type": "TEXT", "unit": null, "meaning": "The value as text; null for a null value.", "nullable": true}
+        ]
+      },
+      {
+        "name": "symbols",
+        "meaning": "Named callable or type-level definitions inside a unit.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the symbol belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the unit.", "nullable": false},
+          {"name": "unit_name", "type": "TEXT", "unit": null, "meaning": "Name of the unit that defines the symbol.", "nullable": false},
+          {"name": "name", "type": "TEXT", "unit": null, "meaning": "Symbol name.", "nullable": false},
+          {"name": "arity", "type": "INTEGER", "unit": "parameters", "meaning": "Number of parameters where the language identifies by it; null otherwise.", "nullable": true},
+          {"name": "kind", "type": "TEXT", "unit": null, "meaning": "Symbol kind recorded by the extractor.", "nullable": false},
+          {"name": "public", "type": "INTEGER", "unit": null, "meaning": "1 when the symbol is exported or public; 0 otherwise.", "nullable": false},
+          {"name": "file", "type": "TEXT", "unit": null, "meaning": "File where the symbol is defined.", "nullable": false},
+          {"name": "line_start", "type": "INTEGER", "unit": "line number", "meaning": "First line of the definition.", "nullable": false},
+          {"name": "line_end", "type": "INTEGER", "unit": "line number", "meaning": "Last line of the definition.", "nullable": false},
+          {"name": "loc", "type": "INTEGER", "unit": "lines", "meaning": "Lines of code, without blank and comment lines.", "nullable": false},
+          {"name": "complexity", "type": "INTEGER", "unit": "decision points", "meaning": "Cyclomatic complexity; null when not computed.", "nullable": true},
+          {"name": "documented", "type": "INTEGER", "unit": null, "meaning": "1 when the symbol has documentation; 0 otherwise.", "nullable": false},
+          {"name": "specced", "type": "INTEGER", "unit": null, "meaning": "1 when the symbol has a type signature, 0 when not, null when the language always has one.", "nullable": true}
+        ]
+      },
+      {
+        "name": "edges",
+        "meaning": "A reference from one unit or symbol to another.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the edge belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the referencing unit.", "nullable": false},
+          {"name": "kind", "type": "TEXT", "unit": null, "meaning": "Edge kind, declared in edge_kinds.", "nullable": false},
+          {"name": "from_unit", "type": "TEXT", "unit": null, "meaning": "Name of the unit containing the reference.", "nullable": false},
+          {"name": "from_symbol_name", "type": "TEXT", "unit": null, "meaning": "Name of the referencing symbol; null when the edge starts at unit level.", "nullable": true},
+          {"name": "from_symbol_arity", "type": "INTEGER", "unit": "parameters", "meaning": "Arity of the referencing symbol; null when unknown or unit level.", "nullable": true},
+          {"name": "to_unit", "type": "TEXT", "unit": null, "meaning": "Name of the referenced unit.", "nullable": false},
+          {"name": "to_symbol_name", "type": "TEXT", "unit": null, "meaning": "Name of the referenced symbol; null when the edge targets the unit.", "nullable": true},
+          {"name": "to_symbol_arity", "type": "INTEGER", "unit": "parameters", "meaning": "Arity of the referenced symbol; null when unknown or unit level.", "nullable": true},
+          {"name": "file", "type": "TEXT", "unit": null, "meaning": "File where the reference is written.", "nullable": false},
+          {"name": "line", "type": "INTEGER", "unit": "line number", "meaning": "Line of the reference; null when unknown.", "nullable": true}
+        ]
+      },
+      {
+        "name": "unresolved",
+        "meaning": "References the extractor could not resolve; never dropped silently.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the entry belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the facts file.", "nullable": false},
+          {"name": "phase", "type": "TEXT", "unit": null, "meaning": "Phase that met the unresolved reference.", "nullable": false},
+          {"name": "file", "type": "TEXT", "unit": null, "meaning": "File where the reference appears; null when unknown.", "nullable": true},
+          {"name": "line", "type": "INTEGER", "unit": "line number", "meaning": "Line of the reference; null when unknown.", "nullable": true},
+          {"name": "ref", "type": "TEXT", "unit": null, "meaning": "Text or name that could not be resolved.", "nullable": false},
+          {"name": "reason", "type": "TEXT", "unit": null, "meaning": "Why it could not be resolved.", "nullable": false}
+        ]
+      }
+    ],
+    "edge_kinds": [
+      {"language": "elixir", "name": "import", "compile_time": true, "meaning": "an imported module"},
+      {"language": "elixir", "name": "remote_call", "compile_time": false, "meaning": "a call to another module"}
+    ],
+    "analyses": []
+  }
+}

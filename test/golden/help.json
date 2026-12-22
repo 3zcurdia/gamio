@@ -1,0 +1,107 @@
+{
+  "ok": true,
+  "data": {
+    "commands": [
+      {
+        "name": "collect",
+        "summary": "Run the language extractors on a clean git repository and store one run.",
+        "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of dependencies (elixir only)."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Collect only this language; default: every language detected under the root."},
+          {"name": "phases", "value": "LIST", "default": "source,beam,groups", "description": "Comma-separated extractor phases (elixir only)."},
+          {"name": "root", "value": "PATH", "default": "<cwd>", "description": "The project root to collect."}
+        ]
+      },
+      {
+        "name": "describe",
+        "summary": "Describe the store tables and columns, the run's edge kinds and the analyses for its languages.",
+        "usage": "gamio describe [--topic TOPIC] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "topic", "value": "TOPIC", "default": null, "description": "One of tables, edge_kinds, analyses or table:NAME; default: everything."}
+        ]
+      },
+      {
+        "name": "find",
+        "summary": "Find units, symbols, edges or groups of one run with a structured filter, without SQL.",
+        "usage": "gamio find --entity NAME [--where JSON] [--fields JSON] [--order JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "cursor", "value": "N", "default": "0", "description": "Offset of the first row; pass the next value of the previous answer."},
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "entity", "value": "NAME", "default": null, "description": "Required: edges, groups, symbols or units."},
+          {"name": "fields", "value": "JSON", "default": null, "description": "JSON array of field names; default: every field of the entity."},
+          {"name": "limit", "value": "N", "default": "100", "description": "Rows per page, 1 to 1000."},
+          {"name": "order", "value": "JSON", "default": null, "description": "JSON array like [\"field\", \"field desc\"]; default: the entity's natural order."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "where", "value": "JSON", "default": null, "description": "JSON object mapping a field to a value, or to {\"op\": value} with op eq, ne, lt, lte, gt, gte, like or in."}
+        ]
+      },
+      {
+        "name": "graph",
+        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
+        "usage": "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Hops from a unit or group scope, 1 to 5."},
+          {"name": "direction", "value": "out|in|both", "default": "both", "description": "Which edges to follow from a unit or group scope."},
+          {"name": "edge-kinds", "value": "LIST", "default": null, "description": "Comma-separated edge kinds; default: every kind the run declares."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Only units of this language; also chooses between units that share a name."},
+          {"name": "limit", "value": "N", "default": "500", "description": "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."},
+          {"name": "mermaid", "value": null, "default": null, "description": "Flag without a value: add the graph as Mermaid text under the mermaid key."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "scope", "value": "all|unit:NAME|group:NAME", "default": "all", "description": "The part of the graph to return."}
+        ]
+      },
+      {
+        "name": "help",
+        "summary": "List every command with its options. --help after any command prints the same list.",
+        "usage": "gamio help",
+        "options": []
+      },
+      {
+        "name": "ingest",
+        "summary": "Validate one facts file and store it as a new run.",
+        "usage": "gamio ingest FILE [--root PATH] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "root", "value": "PATH", "default": null, "description": "The project root; default: the root named in the facts file."}
+        ]
+      },
+      {
+        "name": "module",
+        "summary": "Everything known about one unit: facts, attributes, symbols, collapsed edges, unresolved references and neighbours.",
+        "usage": "gamio module NAME [--depth N] [--language LANG] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Neighbour hops, 1 to 3."},
+          {"name": "language", "value": "LANG", "default": null, "description": "Choose units of this language when several languages share a name."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "query",
+        "summary": "Run one read-only SELECT or WITH statement with ? parameters against one run. Start the SQL with SELECT or WITH, not a -- comment; add ORDER BY for stable pages.",
+        "usage": "gamio query SQL [--params JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "cursor", "value": "N", "default": "0", "description": "Offset of the first row; pass the next value of the previous answer."},
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "limit", "value": "N", "default": "100", "description": "Rows per page, 1 to 1000."},
+          {"name": "params", "value": "JSON", "default": null, "description": "JSON array of values for the ? placeholders, in order."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "runs",
+        "summary": "List runs newest first with a stale flag against the current git HEAD.",
+        "usage": "gamio runs [--limit N] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "limit", "value": "N", "default": "20", "description": "Maximum runs to list."}
+        ]
+      }
+    ]
+  }
+}

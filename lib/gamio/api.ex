@@ -3,16 +3,26 @@ defmodule Gamio.API do
   The only entry point that interfaces use.
 
   Every call returns `{:ok, result}` or `{:error, message}`, where the
-  message is a plain string. `collect`, `ingest` and `runs` are registered;
-  the read-only commands land with their own features. The command line
-  calls this module and nothing else.
+  message is a plain string. All commands are registered: collect, describe,
+  find, graph, help, ingest, module, query and runs; commands/0 lists them
+  for gamio help. The command line calls this module and nothing else.
   """
 
-  alias Gamio.Commands.{Collect, Ingest, Runs}
+  alias Gamio.Commands.{Collect, Describe, Find, Graph, Ingest, Query, Runs}
+  alias Gamio.Commands.Module, as: ModuleCommand
 
   @adapters [store: Gamio.Store.SQLite, git: Gamio.Git.CLI]
 
-  @commands %{"collect" => Collect, "ingest" => Ingest, "runs" => Runs}
+  @commands %{
+    "collect" => Collect,
+    "describe" => Describe,
+    "find" => Find,
+    "graph" => Graph,
+    "ingest" => Ingest,
+    "module" => ModuleCommand,
+    "query" => Query,
+    "runs" => Runs
+  }
 
   @doc """
   Runs one command with its positional `args` and its options.
@@ -22,7 +32,10 @@ defmodule Gamio.API do
   answer.
   """
   @spec run(String.t() | nil, [String.t()], map()) :: {:ok, map()} | {:error, String.t()}
-  def run(nil, _args, _opts), do: {:error, "Missing command."}
+  def run(nil, _args, _opts),
+    do: {:error, "Missing command. Run gamio help to list the commands."}
+
+  def run("help", _args, _opts), do: {:ok, %{data: %{"commands" => commands()}, warnings: []}}
 
   def run(command, args, opts) do
     with {:ok, module} <- command_module(command),
@@ -31,10 +44,211 @@ defmodule Gamio.API do
     end
   end
 
+  @doc """
+  Lists every command with its summary, usage and options, sorted by name.
+  `gamio help` prints this list; `test/golden/help.json` protects it.
+  """
+  @spec commands() :: [map()]
+  def commands do
+    [
+      command(
+        "collect",
+        "Run the language extractors on a clean git repository and store one run.",
+        "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
+        [
+          db_option(),
+          option(
+            "include-deps",
+            "true|false",
+            "false",
+            "Also record the facts of dependencies (elixir only)."
+          ),
+          option(
+            "language",
+            "LANG",
+            nil,
+            "Collect only this language; default: every language detected under the root."
+          ),
+          option(
+            "phases",
+            "LIST",
+            "source,beam,groups",
+            "Comma-separated extractor phases (elixir only)."
+          ),
+          option("root", "PATH", "<cwd>", "The project root to collect.")
+        ]
+      ),
+      command(
+        "describe",
+        "Describe the store tables and columns, the run's edge kinds and the analyses for its languages.",
+        "gamio describe [--topic TOPIC] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          run_option(),
+          option(
+            "topic",
+            "TOPIC",
+            nil,
+            "One of tables, edge_kinds, analyses or table:NAME; default: everything."
+          )
+        ]
+      ),
+      command(
+        "find",
+        "Find units, symbols, edges or groups of one run with a structured filter, without SQL.",
+        "gamio find --entity NAME [--where JSON] [--fields JSON] [--order JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        [
+          option(
+            "cursor",
+            "N",
+            "0",
+            "Offset of the first row; pass the next value of the previous answer."
+          ),
+          db_option(),
+          option("entity", "NAME", nil, "Required: edges, groups, symbols or units."),
+          option(
+            "fields",
+            "JSON",
+            nil,
+            "JSON array of field names; default: every field of the entity."
+          ),
+          option("limit", "N", "100", "Rows per page, 1 to 1000."),
+          option(
+            "order",
+            "JSON",
+            nil,
+            "JSON array like [\"field\", \"field desc\"]; default: the entity's natural order."
+          ),
+          run_option(),
+          option(
+            "where",
+            "JSON",
+            nil,
+            "JSON object mapping a field to a value, or to {\"op\": value} with op eq, ne, lt, lte, gt, gte, like or in."
+          )
+        ]
+      ),
+      command(
+        "graph",
+        "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
+        "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option("depth", "N", "1", "Hops from a unit or group scope, 1 to 5."),
+          option(
+            "direction",
+            "out|in|both",
+            "both",
+            "Which edges to follow from a unit or group scope."
+          ),
+          option(
+            "edge-kinds",
+            "LIST",
+            nil,
+            "Comma-separated edge kinds; default: every kind the run declares."
+          ),
+          option(
+            "language",
+            "LANG",
+            nil,
+            "Only units of this language; also chooses between units that share a name."
+          ),
+          option(
+            "limit",
+            "N",
+            "500",
+            "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."
+          ),
+          option(
+            "mermaid",
+            nil,
+            nil,
+            "Flag without a value: add the graph as Mermaid text under the mermaid key."
+          ),
+          run_option(),
+          option("scope", "all|unit:NAME|group:NAME", "all", "The part of the graph to return.")
+        ]
+      ),
+      command(
+        "help",
+        "List every command with its options. --help after any command prints the same list.",
+        "gamio help",
+        []
+      ),
+      command(
+        "ingest",
+        "Validate one facts file and store it as a new run.",
+        "gamio ingest FILE [--root PATH] [--db PATH]",
+        [
+          db_option(),
+          option(
+            "root",
+            "PATH",
+            nil,
+            "The project root; default: the root named in the facts file."
+          )
+        ]
+      ),
+      command(
+        "module",
+        "Everything known about one unit: facts, attributes, symbols, collapsed edges, unresolved references and neighbours.",
+        "gamio module NAME [--depth N] [--language LANG] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option("depth", "N", "1", "Neighbour hops, 1 to 3."),
+          option(
+            "language",
+            "LANG",
+            nil,
+            "Choose units of this language when several languages share a name."
+          ),
+          run_option()
+        ]
+      ),
+      command(
+        "query",
+        "Run one read-only SELECT or WITH statement with ? parameters against one run. Start the SQL with SELECT or WITH, not a -- comment; add ORDER BY for stable pages.",
+        "gamio query SQL [--params JSON] [--limit N] [--cursor N] [--run ID] [--db PATH]",
+        [
+          option(
+            "cursor",
+            "N",
+            "0",
+            "Offset of the first row; pass the next value of the previous answer."
+          ),
+          db_option(),
+          option("limit", "N", "100", "Rows per page, 1 to 1000."),
+          option("params", "JSON", nil, "JSON array of values for the ? placeholders, in order."),
+          run_option()
+        ]
+      ),
+      command(
+        "runs",
+        "List runs newest first with a stale flag against the current git HEAD.",
+        "gamio runs [--limit N] [--db PATH]",
+        [db_option(), option("limit", "N", "20", "Maximum runs to list.")]
+      )
+    ]
+  end
+
+  defp command(name, summary, usage, options) do
+    %{"name" => name, "summary" => summary, "usage" => usage, "options" => options}
+  end
+
+  defp option(name, value, default, description) do
+    %{"name" => name, "value" => value, "default" => default, "description" => description}
+  end
+
+  defp db_option, do: option("db", "PATH", "<cwd>/.gamio/facts.db", "The store file.")
+  defp run_option, do: option("run", "ID", "newest", "The run to read; gamio runs lists them.")
+
   defp command_module(command) do
     case Map.fetch(@commands, command) do
-      {:ok, module} -> {:ok, module}
-      :error -> {:error, "Unknown command: #{inspect(command)}."}
+      {:ok, module} ->
+        {:ok, module}
+
+      :error ->
+        {:error, "Unknown command: #{inspect(command)}. Run gamio help to list the commands."}
     end
   end
 

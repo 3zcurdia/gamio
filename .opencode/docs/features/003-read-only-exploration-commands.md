@@ -9,7 +9,7 @@ interviews of 2026-12-21 corrected them. This file is never renumbered and
 never deleted.
 -->
 
-**Status:** draft
+**Status:** done
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-21 (revised 2026-12-22 after the plan audit)
 **Architecture version:** commit 07b46ad of `.opencode/docs/architecture.md`
@@ -392,9 +392,42 @@ Filled by the builder.
 
 | # | Build step | Plan said | Built instead |
 | --- | --- | --- | --- |
+| D1 | Steps 10, 12, 14, 16, 20, 21 | Add one `run/3` clause per command to `lib/gamio/api.ex`, matching an existing `"runs"` clause (and, in step 21, a `"help"` clause before a final catch-all clause, with missing/unknown messages changed there) | Registered `describe`, `find`, `graph`, `module` (as `ModuleCommand`) and `query` in the existing `@commands` map that `Gamio.API` already dispatches through; added the `"help"` clause before the generic `run/3` clause (help needs no `cwd`) and changed the missing/unknown messages in `run(nil, ...)` and `command_module/1`. Same observable contract (every test calls `Gamio.API.run/3` / `CLI.run/1`); no per-command clause was added |
+| D2 | Steps 1, 17, 21 | Step 1 expects 5 tests in `writer_test.exs`; step 17 expects 12 tests in `cli_test.exs`; step 21 expects 17 tests across `api_test.exs` + `cli_test.exs` | 6, 15 and 20 tests respectively — the files already held 5, 13 and 3 tests before this feature (one extra writer test and three extra CLI tests beyond the planning tree); no test was added, removed or weakened beyond the steps' own edits, and each step was judged by `0 failures` at the higher count, as the user approved |
 
 ---
 
 ## 5. Drifts
 
 Filled by the builder.
+
+```
+D1
+  Cause: stale-context
+  Evidence: pre-build lib/gamio/api.ex:15 held @commands %{"collect" => Collect, "ingest" => Ingest,
+    "runs" => Runs} and lines 25-38 dispatched generically through command_module/1 — there was no
+    "runs" clause and no catch-all clause to match or precede; .opencode/docs/architecture.md section 5
+    (Elixir specifics) likewise states Gamio.API looks the command up in its @commands map. Built form:
+    lib/gamio/api.ex:16 (@commands map), :38 ("help" clause), :40 (generic run/3), :245-251
+    (command_module/1 unknown-command message)
+  Why the plan missed it: the build doc was planned against an api.ex shape that feature 002's finished
+    work had already replaced with map dispatch; the per-command clauses it describes no longer exist
+  Fix applied: as the user approved at Step 0 — register the five commands in the existing @commands
+    map, put "help" before the generic clause, and change the messages in run(nil, ...) and
+    command_module/1; commands/0 and every command module are exactly as written
+  Follow-up: none
+```
+
+```
+D2
+  Cause: stale-context
+  Evidence: mix test test/gamio/store/sqlite/writer_test.exs reported 6 passed (Step 1 Expect: 5);
+    mix test test/gamio/interface/cli_test.exs reported 15 passed (Step 17 Expect: 12);
+    mix test test/gamio/api_test.exs test/gamio/interface/cli_test.exs reported 20 passed
+    (Step 21 Expect: 17); pre-build counts were writer_test 5 tests, cli_test 13 tests, api_test 3 tests
+  Why the plan missed it: the expected counts were taken from the tree at planning time, before the
+    extra writer and CLI tests already present when feature 002 finished
+  Fix applied: none needed in code — all tests pass at the higher counts; the counts here record the
+    divergence, as the user approved at Step 0
+  Follow-up: none
+```

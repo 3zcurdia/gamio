@@ -17,9 +17,7 @@ code wins and this file is fixed in the same change.
   (findings `F-…`, ideas `K-…`, criteria `AC-…`, sections) stay in the
   documents as historical labels; each citation must state the requirement
   itself, so nothing depends on reading `AUDIT.md`.
-- Last reconciled: 2026-12-22, at commit `bf08945`: feature 001 built,
-  features 002–006 drafted, decisions D-15 (Elixir 1.18 minimum) and D-16
-  (agent-first output) recorded.
+- Last reconciled: 2026-12-22, after feature 003 (the read-only exploration commands and `gamio help`).
 
 ---
 
@@ -56,7 +54,7 @@ Current state (what is built):
 | JSON output (the `ok`/`error` map) | built |
 | Facts file reader, facts store and runs (`ingest`, `collect`, `runs`) | built |
 | Elixir extractor (source, BEAM and app phases) | built |
-| Read-only exploration commands (`describe`, `query`, `find`, `module`, `graph`) | not started |
+| Read-only exploration commands (`describe`, `query`, `find`, `module`, `graph`) and `gamio help` | built |
 | Cross-references and coupling analyses (`analyze`) | not started |
 | Importers, `report` and `diff` | not started |
 | Git history collection and analyses | not started |
@@ -212,9 +210,17 @@ Domain (pure functions over data, no input or output):
   application environment or `Mix.env()`. File: `lib/gamio/context.ex`. It
   also carries the port implementations (`store`, `git`) wired by
   `Gamio.API`.
-- `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs` —
-  one module per command, under `lib/gamio/commands/`;
-  `Gamio.Commands.Options` validates their options.
+- `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs`,
+  `Gamio.Commands.Describe`, `Gamio.Commands.Query`, `Gamio.Commands.Find`,
+  `Gamio.Commands.Module`, `Gamio.Commands.Graph` — one module per command,
+  under `lib/gamio/commands/`; `Gamio.Commands.Options` validates their
+  options and `Gamio.Commands.Read` holds the read commands' shared
+  context, run selection and numeric option helpers. `Gamio.API.commands/0`
+  is the one list of commands and options that `gamio help` prints.
+- `Gamio.Query.Guard`, `Gamio.Query.Schema`, `Gamio.Query.Params` and
+  `Gamio.Query.Builder` — pure query helpers under `lib/gamio/query/`:
+  the read-only statement check, the static table and find-entity
+  metadata, `--params` decoding, and structured find SQL (feature 003).
 - `Finding` — what an analysis returns: `id`, `severity`, `title`, `subject`,
   `metrics` (a map), `evidence` (a list of `%{file, line}`) and `rationale`.
 - `Run` — one collection: a new numbered snapshot with start and finish
@@ -232,7 +238,7 @@ Domain (pure functions over data, no input or output):
 Ports (behaviours only, under `lib/gamio/ports/`). The boundary to
 extractors is a file format, not a behaviour (decision D-13):
 
-- `Gamio.Ports.FactStore` — implemented by the SQLite store.
+- `Gamio.Ports.FactStore` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers and graph views with collapsed edges).
 - `Gamio.Ports.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
   with argument lists, an explicit working directory and a 10-second timeout
   (feature 001 reads HEAD and checks cleanliness; feature 006 reads history).
@@ -243,6 +249,7 @@ extractors is a file format, not a behaviour (decision D-13):
   `id/0`, `describe/0`, `languages/0` (a list of language ids, or `["*"]`
   for every language) and `run/2`. File under `lib/gamio/analysis/`
   (feature 004).
+- `Gamio.Analysis.Catalog` — lists the analyses matching a run's languages; returns `[]` until feature 004 fills it. File: `lib/gamio/analysis/catalog.ex` (feature 003).
 
 Facts file (target; feature 001 reads it, feature 002 writes it):
 
@@ -319,8 +326,7 @@ languages match the run:
 
 Renderers (target; `AUDIT.md` section 6.1):
 
-- `lib/gamio/render/markdown.ex` and `lib/gamio/render/mermaid.ex` — text
-  for people (feature 005).
+- `Gamio.Render.Mermaid` (`lib/gamio/render/mermaid.ex`) — Mermaid text for `graph --mermaid`, built by feature 003 and reused by feature 005; `Gamio.Render.Markdown` (`lib/gamio/render/markdown.ex`) arrives with feature 005.
 - `lib/gamio/render/dot.ex` — DOT text. No Graphviz binary is ever run.
   JSON needs no renderer: the command line encodes with `Jason` directly
   (decision D-9).
@@ -348,10 +354,10 @@ Later (no v0.1 feature builds these):
 | Extractor launcher | `lib/gamio/extract.ex`, `lib/gamio/extract/` | Detects languages, runs extractors as external programs, returns a facts file path. The only core code that names a language |
 | Elixir extractor | `priv/extractors/elixir/` | Plain Elixir run inside the target by `mix run --no-start` (decision D-14). Dependency-free, public Mix APIs only, Elixir `~> 1.18`. Writes the facts file; never touches the store |
 | SQLite store | `lib/gamio/store/sqlite/` | The only place that references `Exqlite`. The adapter, the migrations, the batch writer and the read-only reader live here |
-| Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL and builds SQL with parameters from a structured query. No database access of its own |
+| Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL, holds the static table and find-entity metadata, decodes option JSON and builds SQL with parameters from a structured query. No database access of its own |
 | Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs `git` with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git |
 | External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: the one way the extractor runner and the git adapter start a program. Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
-| Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`. Returns data; never renders, never touches a database or a file |
+| Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`, plus `Gamio.Analysis.Catalog` listing them. Returns data; never renders, never touches a database or a file |
 | Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
 | Command-line interface | `lib/gamio/interface/cli.ex` | The escript's `main/1`: parses arguments, calls `Gamio.API`, prints the JSON document, sets the exit status. No business logic |
 | Native library loader | `lib/gamio/interface/native_libs.ex` | Extracts exqlite from the escript to the user cache directory before the store is first opened (decision D-12) |
@@ -501,14 +507,15 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 - The extractor's own stdout (Mix's compile messages) is captured by
   `Gamio.Extract.Runner`; it never reaches Gamio's stdout, which holds only
   the JSON document.
-- Jason is called in exactly three modules: `Gamio.Facts` decodes facts-file
+- Jason is called in exactly six modules: `Gamio.Facts` decodes facts-file
   lines, `Gamio.Store.SQLite.Writer` encodes the JSON rows of
-  `unit_attributes`, and the interface edge encodes the output document
-  (decision D-9). No other module calls `Jason`. Do not use Elixir's
-  built-in `JSON` module in Gamio's own code (decision D-5); only the
-  Elixir extractor, which runs in the target, uses it (decision D-15).
-  Test code may decode with `Jason.decode!/1`, because golden outputs are
-  compared after decoding (section 7).
+  `unit_attributes`, `Gamio.Store.SQLite.Reader` decodes those JSON rows
+  back into unit attributes, `Gamio.Query.Params` decodes `--params`,
+  `Gamio.Query.Builder` decodes `--where`, `--fields` and `--order`, and
+  the interface edge encodes the output document (decision D-9). No other
+  module calls `Jason`. Do not use Elixir's built-in `JSON` module
+  (decision D-5). Test code may decode with `Jason.decode!/1`, because
+  golden outputs are compared after decoding (section 7).
 - Code must compile without warnings and pass `mix credo --strict` on Elixir
   1.18.6, 1.19.7 and 1.20.5. No function or option introduced after
   Elixir 1.18 may be used (decision D-15).
@@ -586,10 +593,10 @@ command is the only interface:
 | `help` | List every command with its usage and options (also `--help` on any command) | none | Commands from `Gamio.API.commands/0` (feature 003) |
 | `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |
 | `describe` | The schema, the meaning of columns, the edge kinds declared by the run's facts files and the analyses for its languages | `topic` (optional) | A schema document |
-| `query` | Read-only SQL with `?` parameters | `sql`, `params`, `limit`, `run` | Rows, columns and a `truncated` flag |
-| `find` | A structured query without SQL | `entity`, `where`, `fields`, `order`, `limit` | Rows |
-| `module` | Everything known about one unit (an Elixir module, a Go package) | `name`, `depth` | A dossier |
-| `graph` | Part of the dependency graph | `scope`, `direction`, `depth`, `edge-kinds`, `limit`, `mermaid` (flag) | Nodes and collapsed edges with `total` and `truncated`; `--mermaid` adds a `mermaid` key |
+| `query` | Read-only SQL with `?` parameters | `sql`, `params`, `limit` (default 100, at most 1000), `cursor`, `run` | Rows, columns and a `truncated` flag |
+| `find` | A structured query without SQL | `entity`, `where`, `fields`, `order`, `limit` (default 100, at most 1000), `cursor`, `run` | Rows |
+| `module` | Everything known about one unit (an Elixir module, a Go package) | `name`, `depth` (default 1, at most 3), `language`, `run` | A dossier |
+| `graph` | Part of the dependency graph | `scope`, `direction`, `depth`, `edge-kinds`, `language`, `limit` (default 500, at most 5000), `mermaid` (flag), `run` | Nodes and collapsed edges with `total` and `truncated`; `--mermaid` adds a `mermaid` key |
 | `analyze` | Run one analysis from the catalog | `id`, `params`, `format` (json default; md or table on request) | Findings with evidence, `total` and `truncated` |
 | `report` | Compose analyses into a document | `profile` (overview, boundaries or risk), `scope`, `format` (json default; md on request) | JSON with the Markdown document in `data.markdown` |
 | `diff` | Compare two runs | `from`, `to` | Added and removed modules, new cycles, metric deltas |
@@ -610,7 +617,7 @@ command is the only interface:
 - **Coverage of new code:** every new public function or module has tests,
   and the tests of modified code pass. Tests for one function are grouped
   in `describe "name/arity"`. Coverage (the `Total` line of
-  `mix test --cover`, 87.82% on 2026-12-11: `main/1` halts the VM and is
+  `mix test --cover`, 91.62% on 2026-12-22: `main/1` halts the VM and is
   covered by CI's escript step instead) does not go down, except
   in a change that only removes code. Read the `Total` line, not the exit
   status: the command exits 1 below ExUnit's default 90% threshold.
@@ -637,8 +644,7 @@ command is the only interface:
 - **Done means:** the seven commands in section 2 all exit with status 0
   locally, and CI is green on its three rows.
 
-Today's suite: 104 tests under `test/gamio/` and `test/support/`, plus the
-golden file `test/golden/cli_unknown_command.json`, compared after decoding;
+Today's suite: 239 tests under `test/gamio/` and `test/support/`, plus the golden files `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json` and `test/golden/query.json`, compared after decoding;
 the command, store and git tests build temporary repositories and set a
 hermetic `PATH` when an extractor must be missing.
 
@@ -659,7 +665,7 @@ hermetic `PATH` when an extractor must be missing.
   with no accounts. The only write is `collect`, which adds one run to the
   SQLite file chosen by `--db` or by the default path. Every other command
   opens that file read-only and rejects any other kind of statement with an
-  error saying the statement is not read-only. Breaking this rule is the most
+  error saying the statement is not read-only. The exploration commands' temporary views live only in the connection's temporary schema and never touch the file. Breaking this rule is the most
   severe kind of defect.
 - **Running the target's build:** `collect` on an Elixir project runs
   `mix run --no-start` in it (decision D-14), which evaluates its `mix.exs`

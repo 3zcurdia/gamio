@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "data": {
+    "run_id": 1,
+    "columns": ["x"],
+    "rows": [{"x": "a'b"}],
+    "total": 1,
+    "truncated": false,
+    "next": null
+  }
+}

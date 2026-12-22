@@ -11,21 +11,33 @@ defmodule Gamio.Interface.CLITest do
     assert status == 1
 
     assert Jason.decode!(json) ==
-             %{"ok" => false, "error" => ~s(Unknown command: "__no_such_command__".)}
+             %{
+               "ok" => false,
+               "error" =>
+                 ~s(Unknown command: "__no_such_command__". Run gamio help to list the commands.)
+             }
   end
 
   test "run/1 returns the error map and status 1 when no command is given" do
     {json, status} = CLI.run([])
 
     assert status == 1
-    assert Jason.decode!(json) == %{"ok" => false, "error" => "Missing command."}
+
+    assert Jason.decode!(json) == %{
+             "ok" => false,
+             "error" => "Missing command. Run gamio help to list the commands."
+           }
   end
 
   test "run/1 returns the error map when only flags are given" do
     {json, status} = CLI.run(["--verbose", "--no-color"])
 
     assert status == 1
-    assert Jason.decode!(json) == %{"ok" => false, "error" => "Missing command."}
+
+    assert Jason.decode!(json) == %{
+             "ok" => false,
+             "error" => "Missing command. Run gamio help to list the commands."
+           }
   end
 
   test "run/1 output for an unknown command matches the golden file" do
@@ -49,13 +61,20 @@ defmodule Gamio.Interface.CLITest do
     assert status == 1
 
     assert Jason.decode!(json) ==
-             %{"ok" => false, "error" => ~s(Unknown command: "__no_such_command__".)}
+             %{
+               "ok" => false,
+               "error" =>
+                 ~s(Unknown command: "__no_such_command__". Run gamio help to list the commands.)
+             }
   end
 
   test "run/1 reports a missing command when the last option has no value" do
     {json, 1} = CLI.run(["--limit"])
 
-    assert Jason.decode!(json) == %{"ok" => false, "error" => "Missing command."}
+    assert Jason.decode!(json) == %{
+             "ok" => false,
+             "error" => "Missing command. Run gamio help to list the commands."
+           }
   end
 
   test "run/1 replaces invalid UTF-8 in an error message" do
@@ -88,5 +107,27 @@ defmodule Gamio.Interface.CLITest do
 
     assert Jason.decode!(CLI.encode(%{"runs" => []}, ["w"])) ==
              %{"ok" => true, "data" => %{"runs" => []}, "warnings" => ["w"]}
+  end
+
+  test "parse/2 reads a value-less flag as true without taking the next element" do
+    assert CLI.parse("graph", ["--mermaid", "--depth", "2"]) ==
+             {:ok, [], %{"mermaid" => "true", "depth" => "2"}}
+
+    assert CLI.parse("module", ["--mermaid", "Shop.Accounts"]) ==
+             {:ok, ["Shop.Accounts"], %{"mermaid" => "true"}}
+  end
+
+  test "parse/2 rejects a value given to a value-less flag" do
+    assert CLI.parse("graph", ["--mermaid=x"]) == {:error, "Option --mermaid takes no value."}
+  end
+
+  test "help, --help and a command with --help print the help golden with status 0" do
+    golden = "test/golden/help.json" |> File.read!() |> Jason.decode!()
+
+    for argv <- [["help"], ["--help"], ["runs", "--help"], ["query", "SELECT 1", "--help"]] do
+      {json, status} = CLI.run(argv)
+      assert status == 0
+      assert Jason.decode!(json) == golden
+    end
   end
 end

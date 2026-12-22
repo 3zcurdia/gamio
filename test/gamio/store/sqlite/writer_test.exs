@@ -88,7 +88,7 @@ defmodule Gamio.Store.SQLite.WriterTest do
       )
 
     assert accounts == [
-             ["behaviours", 0, "string", "GenServer"],
+             ["behaviours", 0, "json", ~s(["GenServer"])],
              ["struct", 0, "boolean", "true"]
            ]
 
@@ -161,5 +161,30 @@ defmodule Gamio.Store.SQLite.WriterTest do
 
     assert write(db_path, [parsed_file()]) ==
              {:error, "Cannot open the store at #{db_path}: not a directory."}
+  end
+
+  test "write_run stores a one-item list as one json row and longer scalar lists as positioned rows" do
+    db_path = fresh_db()
+
+    lines = [
+      ~s({"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.20.3","otp":"29"},"root":"/r","created_at":"2026-12-22T10:00:00Z"}),
+      ~s({"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":1}}),
+      ~s({"record":"group","name":"g","kind":"otp_app","path":".","external":false}),
+      ~s({"record":"unit","name":"M","kind":"module","group":"g","file":"lib/m.ex","line":1,"loc":1,"documented":false,"attributes":{"none":[],"one":["a"],"two":["a","b"]}})
+    ]
+
+    {:ok, parsed} = Gamio.Facts.parse(lines)
+    assert write(db_path, [parsed]) == {:ok, %{run_id: 1}}
+
+    assert rows(
+             db_path,
+             "SELECT key, position, value_type, value FROM unit_attributes WHERE unit_name = ? ORDER BY key, position",
+             ["M"]
+           ) == [
+             ["none", 0, "json", "[]"],
+             ["one", 0, "json", ~s(["a"])],
+             ["two", 0, "string", "a"],
+             ["two", 1, "string", "b"]
+           ]
   end
 end

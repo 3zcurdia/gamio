@@ -1,0 +1,25 @@
+{"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.20.3","otp":"29"},"root":"/tmp/gamio-exploration-root","created_at":"2026-12-21T10:00:00Z"}
+{"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":4,"symbol":6}}
+{"record":"phase","name":"beam","status":"skipped","message":"no compiled files","counts":{}}
+{"record":"edge_kind","name":"remote_call","compile_time":false,"meaning":"a call to another module"}
+{"record":"edge_kind","name":"import","compile_time":true,"meaning":"an imported module"}
+{"record":"group","name":"dep","kind":"otp_app","path":"deps/dep","external":true}
+{"record":"group","name":"shop","kind":"otp_app","path":".","external":false}
+{"record":"group_edge","from":"shop","to":"dep","kind":"dependency"}
+{"record":"unit","name":"Shop.Accounts","kind":"module","group":"shop","file":"lib/shop/accounts.ex","line":1,"loc":20,"documented":true,"attributes":{"behaviours":["GenServer"],"struct":true}}
+{"record":"unit","name":"Shop.Billing","kind":"module","group":"shop","file":"lib/shop/billing.ex","line":1,"loc":15,"documented":false,"attributes":{"meta":{"owner":"core"},"tags":["a","b"]}}
+{"record":"unit","name":"Shop.Inventory","kind":"module","group":"shop","file":"lib/shop/inventory.ex","line":1,"loc":12,"documented":true,"attributes":{}}
+{"record":"unit","name":"Shop.Ledger","kind":"module","group":"shop","file":"lib/shop/ledger.ex","line":1,"loc":10,"documented":true,"attributes":{}}
+{"record":"symbol","unit":"Shop.Accounts","name":"create_user","arity":1,"kind":"def","public":true,"file":"lib/shop/accounts.ex","line_start":4,"line_end":9,"loc":6,"complexity":3,"documented":true,"specced":false}
+{"record":"symbol","unit":"Shop.Accounts","name":"find_user","arity":1,"kind":"def","public":true,"file":"lib/shop/accounts.ex","line_start":17,"line_end":20,"loc":4,"complexity":1,"documented":true,"specced":true}
+{"record":"symbol","unit":"Shop.Accounts","name":"validate","arity":2,"kind":"defp","public":false,"file":"lib/shop/accounts.ex","line_start":11,"line_end":15,"loc":5,"complexity":2,"documented":false,"specced":null}
+{"record":"symbol","unit":"Shop.Billing","name":"charge","arity":2,"kind":"def","public":true,"file":"lib/shop/billing.ex","line_start":3,"line_end":8,"loc":6,"complexity":4,"documented":false,"specced":false}
+{"record":"symbol","unit":"Shop.Inventory","name":"restock","arity":2,"kind":"def","public":true,"file":"lib/shop/inventory.ex","line_start":3,"line_end":6,"loc":4,"complexity":2,"documented":true,"specced":false}
+{"record":"symbol","unit":"Shop.Ledger","name":"post_entry","arity":2,"kind":"def","public":true,"file":"lib/shop/ledger.ex","line_start":3,"line_end":6,"loc":4,"complexity":1,"documented":false,"specced":false}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Accounts","from_symbol":{"name":"create_user","arity":1},"to_unit":"Shop.Billing","to_symbol":{"name":"charge","arity":2},"file":"lib/shop/accounts.ex","line":7}
+{"record":"edge","kind":"import","from_unit":"Shop.Billing","from_symbol":null,"to_unit":"Shop.Accounts","to_symbol":null,"file":"lib/shop/billing.ex","line":1}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Billing","from_symbol":{"name":"charge","arity":2},"to_unit":"Shop.Inventory","to_symbol":{"name":"restock","arity":2},"file":"lib/shop/billing.ex","line":6}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Inventory","from_symbol":null,"to_unit":"Shop.Accounts","to_symbol":{"name":"create_user","arity":1},"file":"lib/shop/inventory.ex","line":5}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Inventory","from_symbol":null,"to_unit":"Shop.Ledger","to_symbol":{"name":"post_entry","arity":2},"file":"lib/shop/inventory.ex","line":7}
+{"record":"unresolved","phase":"source","ref":"Shop.Missing","reason":"module not found","file":"lib/shop/accounts.ex","line":9}
+{"record":"unresolved","phase":"source","ref":"Shop.Accounts.legacy/0","reason":"function not found","file":"lib/shop/accounts.ex","line":18}

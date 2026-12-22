@@ -3,7 +3,7 @@ defmodule Gamio.Store.SQLite.ReaderTest do
 
   alias Gamio.Store.SQLite.Reader
   alias Gamio.Store.SQLite.Writer
-  alias Gamio.Test.Sandbox
+  alias Gamio.Test.{Exploration, Sandbox}
 
   defp parsed_file do
     "test/fixtures/facts/valid_v1.jsonl"
@@ -116,5 +116,399 @@ defmodule Gamio.Store.SQLite.ReaderTest do
     File.touch!(db_path)
 
     assert Reader.list_runs(db_path, 20) == {:ok, %{runs: [], total: 0}}
+  end
+
+  test "resolve_run returns the newest run by default and a requested run by id" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+    assert Exploration.seed_minimal(db_path) == :ok
+
+    assert {:ok, newest} = Reader.resolve_run(db_path, nil)
+    assert newest["id"] == 2
+    assert newest["root"] == "/tmp/gamio-minimal-root"
+    assert newest["git_sha"] == "def456"
+    assert newest["languages"] == ["elixir"]
+    assert Map.has_key?(newest, "started_at")
+    assert Map.has_key?(newest, "finished_at")
+
+    assert {:ok, older} = Reader.resolve_run(db_path, 1)
+    assert older["id"] == 1
+    assert older["root"] == "/tmp/gamio-exploration-root"
+  end
+
+  test "resolve_run errors when there are no runs or the id is missing" do
+    {dir, _db_path} = fresh_db()
+    empty = Path.join(dir, "empty.db")
+    File.touch!(empty)
+
+    assert Reader.resolve_run(empty, nil) ==
+             {:error, "No runs in the store at #{empty}. Run gamio collect first."}
+
+    {_dir2, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.resolve_run(db_path, 9) ==
+             {:error, "The store at #{db_path} has no run 9. Run gamio runs to list them."}
+  end
+
+  test "describe_run returns run languages and declared edge kinds sorted" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.describe_run(db_path, 1) ==
+             {:ok,
+              %{
+                "languages" => ["elixir"],
+                "edge_kinds" => [
+                  %{
+                    "language" => "elixir",
+                    "name" => "import",
+                    "compile_time" => true,
+                    "meaning" => "an imported module"
+                  },
+                  %{
+                    "language" => "elixir",
+                    "name" => "remote_call",
+                    "compile_time" => false,
+                    "meaning" => "a call to another module"
+                  }
+                ]
+              }}
+  end
+
+  test "query scopes table names to the selected run and main reaches all runs" do
+    {_dir, db_path} = fresh_db()
+    write(db_path, [parsed_file()])
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, %{rows: [%{"n" => 2}], total: 1, truncated: false}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM units", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"n" => 4}]}} =
+             Reader.query(db_path, 2, "SELECT COUNT(*) AS n FROM units", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"n" => 6}]}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM main.units", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"id" => 1}]}} =
+             Reader.query(db_path, 1, "SELECT id FROM runs", [], 100, 0)
+  end
+
+  test "query paginates, counts with WITH queries and returns column-keyed rows" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, first} =
+             Reader.query(db_path, 1, "SELECT name FROM units ORDER BY name", [], 2, 0)
+
+    assert first.columns == ["name"]
+    assert first.rows == [%{"name" => "Shop.Accounts"}, %{"name" => "Shop.Billing"}]
+    assert first.total == 4
+    assert first.truncated == true
+
+    assert {:ok, second} =
+             Reader.query(db_path, 1, "SELECT name FROM units ORDER BY name", [], 2, 2)
+
+    assert second.rows == [%{"name" => "Shop.Inventory"}, %{"name" => "Shop.Ledger"}]
+    assert second.total == 4
+    assert second.truncated == false
+
+    sql = "WITH u AS (SELECT name FROM units) SELECT name FROM u ORDER BY name DESC"
+
+    assert {:ok, %{rows: [%{"name" => "Shop.Ledger"} | _], total: 4, truncated: false}} =
+             Reader.query(db_path, 1, sql, [], 10, 0)
+  end
+
+  test "query rejects duplicate columns, wrong parameter counts and invalid SQL" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.query(db_path, 1, "SELECT name AS x, kind AS x FROM units", [], 100, 0) ==
+             {:error, ~s{The query returns duplicate column name "x".}}
+
+    assert Reader.query(db_path, 1, "SELECT ? AS a, ? AS b", [1], 100, 0) ==
+             {:error, "The query expects 2 parameter(s), got 1."}
+
+    assert Reader.query(db_path, 1, "SELECT ? AS a, ? AS b", [1, 2, 3], 100, 0) ==
+             {:error, "The query expects 2 parameter(s), got 3."}
+
+    assert {:error, "The query failed: " <> _rest} =
+             Reader.query(db_path, 1, "SELECT FROM units", [], 100, 0)
+  end
+
+  test "query replaces invalid UTF-8 with U+FFFD" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, %{rows: [%{"b" => "\uFFFD"}]}} =
+             Reader.query(db_path, 1, "SELECT x'ff' AS b", [], 100, 0)
+  end
+
+  test "query leaves the store file unchanged" do
+    {dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+    before = {File.read!(db_path), dir |> File.ls!() |> Enum.sort()}
+
+    assert {:ok, _result} =
+             Reader.query(db_path, 1, "SELECT name FROM units", [], 100, 0)
+
+    assert {File.read!(db_path), dir |> File.ls!() |> Enum.sort()} == before
+  end
+
+  test "module_info returns unit facts, attributes, symbols, collapsed edges and unresolved references" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+
+    assert dossier["unit"] == %{
+             "language" => "elixir",
+             "name" => "Shop.Accounts",
+             "kind" => "module",
+             "group" => "shop",
+             "file" => "lib/shop/accounts.ex",
+             "line" => 1,
+             "loc" => 20,
+             "documented" => true,
+             "attributes" => %{"behaviours" => ["GenServer"], "struct" => true}
+           }
+
+    assert Enum.map(dossier["symbols"], & &1["name"]) == ["create_user", "find_user", "validate"]
+
+    assert dossier["outgoing"] == [
+             %{
+               "language" => "elixir",
+               "kind" => "remote_call",
+               "from_unit" => "Shop.Accounts",
+               "to_unit" => "Shop.Billing",
+               "count" => 1,
+               "file" => "lib/shop/accounts.ex",
+               "line" => 7
+             }
+           ]
+
+    assert dossier["outgoing_total"] == 1
+    assert Enum.map(dossier["incoming"], & &1["from_unit"]) == ["Shop.Billing", "Shop.Inventory"]
+    assert dossier["incoming_total"] == 2
+
+    assert [unresolved] = dossier["unresolved"]
+    assert unresolved["ref"] == "Shop.Accounts.legacy/0"
+    assert unresolved["reason"] == "function not found"
+    assert unresolved["line"] == 18
+
+    assert Enum.map(dossier["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+  end
+
+  test "module_info reconstructs nested attribute JSON" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Billing", %{depth: 1, language: nil})
+
+    assert dossier["unit"]["attributes"] == %{
+             "meta" => %{"owner" => "core"},
+             "tags" => ["a", "b"]
+           }
+  end
+
+  test "module_info depth adds farther neighbours" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, one} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+
+    assert Enum.map(one["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+
+    assert {:ok, two} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 2, language: nil})
+
+    assert Enum.map(two["neighbors"], & &1["name"]) ==
+             ["Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
+  end
+
+  test "module_info errors for an unknown unit naming it and the run" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.module_info(db_path, 1, "Nope", %{depth: 1, language: nil}) ==
+             {:error, ~s{Run 1 has no unit named "Nope".}}
+  end
+
+  test "module_info chooses a language and collapses repeated edges" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_mixed(db_path) == :ok
+
+    assert Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil}) ==
+             {:error,
+              ~s{Run 1 has units named "Shop.Accounts" in several languages: elixir, go. Pass --language to choose one.}}
+
+    assert Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: "rust"}) ==
+             {:error, ~s{Run 1 has no unit named "Shop.Accounts" in language "rust".}}
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: "go"})
+
+    assert dossier["unit"]["language"] == "go"
+    assert dossier["unit"]["file"] == nil
+
+    assert dossier["outgoing"] == [
+             %{
+               "language" => "go",
+               "kind" => "call",
+               "from_unit" => "Shop.Accounts",
+               "to_unit" => "Shop.Store",
+               "count" => 2,
+               "file" => "accounts.go",
+               "line" => 9
+             }
+           ]
+
+    assert dossier["incoming"] == []
+    assert dossier["incoming_total"] == 0
+    assert Enum.map(dossier["neighbors"], & &1["name"]) == ["Shop.Store"]
+  end
+
+  defp graph_opts(overrides) do
+    Map.merge(
+      %{scope: :all, direction: "both", depth: 1, edge_kinds: nil, language: nil, limit: 500},
+      overrides
+    )
+  end
+
+  test "graph returns all units and collapsed edges sorted for scope all" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, graph} = Reader.graph(db_path, 1, graph_opts(%{}))
+
+    assert Enum.map(graph["nodes"], & &1["name"]) ==
+             ["Shop.Accounts", "Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
+
+    assert length(graph["edges"]) == 5
+    assert graph["total"] == 5
+    assert graph["truncated"] == false
+
+    assert hd(graph["edges"]) == %{
+             "language" => "elixir",
+             "kind" => "remote_call",
+             "from_unit" => "Shop.Accounts",
+             "to_unit" => "Shop.Billing",
+             "count" => 1,
+             "file" => "lib/shop/accounts.ex",
+             "line" => 7
+           }
+  end
+
+  test "graph scopes to a unit with direction and depth" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    opts = graph_opts(%{scope: {:unit, "Shop.Inventory"}, direction: "out"})
+    assert {:ok, graph} = Reader.graph(db_path, 1, opts)
+
+    assert Enum.map(graph["nodes"], & &1["name"]) ==
+             ["Shop.Accounts", "Shop.Inventory", "Shop.Ledger"]
+
+    assert Enum.map(graph["edges"], &{&1["from_unit"], &1["to_unit"]}) ==
+             [{"Shop.Inventory", "Shop.Accounts"}, {"Shop.Inventory", "Shop.Ledger"}]
+
+    assert {:ok, deep} = Reader.graph(db_path, 1, %{opts | depth: 2})
+    assert length(deep["nodes"]) == 4
+    assert length(deep["edges"]) == 5
+
+    assert {:ok, inc} = Reader.graph(db_path, 1, %{opts | direction: "in"})
+    assert Enum.map(inc["nodes"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+    assert length(inc["edges"]) == 1
+  end
+
+  test "graph scopes to a group and filters edge kinds" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, graph} = Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "shop"}}))
+    assert length(graph["nodes"]) == 4
+    assert length(graph["edges"]) == 5
+
+    assert {:ok, %{"nodes" => [], "edges" => [], "total" => 0}} =
+             Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "dep"}}))
+
+    assert {:ok, filtered} = Reader.graph(db_path, 1, graph_opts(%{edge_kinds: ["import"]}))
+    assert length(filtered["nodes"]) == 4
+    assert [edge] = filtered["edges"]
+    assert edge["kind"] == "import"
+  end
+
+  test "graph errors name unknown units, groups and edge kinds" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:unit, "Nope"}})) ==
+             {:error, ~s{Run 1 has no unit named "Nope".}}
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "nope"}})) ==
+             {:error, ~s{Run 1 has no group named "nope".}}
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:group, "shop"}, language: "go"})) ==
+             {:error, ~s{Run 1 has no group named "shop" in language "go".}}
+
+    assert Reader.graph(db_path, 1, graph_opts(%{edge_kinds: ["nope"]})) ==
+             {:error,
+              ~s{Unknown edge kind "nope" for run 1. Valid edge kinds: import, remote_call.}}
+  end
+
+  test "graph handles a run without edge kinds" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_minimal(db_path) == :ok
+
+    assert {:ok, %{"nodes" => [%{"name" => "Solo.Mod"}], "edges" => []}} =
+             Reader.graph(db_path, 1, graph_opts(%{}))
+
+    assert Reader.graph(db_path, 1, graph_opts(%{edge_kinds: ["import"]})) ==
+             {:error, ~s{Unknown edge kind "import" for run 1. The run declares no edge kinds.}}
+  end
+
+  test "graph collapses repeated edges, caps them with a limit and filters by language" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_mixed(db_path) == :ok
+
+    assert {:ok, graph} = Reader.graph(db_path, 1, graph_opts(%{}))
+    assert length(graph["nodes"]) == 6
+    assert graph["total"] == 6
+    assert graph["truncated"] == false
+
+    assert List.last(graph["edges"]) == %{
+             "language" => "go",
+             "kind" => "call",
+             "from_unit" => "Shop.Accounts",
+             "to_unit" => "Shop.Store",
+             "count" => 2,
+             "file" => "accounts.go",
+             "line" => 9
+           }
+
+    assert {:ok, capped} = Reader.graph(db_path, 1, graph_opts(%{limit: 2}))
+    assert length(capped["edges"]) == 2
+    assert capped["total"] == 6
+    assert capped["truncated"] == true
+
+    assert {:ok, go} = Reader.graph(db_path, 1, graph_opts(%{language: "go"}))
+    assert Enum.map(go["nodes"], & &1["name"]) == ["Shop.Accounts", "Shop.Store"]
+    assert length(go["edges"]) == 1
+
+    assert Reader.graph(db_path, 1, graph_opts(%{scope: {:unit, "Shop.Accounts"}})) ==
+             {:error,
+              ~s{Run 1 has units named "Shop.Accounts" in several languages: elixir, go. Pass --language to choose one.}}
+
+    assert {:ok, scoped} =
+             Reader.graph(
+               db_path,
+               1,
+               graph_opts(%{scope: {:unit, "Shop.Accounts"}, language: "go"})
+             )
+
+    assert Enum.map(scoped["nodes"], & &1["name"]) == ["Shop.Accounts", "Shop.Store"]
   end
 end

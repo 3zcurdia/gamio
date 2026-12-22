@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "data": {
+    "run_id": 1,
+    "columns": ["name", "loc", "documented"],
+    "rows": [
+      {"name": "Shop.Accounts", "loc": 20, "documented": true},
+      {"name": "Shop.Billing", "loc": 15, "documented": false},
+      {"name": "Shop.Inventory", "loc": 12, "documented": true}
+    ],
+    "total": 3,
+    "truncated": false,
+    "next": null
+  }
+}
