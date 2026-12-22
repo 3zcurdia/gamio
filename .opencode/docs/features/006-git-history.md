@@ -9,7 +9,7 @@ interviews of 2026-12-21 corrected them. This file is never renumbered and
 never deleted.
 -->
 
-**Status:** draft
+**Status:** done
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-22
 **Architecture version:** commit bf08945 of `.opencode/docs/architecture.md`
@@ -394,8 +394,99 @@ are no human rows.
 
 ## 4. Deviations
 
-Filled by the builder.
+| # | Build step | Plan said | Built instead |
+| --- | --- | --- | --- |
+| D1 | 6 | Replacement `collect.ex` is `continue/6`/`store/5` with `started_at: now()` and `finished_at: now()` at store time | Retained the pre-extractor `started_at` capture (passed through `continue/7`/`store/6` at `lib/gamio/commands/collect.ex:183-191`), because an existing test requires the run span to cover extractor time |
+| D2 | 7, 8, 9 | Unknown-parameter tests expect `Unknown parameter "nope" for analysis "ID".` with no suffix | Expectations carry the `Valid parameters: …` suffix that `Gamio.Analysis.Params.validate_keys/3` produces (`lib/gamio/analysis/params.ex:273-275`), as every earlier analysis test expects |
+| D3 | 6 | Collect history tests collect "Go fixtures only" and see no coverage warning; `warnings` is `[]` or only the history warning | The tests expect the coverage warning (W1) first and the history warning last, because `valid_v1.jsonl` is an Elixir facts file; this is feature 005's specified warning order |
+| D4 | 6 | "collect stores history commits" expects 2 commits from `Sandbox.git_repo()` plus one tracked commit | Expects 1 commit: the sandbox's initial commit is empty and `git log` with the `-- .` pathspec omits commits that touch no listed path (the same behavior the Step 1 `.gamio` test relies on) |
+| D5 | 3 | In the version 1 upgrade collect test, change only the expected `schema_version` to `"3"` and add a `history_runs` assertion | Also added `DROP TABLE` statements for the four history tables to the simulated version 1 store, without which the 1→3 migration fails with `table history_runs already exists` |
+| D6 | 3 | Amend `upgrade_or_check/3` in `Gamio.Store.SQLite` to run `migration_statements(version)` | Threaded the version through the existing `upgrade_or_check_version/2` → `migrate_store/3` → `run_migration/2` privates (`lib/gamio/store/sqlite.ex:198-233`) and extracted the planned `s7/2` message helper; behavior and messages are as planned |
+| D7 | 5 | Add the history tables to the run-scoped temp-view list in `query/6`; red check fails on missing views | The list is the `@scoped_tables` attribute (`lib/gamio/store/sqlite/reader.ex:521`, applied by `scope_views/2` inside `query/6`), so the four names were appended there; the join test as written already passed pre-change (one run: an unscoped name resolves to the main table), and the views were still added exactly as planned |
+| D8 | 13 | Replace the valid list in `"an unknown analysis id…"`; give `analyze_test.exs` one alias line per module | Also updated the identical expectation in `"analyze md and table keep errors JSON"`, and added `HistoryData` to the file's existing grouped `alias Gamio.Test.{…}` line |
+| D9 | 13, 14 | No doc-count changes named | Updated the catalog moduledoc from eleven to sixteen analyses (`lib/gamio/analysis/catalog.ex:5`) and `table_names/0` from sixteen to twenty tables (`lib/gamio/query/schema.ex:301`) |
+
+---
 
 ## 5. Drifts
 
-Filled by the builder.
+```
+D1
+  Cause: stale-context
+  Evidence: lib/gamio/commands/collect.ex:183-191 keeps the started_at threaded from collect/4; test/gamio/commands/collect_test.exs:122 requires a run span of at least the extractor's 1-second sleep, which started_at: now() at store time cannot satisfy
+  Why the plan missed it: The build doc's store/5 snippet was written against the pre-feature-005 collect shape, before started_at was threaded through continue/7 and store/6 (the same drift feature 005 recorded as its D5)
+  Fix applied: Kept started_at as a parameter of continue/7 and store/6 and used it in the run attributes; git_state/2, history_result/3 and summary/5 are exactly as planned
+  Follow-up: none
+```
+
+```
+D2
+  Cause: convention-conflict
+  Evidence: lib/gamio/analysis/params.ex:273-275 always appends "Valid parameters: …"; every pre-existing analysis test (for example size_largest_modules_test.exs) expects that suffix
+  Why the plan missed it: The new tests were written with a shortened message that validate_keys/3 never returns, contradicting the build doc's own message catalog ("Existing Gamio.Analysis.Params messages stay unchanged")
+  Fix applied: Updated the four new expectations (Steps 7, 8 and 9) to the suffixed messages with each analysis's valid parameter list; no production message changed
+  Follow-up: none
+```
+
+```
+D3
+  Cause: stale-context
+  Evidence: test/fixtures/facts/valid_v1.jsonl declares language elixir, so coverage_warning/2 fires on the Go-named fixture executable; the full-suite run showed warnings == [W1, history warning] where the plan expected only the history warning
+  Why the plan missed it: The plan assumed fixture_body("valid_v1.jsonl") was a Go fixture; it is the shared Elixir facts fixture reused under the gamio-extract-go name
+  Fix applied: Expectations list W1 first and the history warning last, matching the order the plan itself specifies for store/5 (facts warnings, then coverage warning, then history warnings)
+  Follow-up: none
+```
+
+```
+D4
+  Cause: infeasible
+  Evidence: Sandbox.git_repo/0 makes its first commit with --allow-empty and no files (test/support/sandbox.ex:18-24); git log --relative -- . omits that commit, so the collect counted 1 commit where the plan expected 2
+  Why the plan missed it: The plan counted the sandbox's empty initial commit as a history commit, although its own Step 1 .gamio test already relies on pathspec-filtered commits being omitted
+  Fix applied: The test expects commit count 1 and one snapshot commit (the "second" commit with both files); production history reading is unchanged
+  Follow-up: none
+```
+
+```
+D5
+  Cause: stale-context
+  Evidence: The collect upgrade test downgrades a current-schema store by dropping only coverage, issues and the dependency column; after Step 3 the same store also holds the history tables, and the run failed with "table history_runs already exists" during the 1→3 migration
+  Why the plan missed it: The plan's Do.6 was written by feature-005-era context, before the test's simulated version 1 store also had to lose the new history tables (the schema_test version 1 case in the same step does drop them)
+  Fix applied: Added the four DROP TABLE statements for the history tables to that one test; the planned meta "3" and history_runs assertions are as written
+  Follow-up: none
+```
+
+```
+D6
+  Cause: stale-context
+  Evidence: lib/gamio/store/sqlite.ex splits the upgrade across upgrade_or_check_version/2 (line 198), migrate_store/2 (line 209, run_migration/1 hard-coding version 1) and an inline rollback message, so no single upgrade_or_check/3 body matches the plan's description
+  Why the plan missed it: The plan described feature 005's upgrade path at the level of its entry function, not the three privates it actually flows through
+  Fix applied: Threaded the stored version into migrate_store/3 and run_migration/2 and replaced the inline rollback text with the planned s7/2 helper; classification, transactions and messages are exactly as planned
+  Follow-up: none
+```
+
+```
+D7
+  Cause: stale-context
+  Evidence: lib/gamio/store/sqlite/reader.ex:521 defines @scoped_tables, consumed by scope_views/2 (line 558) rather than a literal list inside query/6; pre-change, the single-run join test passed because an unscoped table name resolves to the main table with the same rows
+  Why the plan missed it: The plan named the query/6 call site instead of the attribute that holds the list, and assumed the join query would fail without temp views in a one-run store (the same red-check subtlety feature 005 recorded as its D4)
+  Fix applied: Appended the four history tables to @scoped_tables and added the history snapshot read (read_history/2, line 443) inside read_analysis_data/2 using the existing read_rows/3 helper; all planned assertions and behavior are unchanged
+  Follow-up: none
+```
+
+```
+D8
+  Cause: plan-gap
+  Evidence: test/gamio/commands/analyze_test.exs contains the valid-analyses list twice (the unknown-id test and the md/table error test); updating only the named one left the second failing against the 16-analysis catalog
+  Why the plan missed it: The plan enumerated one occurrence of a string the file repeats, and prescribed separate alias lines where the file groups its test aliases on one line
+  Fix applied: Updated both occurrences to the 16 sorted ids and extended the grouped alias with HistoryData; no assertion was weakened
+  Follow-up: none
+```
+
+```
+D9
+  Cause: plan-gap
+  Evidence: lib/gamio/analysis/catalog.ex:5 still said "eleven analyses of features 004 and 005" and lib/gamio/query/schema.ex:301 still said "all sixteen store tables" after Steps 13 and 14 changed those counts
+  Why the plan missed it: The plan updated every test-side count but named no doc-side count in the two files it already edits
+  Fix applied: Updated both doc strings to sixteen analyses and twenty tables in the same steps that changed the counts
+  Follow-up: none
+```

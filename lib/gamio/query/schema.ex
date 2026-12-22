@@ -185,6 +185,38 @@ defmodule Gamio.Query.Schema do
        {"file", "TEXT", nil, false, "File where the issue was reported."},
        {"line", "INTEGER", "line number", false, "Line where the issue was reported."},
        {"message", "TEXT", nil, false, "Issue message."}
+     ]},
+    {"history_runs", "One history collection result per run; runs without history have no row.",
+     [
+       {"run_id", "INTEGER", nil, false, "The run the history belongs to."},
+       {"status", "TEXT", nil, false, "Phase status: ok, skipped or failed."},
+       {"message", "TEXT", nil, true,
+        "Plain message for skipped or shallow history; null for an ordinary ok history."},
+       {"shallow", "INTEGER", nil, false,
+        "1 when the repository was a shallow clone, 0 otherwise."},
+       {"commit_count", "INTEGER", "commits", false, "Number of stored commits."},
+       {"file_count", "INTEGER", "files", false, "Number of tracked files at collection."}
+     ]},
+    {"history_commits", "Commits collected for a run, with mailmap author names and dates.",
+     [
+       {"run_id", "INTEGER", nil, false, "The run the commit belongs to."},
+       {"commit_hash", "TEXT", nil, false, "Full commit hash."},
+       {"author_name", "TEXT", nil, false, "Author name after git's mailmap."},
+       {"authored_on", "TEXT", nil, false, "Author date as YYYY-MM-DD."},
+       {"subject", "TEXT", nil, false, "Commit subject line."},
+       {"is_merge", "INTEGER", nil, false, "1 for a merge commit, 0 otherwise."}
+     ]},
+    {"history_commit_files",
+     "Files touched by each collected commit; merge commits have no rows.",
+     [
+       {"run_id", "INTEGER", nil, false, "The run the commit belongs to."},
+       {"commit_hash", "TEXT", nil, false, "Commit hash from history_commits."},
+       {"path", "TEXT", nil, false, "File path relative to the project root."}
+     ]},
+    {"history_files", "Files tracked at collection, used to count only files that still exist.",
+     [
+       {"run_id", "INTEGER", nil, false, "The run the files belong to."},
+       {"path", "TEXT", nil, false, "Tracked file path relative to the project root."}
      ]}
   ]
 
@@ -266,7 +298,7 @@ defmodule Gamio.Query.Schema do
   end
 
   @doc """
-  Returns the sorted names of all sixteen store tables.
+  Returns the sorted names of all twenty store tables.
   """
   @spec table_names() :: [String.t()]
   def table_names do

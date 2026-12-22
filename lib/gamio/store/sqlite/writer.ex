@@ -25,8 +25,74 @@ defmodule Gamio.Store.SQLite.Writer do
     with :ok <- Exqlite.Sqlite3.execute(conn, "BEGIN IMMEDIATE"),
          {:ok, run_id} <- insert_run(conn, attrs),
          :ok <- insert_files(conn, run_id, files),
+         :ok <- insert_history(conn, run_id, attrs),
          :ok <- Exqlite.Sqlite3.execute(conn, "COMMIT") do
       {:ok, %{run_id: run_id}}
+    end
+  end
+
+  defp insert_history(_conn, _run_id, attrs) when not is_map_key(attrs, :history), do: :ok
+  defp insert_history(_conn, _run_id, %{history: nil}), do: :ok
+
+  defp insert_history(conn, run_id, attrs) do
+    history = attrs.history
+
+    runs_sql =
+      "INSERT INTO history_runs (run_id, status, message, shallow, commit_count, file_count) VALUES (?, ?, ?, ?, ?, ?)"
+
+    runs_row = [
+      run_id,
+      history["status"],
+      history["message"],
+      bool(history["shallow"]),
+      length(history["commits"]),
+      length(history["files"])
+    ]
+
+    with :ok <- insert_rows(conn, runs_sql, [runs_row]),
+         :ok <- insert_history_commits(conn, run_id, history["commits"]) do
+      files_sql = "INSERT INTO history_files (run_id, path) VALUES (?, ?)"
+
+      file_rows =
+        history["files"]
+        |> Enum.uniq()
+        |> Enum.sort()
+        |> Enum.map(&[run_id, &1])
+
+      insert_rows(conn, files_sql, file_rows)
+    end
+  end
+
+  defp insert_history_commits(conn, run_id, commits) do
+    commits_sql =
+      "INSERT INTO history_commits (run_id, commit_hash, author_name, authored_on, subject, is_merge) VALUES (?, ?, ?, ?, ?, ?)"
+
+    files_sql = "INSERT INTO history_commit_files (run_id, commit_hash, path) VALUES (?, ?, ?)"
+
+    sorted = Enum.sort_by(commits, &{&1["date"], &1["hash"]})
+
+    commit_rows =
+      Enum.map(sorted, fn commit ->
+        [
+          run_id,
+          commit["hash"],
+          commit["author"],
+          commit["date"],
+          commit["subject"],
+          bool(commit["merge"])
+        ]
+      end)
+
+    file_rows =
+      Enum.flat_map(sorted, fn commit ->
+        commit["files"]
+        |> Enum.uniq()
+        |> Enum.sort()
+        |> Enum.map(&[run_id, commit["hash"], &1])
+      end)
+
+    with :ok <- insert_rows(conn, commits_sql, commit_rows) do
+      insert_rows(conn, files_sql, file_rows)
     end
   end
 

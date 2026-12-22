@@ -1,11 +1,12 @@
 defmodule Gamio.Test.AnalysisDataTest do
   use ExUnit.Case, async: true
 
-  alias Gamio.Test.AnalysisData
+  alias Gamio.Test.{AnalysisData, HistoryData}
 
   test "sample/0 carries every fact group the nine analyses read" do
     data = AnalysisData.sample()
 
+    assert data["history"] == HistoryData.sample()
     assert data["languages"] == ["elixir"]
     assert length(data["edge_kinds"]) == 2
     assert length(data["groups"]) == 3

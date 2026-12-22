@@ -4,6 +4,8 @@ defmodule Gamio.Test.AnalysisData do
   reads, in the shape the store snapshot callback returns.
   """
 
+  alias Gamio.Test.HistoryData
+
   @doc """
   Returns the sample snapshot with imported coverage, issues and Ecto data.
   """
@@ -76,6 +78,7 @@ defmodule Gamio.Test.AnalysisData do
   @spec sample() :: map()
   def sample do
     %{
+      "history" => HistoryData.sample(),
       "languages" => ["elixir"],
       "edge_kinds" => [
         %{

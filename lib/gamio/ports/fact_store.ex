@@ -1,11 +1,14 @@
 defmodule Gamio.Ports.FactStore do
   @moduledoc "The behaviour every fact store implements; the SQLite store implements it today."
 
+  @type history :: %{String.t() => term()}
+
   @type run_attrs :: %{
-          root: String.t(),
-          git_sha: String.t(),
-          started_at: String.t(),
-          finished_at: String.t()
+          required(:root) => String.t(),
+          required(:git_sha) => String.t(),
+          required(:started_at) => String.t(),
+          required(:finished_at) => String.t(),
+          optional(:history) => history()
         }
 
   @callback write_run(Gamio.Context.t(), run_attrs(), [Gamio.Facts.file()]) ::

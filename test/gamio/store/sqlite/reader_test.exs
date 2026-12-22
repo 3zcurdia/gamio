@@ -3,7 +3,7 @@ defmodule Gamio.Store.SQLite.ReaderTest do
 
   alias Gamio.Store.SQLite.Reader
   alias Gamio.Store.SQLite.Writer
-  alias Gamio.Test.{Exploration, Sandbox}
+  alias Gamio.Test.{Exploration, HistoryData, Sandbox}
 
   defp parsed_file do
     "test/fixtures/facts/valid_v1.jsonl"
@@ -24,6 +24,18 @@ defmodule Gamio.Store.SQLite.ReaderTest do
       },
       files
     )
+  end
+
+  defp write_with_history(db_path, history) do
+    attrs = %{
+      root: "/r",
+      git_sha: "abc",
+      started_at: "2026-12-22T10:00:00Z",
+      finished_at: "2026-12-22T10:00:01Z",
+      history: history
+    }
+
+    Writer.write_run(db_path, attrs, [parsed_file()])
   end
 
   defp rows(db_path, sql, params) do
@@ -104,11 +116,11 @@ defmodule Gamio.Store.SQLite.ReaderTest do
     {_dir, db_path} = fresh_db()
 
     write(db_path, [parsed_file()])
-    execute(db_path, "UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+    execute(db_path, "UPDATE meta SET value = '4' WHERE key = 'schema_version'")
 
     assert Reader.list_runs(db_path, 20) ==
              {:error,
-              ~s{The store at #{db_path} uses schema version 3, newer than this Gamio supports (2).}}
+              ~s{The store at #{db_path} uses schema version 4, newer than this Gamio supports (3).}}
   end
 
   test "list_runs returns an empty list for an empty store" do
@@ -672,7 +684,17 @@ defmodule Gamio.Store.SQLite.ReaderTest do
 
     assert Reader.query(db_path, 1, "SELECT 1", [], 100, 0) ==
              {:error,
-              "The store at #{db_path} uses schema version 1; this Gamio needs schema version 2. Run gamio collect to upgrade."}
+              "The store at #{db_path} uses schema version 1; this Gamio needs schema version 3. Run gamio collect to upgrade."}
+  end
+
+  test "query on a version 2 store returns the upgrade message" do
+    {_dir, db_path} = fresh_db()
+    execute(db_path, "CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
+    execute(db_path, "INSERT INTO meta VALUES ('schema_version', '2')")
+
+    assert Reader.query(db_path, 1, "SELECT 1", [], 100, 0) ==
+             {:error,
+              "The store at #{db_path} uses schema version 2; this Gamio needs schema version 3. Run gamio collect to upgrade."}
   end
 
   test "analysis_data returns phases, coverage, issues and unresolved from imports" do
@@ -736,7 +758,104 @@ defmodule Gamio.Store.SQLite.ReaderTest do
 
     assert Reader.analysis_data(db_path, 1) ==
              {:error,
-              "The store at #{db_path} uses schema version 1; this Gamio needs schema version 2. Run gamio collect to upgrade."}
+              "The store at #{db_path} uses schema version 1; this Gamio needs schema version 3. Run gamio collect to upgrade."}
+  end
+
+  test "analysis_data includes history status, commits with files and tracked files" do
+    {_dir, db_path} = fresh_db()
+    assert write_with_history(db_path, HistoryData.sample()) == {:ok, %{run_id: 1}}
+
+    assert {:ok, data} = Reader.analysis_data(db_path, 1)
+    history = data["history"]
+    assert history["status"] == "ok"
+    assert history["message"] == nil
+    assert history["shallow"] == false
+    assert length(history["commits"]) == 9
+
+    c08 = Enum.find(history["commits"], &(&1["hash"] == "c08"))
+
+    assert c08 == %{
+             "hash" => "c08",
+             "author" => "Bob",
+             "date" => "2026-12-10",
+             "subject" => "emergency patch",
+             "merge" => false,
+             "files" => ["lib/a.ex", "lib/b.ex", "lib/c.ex"]
+           }
+
+    c07 = Enum.find(history["commits"], &(&1["hash"] == "c07"))
+    assert c07["merge"] == true
+    assert c07["files"] == []
+    assert history["files"] == HistoryData.sample()["files"]
+    assert Reader.analysis_data(db_path, 1) == {:ok, data}
+  end
+
+  test "analysis_data history is nil without a history row and keeps skipped status" do
+    {_dir, db_path} = fresh_db()
+    assert write(db_path, [parsed_file()]) == {:ok, %{run_id: 1}}
+
+    assert Reader.analysis_data(db_path, 1) |> elem(1) |> Map.get("history") == nil
+
+    {_dir2, db_path2} = fresh_db()
+
+    skipped = %{
+      "status" => "skipped",
+      "message" => "not a git repository",
+      "shallow" => false,
+      "commits" => [],
+      "files" => []
+    }
+
+    assert write_with_history(db_path2, skipped) == {:ok, %{run_id: 1}}
+    {:ok, data2} = Reader.analysis_data(db_path2, 1)
+    assert data2["history"]["status"] == "skipped"
+    assert data2["history"]["message"] == "not a git repository"
+    assert data2["history"]["commits"] == []
+    assert data2["history"]["files"] == []
+  end
+
+  test "query joins history commit files to unit file paths in the same run" do
+    {_dir, db_path} = fresh_db()
+
+    attrs = %{
+      root: "/r",
+      git_sha: "abc",
+      started_at: "2026-12-22T10:00:00Z",
+      finished_at: "2026-12-22T10:00:01Z",
+      history: %{
+        "status" => "ok",
+        "message" => nil,
+        "shallow" => false,
+        "commits" => [
+          %{
+            "hash" => "c1",
+            "author" => "Alice",
+            "date" => "2026-12-10",
+            "subject" => "fix",
+            "merge" => false,
+            "files" => ["lib/shop/accounts.ex"]
+          }
+        ],
+        "files" => ["lib/shop/accounts.ex"]
+      }
+    }
+
+    assert Writer.write_run(db_path, attrs, [Exploration.facts()]) == {:ok, %{run_id: 1}}
+
+    assert {:ok, %{rows: rows, total: 1, truncated: false}} =
+             Reader.query(
+               db_path,
+               1,
+               "SELECT hcf.path AS path, u.name AS unit FROM history_commit_files hcf JOIN units u ON u.file = hcf.path ORDER BY hcf.path, u.name",
+               [],
+               100,
+               0
+             )
+
+    assert rows == [%{"path" => "lib/shop/accounts.ex", "unit" => "Shop.Accounts"}]
+
+    assert {:ok, %{rows: [%{"n" => 1}]}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM history_commits", [], 100, 0)
   end
 
   test "analysis_data returns the missing-store error" do

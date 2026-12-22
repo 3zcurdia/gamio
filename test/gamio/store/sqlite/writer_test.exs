@@ -27,6 +27,47 @@ defmodule Gamio.Store.SQLite.WriterTest do
     )
   end
 
+  defp history_attrs do
+    %{
+      "status" => "ok",
+      "message" => nil,
+      "shallow" => false,
+      "commits" => [
+        %{
+          "hash" => "c1",
+          "author" => "Alice",
+          "date" => "2026-01-02",
+          "subject" => "fix",
+          "merge" => false,
+          "files" => ["lib/a.ex", "lib/b.ex"]
+        },
+        %{
+          "hash" => "c2",
+          "author" => "Bob",
+          "date" => "2026-01-03",
+          "subject" => "merge",
+          "merge" => true,
+          "files" => []
+        }
+      ],
+      "files" => ["lib/a.ex", "lib/b.ex", "mix.lock"]
+    }
+  end
+
+  defp write_history(db_path, history) do
+    Writer.write_run(
+      db_path,
+      %{
+        root: "/r",
+        git_sha: "abc",
+        started_at: "2026-12-11T10:00:00Z",
+        finished_at: "2026-12-11T10:00:01Z",
+        history: history
+      },
+      [parsed_file()]
+    )
+  end
+
   defp rows(db_path, sql, params) do
     {:ok, conn} = Exqlite.Sqlite3.open(db_path)
     {:ok, stmt} = Exqlite.Sqlite3.prepare(conn, sql)
@@ -257,5 +298,60 @@ defmodule Gamio.Store.SQLite.WriterTest do
 
     assert rows(db_path, "SELECT name, dependency FROM edge_kinds ORDER BY name", []) ==
              [["ecto_assoc", 0], ["remote_call", 1]]
+  end
+
+  test "write_run stores history rows in the same transaction" do
+    db_path = fresh_db()
+    assert write_history(db_path, history_attrs()) == {:ok, %{run_id: 1}}
+
+    assert rows(db_path, "SELECT COUNT(*) FROM history_runs", []) == [[1]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_commits", []) == [[2]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_commit_files", []) == [[2]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_files", []) == [[3]]
+
+    assert rows(
+             db_path,
+             "SELECT run_id, status, message, shallow, commit_count, file_count FROM history_runs",
+             []
+           ) == [[1, "ok", nil, 0, 2, 3]]
+
+    assert rows(
+             db_path,
+             "SELECT run_id, commit_hash, author_name, authored_on, subject, is_merge FROM history_commits ORDER BY commit_hash",
+             []
+           ) == [
+             [1, "c1", "Alice", "2026-01-02", "fix", 0],
+             [1, "c2", "Bob", "2026-01-03", "merge", 1]
+           ]
+
+    assert rows(
+             db_path,
+             "SELECT run_id, commit_hash, path FROM history_commit_files ORDER BY path",
+             []
+           ) == [[1, "c1", "lib/a.ex"], [1, "c1", "lib/b.ex"]]
+
+    assert rows(db_path, "SELECT path FROM history_files ORDER BY path", []) ==
+             [["lib/a.ex"], ["lib/b.ex"], ["mix.lock"]]
+  end
+
+  test "write_run without history leaves the history tables empty" do
+    db_path = fresh_db()
+    assert write(db_path, [parsed_file()]) == {:ok, %{run_id: 1}}
+
+    assert rows(db_path, "SELECT COUNT(*) FROM history_runs", []) == [[0]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_commits", []) == [[0]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_commit_files", []) == [[0]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_files", []) == [[0]]
+  end
+
+  test "a failing history insert rolls back the whole run" do
+    db_path = fresh_db()
+    first = hd(history_attrs()["commits"])
+    history = Map.put(history_attrs(), "commits", [first, first])
+
+    assert {:error, "Cannot store the run: " <> _rest} = write_history(db_path, history)
+    assert rows(db_path, "SELECT COUNT(*) FROM runs", []) == [[0]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_runs", []) == [[0]]
+    assert rows(db_path, "SELECT COUNT(*) FROM history_commits", []) == [[0]]
   end
 end

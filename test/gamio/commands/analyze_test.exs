@@ -3,7 +3,7 @@ defmodule Gamio.Commands.AnalyzeTest do
 
   alias Gamio.Interface.CLI
   alias Gamio.Store.SQLite.Writer
-  alias Gamio.Test.{ElixirProject, Exploration, Sandbox}
+  alias Gamio.Test.{ElixirProject, Exploration, HistoryData, Sandbox}
 
   defp seed do
     dir = Sandbox.tmp_dir()
@@ -140,7 +140,7 @@ defmodule Gamio.Commands.AnalyzeTest do
 
     assert call(db, dir, ["nope"]) ==
              {:error,
-              ~s{Unknown analysis "nope". Valid analyses: boundaries.cross_app, boundaries.namespace_leaks, complexity.hotspots, coupling.compile_time_chains, coupling.cycles, coupling.hubs, data.ecto_graph, hygiene.dead_candidates, hygiene.undocumented_public, risk.untested_complexity, size.largest_modules.}}
+              ~s{Unknown analysis "nope". Valid analyses: boundaries.cross_app, boundaries.namespace_leaks, complexity.hotspots, coupling.compile_time_chains, coupling.cycles, coupling.hubs, data.ecto_graph, history.bug_clusters, history.bus_factor, history.churn_hotspots, history.firefighting, history.momentum, hygiene.dead_candidates, hygiene.undocumented_public, risk.untested_complexity, size.largest_modules.}}
   end
 
   test "success answers contain only run_id, analysis and findings with the seven fields" do
@@ -360,7 +360,7 @@ defmodule Gamio.Commands.AnalyzeTest do
 
     expected =
       {:error,
-       ~s{Unknown analysis "nope". Valid analyses: boundaries.cross_app, boundaries.namespace_leaks, complexity.hotspots, coupling.compile_time_chains, coupling.cycles, coupling.hubs, data.ecto_graph, hygiene.dead_candidates, hygiene.undocumented_public, risk.untested_complexity, size.largest_modules.}}
+       ~s{Unknown analysis "nope". Valid analyses: boundaries.cross_app, boundaries.namespace_leaks, complexity.hotspots, coupling.compile_time_chains, coupling.cycles, coupling.hubs, data.ecto_graph, history.bug_clusters, history.bus_factor, history.churn_hotspots, history.firefighting, history.momentum, hygiene.dead_candidates, hygiene.undocumented_public, risk.untested_complexity, size.largest_modules.}}
 
     assert call(db, dir, ["nope"], %{"format" => "md"}) == expected
 
@@ -376,5 +376,59 @@ defmodule Gamio.Commands.AnalyzeTest do
     before = snapshot(db, dir)
     assert {:ok, _result} = call(db, dir, ["coupling.cycles"], %{"run" => "1"})
     assert snapshot(db, dir) == before
+  end
+
+  test "history analyses fail with a missing-history message on a run without history" do
+    {dir, db} = seed()
+
+    for id <- [
+          "history.bug_clusters",
+          "history.bus_factor",
+          "history.churn_hotspots",
+          "history.firefighting",
+          "history.momentum"
+        ] do
+      assert call(db, dir, [id], %{"run" => "1"}) ==
+               {:error,
+                ~s{Analysis "#{id}" needs git history, but the run has none. Run gamio collect in a git repository.}}
+    end
+  end
+
+  test "analyze runs a history analysis on a stored history run" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    db = Path.join(dir, "history.db")
+
+    attrs = %{
+      root: "/tmp/gamio-exploration-root",
+      git_sha: "abc123",
+      started_at: "2026-12-22T10:00:00Z",
+      finished_at: "2026-12-22T10:00:01Z",
+      history: HistoryData.sample()
+    }
+
+    assert {:ok, %{run_id: 1}} = Writer.write_run(db, attrs, [Exploration.facts()])
+
+    before = {File.read!(db), dir |> File.ls!() |> Enum.sort()}
+
+    assert {:ok, %{data: data, warnings: []}} =
+             call(db, dir, ["history.churn_hotspots"], %{"run" => "1"})
+
+    assert data["analysis"] == "history.churn_hotspots"
+    assert hd(data["findings"])["id"] == "history.churn_hotspots:read_first"
+    assert Enum.at(data["findings"], 1)["subject"] == "lib/b.ex"
+    assert data["total"] == 5
+    assert data["truncated"] == false
+
+    assert {:ok, %{data: limited}} =
+             call(db, dir, ["history.churn_hotspots"], %{
+               "run" => "1",
+               "params" => ~s({"limit":2})
+             })
+
+    assert Enum.map(limited["findings"], & &1["subject"]) == ["Read first", "lib/b.ex"]
+    assert limited["total"] == 5
+    assert limited["truncated"] == true
+    assert {File.read!(db), dir |> File.ls!() |> Enum.sort()} == before
   end
 end
