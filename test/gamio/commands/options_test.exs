@@ -10,6 +10,6 @@ defmodule Gamio.Commands.OptionsTest do
 
   test "validate/3 rejects an unknown option naming it and the command" do
     assert Options.validate(%{"cwd" => "/x", "verbose" => "1"}, "runs", ["limit", "db"]) ==
-             {:error, ~s(Unknown option --verbose for command "runs".)}
+             {:error, ~s(Unknown option --verbose for command "runs". Valid options: db, limit.)}
   end
 end

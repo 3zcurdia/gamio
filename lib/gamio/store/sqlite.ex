@@ -22,6 +22,58 @@ defmodule Gamio.Store.SQLite do
     Reader.list_runs(ctx.db_path, limit)
   end
 
+  @impl true
+  @spec resolve_run(Gamio.Context.t(), pos_integer() | nil) ::
+          {:ok, map()} | {:error, String.t()}
+  def resolve_run(ctx, requested) do
+    Reader.resolve_run(ctx.db_path, requested)
+  end
+
+  @impl true
+  @spec describe_run(Gamio.Context.t(), pos_integer()) ::
+          {:ok, %{String.t() => list()}} | {:error, String.t()}
+  def describe_run(ctx, run_id) do
+    Reader.describe_run(ctx.db_path, run_id)
+  end
+
+  @impl true
+  @spec query(
+          Gamio.Context.t(),
+          pos_integer(),
+          String.t(),
+          [term()],
+          pos_integer(),
+          non_neg_integer()
+        ) ::
+          {:ok,
+           %{
+             columns: [String.t()],
+             rows: [map()],
+             total: non_neg_integer(),
+             truncated: boolean()
+           }}
+          | {:error, String.t()}
+  def query(ctx, run_id, sql, params, limit, offset) do
+    Reader.query(ctx.db_path, run_id, sql, params, limit, offset)
+  end
+
+  @impl true
+  @spec module_info(
+          Gamio.Context.t(),
+          pos_integer(),
+          String.t(),
+          %{depth: pos_integer(), language: String.t() | nil}
+        ) :: {:ok, map()} | {:error, String.t()}
+  def module_info(ctx, run_id, name, opts) do
+    Reader.module_info(ctx.db_path, run_id, name, opts)
+  end
+
+  @impl true
+  @spec graph(Gamio.Context.t(), pos_integer(), map()) :: {:ok, map()} | {:error, String.t()}
+  def graph(ctx, run_id, opts) do
+    Reader.graph(ctx.db_path, run_id, opts)
+  end
+
   @doc """
   Opens the store read-only and checks that its schema version is readable.
   """

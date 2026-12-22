@@ -1,0 +1,4 @@
+{"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.20.3","otp":"29"},"root":"/tmp/gamio-minimal-root","created_at":"2026-12-21T10:00:00Z"}
+{"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":1}}
+{"record":"group","name":"solo","kind":"otp_app","path":".","external":false}
+{"record":"unit","name":"Solo.Mod","kind":"module","group":"solo","file":"lib/solo.ex","line":1,"loc":3,"documented":false,"attributes":{}}

@@ -12,6 +12,9 @@ defmodule Gamio.Interface.CLI do
   alias Gamio.API
   alias Gamio.Interface.NativeLibs
 
+  # Options that never take a value: present means "true".
+  @flags ["help", "mermaid"]
+
   @doc """
   Runs the command line and exits the VM.
 
@@ -40,10 +43,12 @@ defmodule Gamio.Interface.CLI do
   their original order. The remaining elements are parsed into options, the
   working directory is added, and `Gamio.API.run/3` decides the answer:
   `{json, status}` is the success document with status 0, or one error
-  document with status 1.
+  document with status 1. Any element equal to "--help" turns the whole
+  line into the help command.
   """
   @spec run([String.t()]) :: {String.t(), 0 | 1}
   def run(argv) do
+    argv = if "--help" in argv, do: ["help"], else: argv
     {command, rest} = split(argv)
 
     case parse(command, rest) do
@@ -152,20 +157,20 @@ defmodule Gamio.Interface.CLI do
     [head, value] = String.split(element, "=", parts: 2)
     name = String.replace_prefix(head, "--", "")
 
-    if valid_name?(name) do
-      walk(rest, args, Map.put(opts, name, value))
-    else
-      {:error, o7(element)}
+    cond do
+      not valid_name?(name) -> {:error, o7(element)}
+      name in @flags -> {:error, o8(name)}
+      true -> walk(rest, args, Map.put(opts, name, value))
     end
   end
 
   defp take_value(element, rest, args, opts) do
     name = String.replace_prefix(element, "--", "")
 
-    if valid_name?(name) do
-      next_value(name, rest, args, opts)
-    else
-      {:error, o7(element)}
+    cond do
+      not valid_name?(name) -> {:error, o7(element)}
+      name in @flags -> walk(rest, args, Map.put(opts, name, "true"))
+      true -> next_value(name, rest, args, opts)
     end
   end
 
@@ -181,4 +186,5 @@ defmodule Gamio.Interface.CLI do
   defp o5, do: "Unknown option --cwd."
   defp o6(element), do: "Unsupported option #{element}; use --name value."
   defp o7(element), do: "Unknown option #{element}."
+  defp o8(name), do: "Option --#{name} takes no value."
 end

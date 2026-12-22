@@ -1,0 +1,100 @@
+{
+  "ok": true,
+  "data": {
+    "run_id": 1,
+    "unit": {
+      "language": "elixir",
+      "name": "Shop.Accounts",
+      "kind": "module",
+      "group": "shop",
+      "file": "lib/shop/accounts.ex",
+      "line": 1,
+      "loc": 20,
+      "documented": true,
+      "attributes": {"behaviours": ["GenServer"], "struct": true}
+    },
+    "symbols": [
+      {
+        "language": "elixir",
+        "name": "create_user",
+        "arity": 1,
+        "kind": "def",
+        "public": true,
+        "file": "lib/shop/accounts.ex",
+        "line_start": 4,
+        "line_end": 9,
+        "loc": 6,
+        "complexity": 3,
+        "documented": true,
+        "specced": false
+      },
+      {
+        "language": "elixir",
+        "name": "find_user",
+        "arity": 1,
+        "kind": "def",
+        "public": true,
+        "file": "lib/shop/accounts.ex",
+        "line_start": 17,
+        "line_end": 20,
+        "loc": 4,
+        "complexity": 1,
+        "documented": true,
+        "specced": true
+      },
+      {
+        "language": "elixir",
+        "name": "validate",
+        "arity": 2,
+        "kind": "defp",
+        "public": false,
+        "file": "lib/shop/accounts.ex",
+        "line_start": 11,
+        "line_end": 15,
+        "loc": 5,
+        "complexity": 2,
+        "documented": false,
+        "specced": null
+      }
+    ],
+    "incoming": [
+      {"language": "elixir", "kind": "import", "from_unit": "Shop.Billing", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/billing.ex", "line": 1},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Inventory", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/inventory.ex", "line": 5}
+    ],
+    "incoming_total": 2,
+    "outgoing": [
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Accounts", "to_unit": "Shop.Billing", "count": 1, "file": "lib/shop/accounts.ex", "line": 7}
+    ],
+    "outgoing_total": 1,
+    "unresolved": [
+      {
+        "language": "elixir",
+        "phase": "source",
+        "ref": "Shop.Accounts.legacy/0",
+        "reason": "function not found",
+        "file": "lib/shop/accounts.ex",
+        "line": 18
+      }
+    ],
+    "neighbors": [
+      {
+        "language": "elixir",
+        "name": "Shop.Billing",
+        "kind": "module",
+        "group": "shop",
+        "file": "lib/shop/billing.ex",
+        "line": 1,
+        "loc": 15
+      },
+      {
+        "language": "elixir",
+        "name": "Shop.Inventory",
+        "kind": "module",
+        "group": "shop",
+        "file": "lib/shop/inventory.ex",
+        "line": 1,
+        "loc": 12
+      }
+    ]
+  }
+}

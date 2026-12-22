@@ -233,6 +233,7 @@ defmodule Gamio.Store.SQLite.Writer do
   defp encode_attribute(value) when is_boolean(value), do: [{0, "boolean", to_string(value)}]
   defp encode_attribute(nil), do: [{0, "null", nil}]
   defp encode_attribute([]), do: [{0, "json", "[]"}]
+  defp encode_attribute([_item] = list), do: json_row(list)
 
   defp encode_attribute(list) when is_list(list) do
     if Enum.all?(list, &scalar?/1) do

@@ -259,7 +259,8 @@ defmodule Gamio.Commands.CollectTest do
     on_exit(fn -> File.rm_rf!(root) end)
 
     assert call(root, %{"nope" => "1"}) ==
-             {:error, ~s(Unknown option --nope for command "collect".)}
+             {:error,
+              ~s(Unknown option --nope for command "collect". Valid options: db, include-deps, language, phases, root.)}
   end
 
   test "errors on an invalid --language" do

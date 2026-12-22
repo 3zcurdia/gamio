@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "data": {
+    "run_id": 1,
+    "nodes": [
+      {"language": "elixir", "name": "Shop.Accounts", "kind": "module", "group": "shop", "file": "lib/shop/accounts.ex", "line": 1, "loc": 20},
+      {"language": "elixir", "name": "Shop.Billing", "kind": "module", "group": "shop", "file": "lib/shop/billing.ex", "line": 1, "loc": 15},
+      {"language": "elixir", "name": "Shop.Inventory", "kind": "module", "group": "shop", "file": "lib/shop/inventory.ex", "line": 1, "loc": 12},
+      {"language": "elixir", "name": "Shop.Ledger", "kind": "module", "group": "shop", "file": "lib/shop/ledger.ex", "line": 1, "loc": 10}
+    ],
+    "edges": [
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Accounts", "to_unit": "Shop.Billing", "count": 1, "file": "lib/shop/accounts.ex", "line": 7},
+      {"language": "elixir", "kind": "import", "from_unit": "Shop.Billing", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/billing.ex", "line": 1},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Billing", "to_unit": "Shop.Inventory", "count": 1, "file": "lib/shop/billing.ex", "line": 6},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Inventory", "to_unit": "Shop.Accounts", "count": 1, "file": "lib/shop/inventory.ex", "line": 5},
+      {"language": "elixir", "kind": "remote_call", "from_unit": "Shop.Inventory", "to_unit": "Shop.Ledger", "count": 1, "file": "lib/shop/inventory.ex", "line": 7}
+    ],
+    "total": 5,
+    "truncated": false
+  }
+}

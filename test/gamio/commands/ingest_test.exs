@@ -219,7 +219,7 @@ defmodule Gamio.Commands.IngestTest do
 
   test "errors on an unknown option", %{cwd: cwd} do
     assert call("valid_v1.jsonl", cwd, %{"nope" => "1"}) ==
-             {:error, ~s(Unknown option --nope for command "ingest".)}
+             {:error, ~s(Unknown option --nope for command "ingest". Valid options: db, root.)}
   end
 
   test "takes the header.root as the recorded root and --root overrides it", %{

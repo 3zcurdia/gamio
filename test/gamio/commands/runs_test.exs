@@ -149,6 +149,6 @@ defmodule Gamio.Commands.RunsTest do
     on_exit(fn -> File.rm_rf!(tmp) end)
 
     assert Gamio.API.run("runs", [], %{"cwd" => tmp, "verbose" => "1"}) ==
-             {:error, ~s(Unknown option --verbose for command "runs".)}
+             {:error, ~s(Unknown option --verbose for command "runs". Valid options: db, limit.)}
   end
 end

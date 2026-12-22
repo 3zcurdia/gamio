@@ -1,5 +1,5 @@
 defmodule Gamio.Store.SQLite.Reader do
-  @moduledoc "Read-only queries over the store: runs, their languages and the total."
+  @moduledoc "Read-only queries over the store: runs, run-scoped queries, module dossiers and graph views."
 
   alias Gamio.Store.SQLite
 
@@ -86,12 +86,637 @@ defmodule Gamio.Store.SQLite.Reader do
     end)
   end
 
+  @run_sql "SELECT id, root, git_sha, started_at, finished_at FROM runs"
+
+  @doc """
+  Returns the requested run, or the newest run when `requested` is `nil`,
+  as a map with its id, root, git sha, times and sorted languages.
+  """
+  @spec resolve_run(String.t(), pos_integer() | nil) :: {:ok, map()} | {:error, String.t()}
+  def resolve_run(db_path, requested) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = find_run(conn, db_path, requested)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  @doc """
+  Returns the run's sorted languages and its declared edge kinds sorted by
+  language and name, with `compile_time` as a boolean.
+  """
+  @spec describe_run(String.t(), pos_integer()) ::
+          {:ok, %{String.t() => list()}} | {:error, String.t()}
+  def describe_run(db_path, run_id) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = read_description(conn, run_id)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp find_run(conn, db_path, requested) do
+    if table?(conn, "runs") do
+      read_run(conn, db_path, requested)
+    else
+      {:error, ss1(db_path)}
+    end
+  end
+
+  defp read_run(conn, db_path, nil) do
+    case read_rows(conn, @run_sql <> " ORDER BY id DESC LIMIT 1", []) do
+      {:ok, [row]} -> run_with_languages(conn, row)
+      {:ok, []} -> {:error, ss1(db_path)}
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp read_run(conn, db_path, id) do
+    case read_rows(conn, @run_sql <> " WHERE id = ?", [id]) do
+      {:ok, [row]} -> run_with_languages(conn, row)
+      {:ok, []} -> {:error, ss2(db_path, id)}
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp run_with_languages(conn, [id, root, sha, started, finished]) do
+    with {:ok, languages} <- run_languages(conn, id) do
+      {:ok,
+       %{
+         "id" => id,
+         "root" => root,
+         "git_sha" => sha,
+         "started_at" => started,
+         "finished_at" => finished,
+         "languages" => languages
+       }}
+    end
+  end
+
+  defp run_languages(conn, run_id) do
+    sql = "SELECT language FROM run_sources WHERE run_id = ? ORDER BY language"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      {:ok, Enum.map(rows, &hd/1)}
+    end
+  end
+
+  defp read_description(conn, run_id) do
+    sql =
+      "SELECT language, name, compile_time, meaning FROM edge_kinds WHERE run_id = ? ORDER BY language, name"
+
+    with {:ok, languages} <- run_languages(conn, run_id),
+         {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      {:ok, %{"languages" => languages, "edge_kinds" => Enum.map(rows, &edge_kind/1)}}
+    end
+  end
+
+  defp edge_kind([language, name, compile_time, meaning]) do
+    %{
+      "language" => language,
+      "name" => name,
+      "compile_time" => compile_time == 1,
+      "meaning" => meaning
+    }
+  end
+
+  defp read_rows(conn, sql, params) do
+    case query(conn, sql, params) do
+      {:ok, rows} -> {:ok, rows}
+      {:error, reason} -> {:error, ss4(reason)}
+    end
+  end
+
   defp query(conn, sql, params) do
     with {:ok, stmt} <- Exqlite.Sqlite3.prepare(conn, sql),
          :ok <- Exqlite.Sqlite3.bind(stmt, params),
          {:ok, rows} <- Exqlite.Sqlite3.fetch_all(conn, stmt) do
       Exqlite.Sqlite3.release(conn, stmt)
-      {:ok, rows}
+      {:ok, Enum.map(rows, fn row -> Enum.map(row, &clean/1) end)}
     end
   end
+
+  defp clean(value) when is_binary(value), do: String.replace_invalid(value)
+  defp clean(value), do: value
+
+  defp ss1(path), do: "No runs in the store at #{path}. Run gamio collect first."
+  defp ss2(path, id), do: "The store at #{path} has no run #{id}. Run gamio runs to list them."
+  defp ss4(reason), do: "The query failed: #{reason_text(reason)}."
+
+  defp reason_text(reason) when is_binary(reason), do: String.replace_invalid(reason)
+  defp reason_text(reason), do: inspect(reason)
+
+  @scoped_tables ~w(run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved)
+
+  @doc """
+  Runs one read-only statement against one run and returns one page of rows
+  keyed by column name, the total row count and whether rows remain.
+
+  Unqualified table names see only `run_id`; `main.<table>` sees every run.
+  """
+  @spec query(String.t(), pos_integer(), String.t(), [term()], pos_integer(), non_neg_integer()) ::
+          {:ok, map()} | {:error, String.t()}
+  def query(db_path, run_id, sql, params, limit, offset) when is_integer(run_id) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = run_query(conn, %{run_id: run_id, sql: sql, params: params}, limit, offset)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp run_query(conn, %{run_id: run_id, sql: sql, params: params}, limit, offset) do
+    count_sql = "SELECT COUNT(*) FROM (" <> sql <> ")"
+    page_sql = "SELECT * FROM (" <> sql <> ") LIMIT ? OFFSET ?"
+
+    with :ok <- scope_views(conn, run_id),
+         {:ok, columns} <- inspect_statement(conn, sql, length(params)),
+         {:ok, [[total]]} <- read_rows(conn, count_sql, params),
+         {:ok, rows} <- read_rows(conn, page_sql, params ++ [limit, offset]) do
+      {:ok,
+       %{
+         columns: columns,
+         rows: Enum.map(rows, fn row -> columns |> Enum.zip(row) |> Map.new() end),
+         total: total,
+         truncated: offset + length(rows) < total
+       }}
+    end
+  end
+
+  defp scope_views(conn, run_id) do
+    views = [{"runs", "id"} | Enum.map(@scoped_tables, &{&1, "run_id"})]
+
+    Enum.reduce_while(views, :ok, fn {table, column}, :ok ->
+      sql =
+        "CREATE TEMP VIEW #{table} AS SELECT * FROM main.#{table} WHERE #{column} = #{run_id}"
+
+      case Exqlite.Sqlite3.execute(conn, sql) do
+        :ok -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, ss4(reason)}}
+      end
+    end)
+  end
+
+  defp inspect_statement(conn, sql, given) do
+    case Exqlite.Sqlite3.prepare(conn, sql) do
+      {:ok, stmt} ->
+        result = statement_columns(conn, stmt, given)
+        Exqlite.Sqlite3.release(conn, stmt)
+        result
+
+      {:error, reason} ->
+        {:error, ss4(reason)}
+    end
+  end
+
+  defp statement_columns(conn, stmt, given) do
+    expected = Exqlite.Sqlite3.bind_parameter_count(stmt)
+
+    if expected == given do
+      columns_of(conn, stmt)
+    else
+      {:error, ss3(expected, given)}
+    end
+  end
+
+  defp columns_of(conn, stmt) do
+    case Exqlite.Sqlite3.columns(conn, stmt) do
+      {:ok, columns} -> unique_columns(Enum.map(columns, &clean/1))
+      {:error, reason} -> {:error, ss4(reason)}
+    end
+  end
+
+  defp unique_columns(columns) do
+    case first_duplicate(columns) do
+      nil -> {:ok, columns}
+      name -> {:error, ss5(name)}
+    end
+  end
+
+  defp first_duplicate(names) do
+    names
+    |> Enum.with_index()
+    |> Enum.find_value(fn {name, index} -> if name in Enum.take(names, index), do: name end)
+  end
+
+  defp ss3(expected, given), do: "The query expects #{expected} parameter(s), got #{given}."
+  defp ss5(name), do: "The query returns duplicate column name \"#{name}\"."
+
+  @edge_cap 100
+
+  @units_sql "SELECT language, name, kind, group_name, file, line, loc FROM units WHERE run_id = ? ORDER BY language, name"
+
+  @doc """
+  Returns everything known about one unit of the run: its facts and
+  attributes, its symbols, its collapsed incoming and outgoing edges (at most
+  100 each, with their totals), the unresolved references that name it and
+  the unit summaries within `depth` hops in either direction.
+
+  `language` chooses between units that share a name; `nil` accepts a name
+  that only one language holds.
+  """
+  @spec module_info(String.t(), pos_integer(), String.t(), map()) ::
+          {:ok, map()} | {:error, String.t()}
+  def module_info(db_path, run_id, name, %{depth: depth, language: language}) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = read_module(conn, run_id, name, depth, language)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp read_module(conn, run_id, name, depth, language) do
+    edges_sql =
+      "SELECT language, kind, from_unit, to_unit, file, line FROM edges WHERE run_id = ? AND language = ? ORDER BY from_unit, to_unit, kind, file, line"
+
+    with {:ok, lang} <- find_unit(conn, run_id, name, language),
+         {:ok, unit} <- unit_facts(conn, run_id, lang, name),
+         {:ok, symbols} <- unit_symbols(conn, run_id, lang, name),
+         {:ok, rows} <- edge_rows(conn, edges_sql, [run_id, lang]),
+         {:ok, unresolved} <- unit_unresolved(conn, run_id, lang, name),
+         {:ok, units} <- unit_summaries(conn, run_id) do
+      keys = [{lang, name}] |> reach(rows, "both", depth) |> MapSet.delete({lang, name})
+
+      {:ok,
+       Map.merge(edge_lists(rows, name), %{
+         "unit" => unit,
+         "symbols" => symbols,
+         "unresolved" => unresolved,
+         "neighbors" => keep_units(units, keys)
+       })}
+    end
+  end
+
+  defp edge_lists(rows, name) do
+    outgoing = rows |> Enum.filter(&(&1["from_unit"] == name)) |> collapse_edges()
+    incoming = rows |> Enum.filter(&(&1["to_unit"] == name)) |> collapse_edges()
+
+    %{
+      "outgoing" => Enum.take(outgoing, @edge_cap),
+      "outgoing_total" => length(outgoing),
+      "incoming" => Enum.take(incoming, @edge_cap),
+      "incoming_total" => length(incoming)
+    }
+  end
+
+  defp find_unit(conn, run_id, name, language) do
+    {sql, params} =
+      with_language(
+        "SELECT language FROM units WHERE run_id = ? AND name = ?",
+        [run_id, name],
+        language
+      )
+
+    case read_rows(conn, sql <> " ORDER BY language", params) do
+      {:ok, [[found]]} -> {:ok, found}
+      {:ok, []} -> {:error, no_unit(run_id, name, language)}
+      {:ok, rows} -> {:error, ss7(run_id, name, Enum.map(rows, &hd/1))}
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp with_language(sql, params, nil), do: {sql, params}
+
+  defp with_language(sql, params, language),
+    do: {sql <> " AND language = ?", params ++ [language]}
+
+  defp unit_facts(conn, run_id, language, name) do
+    unit_sql =
+      "SELECT kind, group_name, file, line, loc, documented FROM units WHERE run_id = ? AND language = ? AND name = ?"
+
+    attribute_sql =
+      "SELECT key, position, value_type, value FROM unit_attributes WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY key, position"
+
+    params = [run_id, language, name]
+
+    with {:ok, [[kind, group, file, line, loc, documented]]} <- read_rows(conn, unit_sql, params),
+         {:ok, attributes} <- read_rows(conn, attribute_sql, params) do
+      {:ok,
+       %{
+         "language" => language,
+         "name" => name,
+         "kind" => kind,
+         "group" => group,
+         "file" => file,
+         "line" => line,
+         "loc" => loc,
+         "documented" => documented == 1,
+         "attributes" => decode_attributes(attributes)
+       }}
+    end
+  end
+
+  defp decode_attributes(rows) do
+    rows
+    |> Enum.chunk_by(fn [key | _rest] -> key end)
+    |> Map.new(fn [[key | _rest] | _more] = group -> {key, attribute_value(group)} end)
+  end
+
+  defp attribute_value([[_key, _position, type, value]]), do: decode_value(type, value)
+
+  defp attribute_value(group),
+    do: Enum.map(group, fn [_key, _position, type, value] -> decode_value(type, value) end)
+
+  defp decode_value("string", value), do: value
+  defp decode_value("integer", value), do: String.to_integer(value)
+  defp decode_value("boolean", value), do: value == "true"
+  defp decode_value("null", _value), do: nil
+  defp decode_value("json", value), do: Jason.decode!(value)
+
+  defp unit_symbols(conn, run_id, language, name) do
+    sql =
+      "SELECT name, arity, kind, public, file, line_start, line_end, loc, complexity, documented, specced FROM symbols WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY name, arity, kind"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, language, name]) do
+      {:ok, Enum.map(rows, &symbol_map(language, &1))}
+    end
+  end
+
+  defp symbol_map(language, [
+         name,
+         arity,
+         kind,
+         public,
+         file,
+         first,
+         last,
+         loc,
+         complexity,
+         documented,
+         specced
+       ]) do
+    %{
+      "language" => language,
+      "name" => name,
+      "arity" => arity,
+      "kind" => kind,
+      "public" => public == 1,
+      "file" => file,
+      "line_start" => first,
+      "line_end" => last,
+      "loc" => loc,
+      "complexity" => complexity,
+      "documented" => documented == 1,
+      "specced" => flag(specced)
+    }
+  end
+
+  defp flag(nil), do: nil
+  defp flag(value), do: value == 1
+
+  defp unit_unresolved(conn, run_id, language, name) do
+    sql =
+      "SELECT language, phase, ref, reason, file, line FROM unresolved WHERE run_id = ? AND language = ? ORDER BY phase, ref, file, line"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, language]) do
+      matching =
+        for [lang, phase, ref, reason, file, line] <- rows,
+            ref == name or String.starts_with?(ref, name <> "."),
+            do: %{
+              "language" => lang,
+              "phase" => phase,
+              "ref" => ref,
+              "reason" => reason,
+              "file" => file,
+              "line" => line
+            }
+
+      {:ok, matching}
+    end
+  end
+
+  defp edge_rows(conn, sql, params) do
+    with {:ok, rows} <- read_rows(conn, sql, params) do
+      {:ok,
+       Enum.map(rows, fn [language, kind, from, to, file, line] ->
+         %{
+           "language" => language,
+           "kind" => kind,
+           "from_unit" => from,
+           "to_unit" => to,
+           "file" => file,
+           "line" => line
+         }
+       end)}
+    end
+  end
+
+  defp collapse_edges(rows) do
+    rows
+    |> Enum.group_by(&{&1["language"], &1["from_unit"], &1["to_unit"], &1["kind"]})
+    |> Enum.map(fn {{language, from, to, kind}, refs} ->
+      first = Enum.min_by(refs, &{&1["file"], &1["line"] || 0})
+
+      %{
+        "language" => language,
+        "kind" => kind,
+        "from_unit" => from,
+        "to_unit" => to,
+        "count" => length(refs),
+        "file" => first["file"],
+        "line" => first["line"]
+      }
+    end)
+    |> Enum.sort_by(&{&1["language"], &1["from_unit"], &1["to_unit"], &1["kind"]})
+  end
+
+  defp reach(seeds, edges, direction, depth) do
+    steps = Enum.flat_map(edges, &steps(&1, direction))
+    seed_set = MapSet.new(seeds)
+    grow(seed_set, seed_set, steps, depth)
+  end
+
+  defp steps(edge, direction) do
+    from = {edge["language"], edge["from_unit"]}
+    to = {edge["language"], edge["to_unit"]}
+
+    case direction do
+      "out" -> [{from, to}]
+      "in" -> [{to, from}]
+      "both" -> [{from, to}, {to, from}]
+    end
+  end
+
+  defp grow(visited, _frontier, _steps, 0), do: visited
+
+  defp grow(visited, frontier, steps, depth) do
+    found =
+      for {source, target} <- steps,
+          MapSet.member?(frontier, source),
+          not MapSet.member?(visited, target),
+          into: MapSet.new(),
+          do: target
+
+    if MapSet.size(found) == 0 do
+      visited
+    else
+      grow(MapSet.union(visited, found), found, steps, depth - 1)
+    end
+  end
+
+  defp unit_summaries(conn, run_id) do
+    with {:ok, rows} <- read_rows(conn, @units_sql, [run_id]) do
+      {:ok,
+       Enum.map(rows, fn [language, name, kind, group, file, line, loc] ->
+         %{
+           "language" => language,
+           "name" => name,
+           "kind" => kind,
+           "group" => group,
+           "file" => file,
+           "line" => line,
+           "loc" => loc
+         }
+       end)}
+    end
+  end
+
+  defp keep_units(units, keys) do
+    Enum.filter(units, &MapSet.member?(keys, {&1["language"], &1["name"]}))
+  end
+
+  defp no_unit(run_id, name, nil), do: ~s{Run #{run_id} has no unit named "#{name}".}
+
+  defp no_unit(run_id, name, language),
+    do: ~s{Run #{run_id} has no unit named "#{name}" in language "#{language}".}
+
+  defp ss7(run_id, name, languages) do
+    ~s{Run #{run_id} has units named "#{name}" in several languages: } <>
+      Enum.join(languages, ", ") <> ". Pass --language to choose one."
+  end
+
+  @doc """
+  Reads part of the run's dependency graph: unit summaries as nodes and
+  collapsed edges (one per language, from, to and kind, with `count` and the
+  first reference's `file` and `line`) whose two ends are both nodes.
+
+  At most `limit` edges are returned in (language, from, to, kind) order;
+  `total` counts them all and `truncated` says whether some were left out.
+  """
+  @spec graph(String.t(), pos_integer(), map()) :: {:ok, map()} | {:error, String.t()}
+  def graph(db_path, run_id, opts) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = read_graph(conn, run_id, opts)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp read_graph(conn, run_id, opts) do
+    with {:ok, kinds} <- allowed_kinds(conn, run_id, opts.edge_kinds),
+         {:ok, units} <- unit_summaries(conn, run_id),
+         {:ok, rows} <- kind_edges(conn, run_id, kinds),
+         {:ok, keys} <- node_keys(conn, run_id, opts, units, rows) do
+      edges = rows |> Enum.filter(&both_in?(&1, keys)) |> collapse_edges()
+
+      {:ok,
+       %{
+         "nodes" => keep_units(units, keys),
+         "edges" => Enum.take(edges, opts.limit),
+         "total" => length(edges),
+         "truncated" => length(edges) > opts.limit
+       }}
+    end
+  end
+
+  defp both_in?(edge, keys) do
+    MapSet.member?(keys, {edge["language"], edge["from_unit"]}) and
+      MapSet.member?(keys, {edge["language"], edge["to_unit"]})
+  end
+
+  defp allowed_kinds(conn, run_id, requested) do
+    sql = "SELECT DISTINCT name FROM edge_kinds WHERE run_id = ? ORDER BY name"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      check_kinds(run_id, Enum.map(rows, &hd/1), requested)
+    end
+  end
+
+  defp check_kinds(_run_id, declared, nil), do: {:ok, declared}
+
+  defp check_kinds(run_id, declared, requested) do
+    case Enum.find(requested, &(&1 not in declared)) do
+      nil -> {:ok, requested}
+      unknown when declared == [] -> {:error, ss10(unknown, run_id)}
+      unknown -> {:error, ss9(unknown, run_id, declared)}
+    end
+  end
+
+  defp kind_edges(_conn, _run_id, []), do: {:ok, []}
+
+  defp kind_edges(conn, run_id, kinds) do
+    marks = Enum.map_join(kinds, ", ", fn _kind -> "?" end)
+
+    sql =
+      "SELECT language, kind, from_unit, to_unit, file, line FROM edges WHERE run_id = ? AND kind IN (" <>
+        marks <> ") ORDER BY language, from_unit, to_unit, kind, file, line"
+
+    edge_rows(conn, sql, [run_id | kinds])
+  end
+
+  defp node_keys(_conn, _run_id, %{scope: :all, language: nil}, units, _rows) do
+    {:ok, MapSet.new(units, &{&1["language"], &1["name"]})}
+  end
+
+  defp node_keys(_conn, _run_id, %{scope: :all, language: language}, units, _rows) do
+    keys =
+      for unit <- units,
+          unit["language"] == language,
+          into: MapSet.new(),
+          do: {language, unit["name"]}
+
+    {:ok, keys}
+  end
+
+  defp node_keys(conn, run_id, %{scope: {:unit, name}} = opts, _units, rows) do
+    with {:ok, language} <- find_unit(conn, run_id, name, opts.language) do
+      {:ok, reach([{language, name}], rows, opts.direction, opts.depth)}
+    end
+  end
+
+  defp node_keys(conn, run_id, %{scope: {:group, name}} = opts, _units, rows) do
+    with {:ok, seeds} <- group_seeds(conn, run_id, name, opts.language) do
+      {:ok, reach(seeds, rows, opts.direction, opts.depth)}
+    end
+  end
+
+  defp group_seeds(conn, run_id, name, language) do
+    {group_sql, group_params} =
+      with_language(
+        "SELECT language FROM groups WHERE run_id = ? AND name = ?",
+        [run_id, name],
+        language
+      )
+
+    {unit_sql, unit_params} =
+      with_language(
+        "SELECT language, name FROM units WHERE run_id = ? AND group_name = ?",
+        [run_id, name],
+        language
+      )
+
+    case read_rows(conn, group_sql, group_params) do
+      {:ok, []} -> {:error, no_group(run_id, name, language)}
+      {:ok, _groups} -> unit_keys(conn, unit_sql, unit_params)
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp unit_keys(conn, sql, params) do
+    with {:ok, rows} <- read_rows(conn, sql, params) do
+      {:ok, Enum.map(rows, fn [language, name] -> {language, name} end)}
+    end
+  end
+
+  defp no_group(run_id, name, nil), do: ~s{Run #{run_id} has no group named "#{name}".}
+
+  defp no_group(run_id, name, language),
+    do: ~s{Run #{run_id} has no group named "#{name}" in language "#{language}".}
+
+  defp ss9(kind, run_id, declared) do
+    ~s{Unknown edge kind "#{kind}" for run #{run_id}. Valid edge kinds: } <>
+      Enum.join(declared, ", ") <> "."
+  end
+
+  defp ss10(kind, run_id),
+    do: ~s{Unknown edge kind "#{kind}" for run #{run_id}. The run declares no edge kinds.}
 end

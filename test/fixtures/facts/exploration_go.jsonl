@@ -1,0 +1,8 @@
+{"record":"header","schema_version":1,"language":"go","extractor":"gamio-extract-go","extractor_version":"0.1.0","toolchain":{"go":"1.23"},"root":"/tmp/gamio-exploration-root","created_at":"2026-12-21T10:00:00Z"}
+{"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":2}}
+{"record":"edge_kind","name":"call","compile_time":false,"meaning":"a call to another package"}
+{"record":"group","name":"shop","kind":"go_module","path":".","external":false}
+{"record":"unit","name":"Shop.Accounts","kind":"package","group":"shop","file":null,"line":null,"loc":8,"documented":false,"attributes":{}}
+{"record":"unit","name":"Shop.Store","kind":"package","group":"shop","file":null,"line":null,"loc":5,"documented":false,"attributes":{}}
+{"record":"edge","kind":"call","from_unit":"Shop.Accounts","from_symbol":null,"to_unit":"Shop.Store","to_symbol":null,"file":"admin.go","line":3}
+{"record":"edge","kind":"call","from_unit":"Shop.Accounts","from_symbol":null,"to_unit":"Shop.Store","to_symbol":null,"file":"accounts.go","line":9}
