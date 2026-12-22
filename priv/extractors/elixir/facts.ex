@@ -31,17 +31,25 @@ defmodule FactsExtractor.Facts do
     for {key, number} <- pairs, number > 0, into: %{}, do: {key, number}
   end
 
-  def write(path, header, phases, groups, group_edges, units, symbols, unresolved) do
+  def write(path, header, facts) do
     records =
       [header] ++
-        unique(phases, &phase_key/1) ++
-        unique(groups, &group_key/1) ++
-        unique(group_edges, &edge_key/1) ++
-        unique(units, &unit_key/1) ++
-        unique(symbols, &symbol_key/1) ++
-        unique(unresolved, &unresolved_key/1)
+        unique(Map.get(facts, "phases", []), &name_key/1) ++
+        unique(Map.get(facts, "edge_kinds", []), &name_key/1) ++
+        unique(Map.get(facts, "groups", []), &name_key/1) ++
+        unique(Map.get(facts, "group_edges", []), &group_edge_key/1) ++
+        unique(Map.get(facts, "units", []), &name_key/1) ++
+        unique(Map.get(facts, "symbols", []), &symbol_key/1) ++
+        references(Map.get(facts, "edges", [])) ++
+        unique(Map.get(facts, "unresolved", []), &unresolved_key/1)
 
     File.write!(path, Enum.map_join(records, "\n", &JSON.encode!(clean(&1))) <> "\n")
+  end
+
+  def references(edges) do
+    edges
+    |> Enum.sort_by(&{reference_key(&1), line_sort(&1["line"])})
+    |> Enum.uniq_by(&reference_key/1)
   end
 
   defp clean(value) when is_binary(value), do: String.replace_invalid(value)
@@ -55,14 +63,23 @@ defmodule FactsExtractor.Facts do
     |> Enum.uniq_by(key_fun)
   end
 
-  defp phase_key(record), do: record["name"]
-  defp group_key(record), do: record["name"]
-  defp edge_key(record), do: {record["from"], record["to"], record["kind"]}
-  defp unit_key(record), do: record["name"]
+  defp name_key(record), do: record["name"]
+  defp group_edge_key(record), do: {record["from"], record["to"], record["kind"]}
 
   defp symbol_key(record) do
     {record["unit"], record["name"], record["arity"] || -1, record["kind"]}
   end
+
+  defp reference_key(record) do
+    {record["kind"], record["from_unit"], symbol_part(record["from_symbol"]), record["to_unit"],
+     symbol_part(record["to_symbol"]), record["file"]}
+  end
+
+  defp symbol_part(nil), do: {"", -1}
+  defp symbol_part(symbol), do: {symbol["name"], symbol["arity"] || -1}
+
+  defp line_sort(line) when is_integer(line), do: {0, line}
+  defp line_sort(_line), do: {1, 0}
 
   defp unresolved_key(record) do
     {record["phase"], record["file"] || "", record["line"] || 0, record["ref"]}

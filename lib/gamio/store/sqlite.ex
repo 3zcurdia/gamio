@@ -74,6 +74,13 @@ defmodule Gamio.Store.SQLite do
     Reader.graph(ctx.db_path, run_id, opts)
   end
 
+  @impl true
+  @spec analysis_data(Gamio.Context.t(), pos_integer()) ::
+          {:ok, %{String.t() => term()}} | {:error, String.t()}
+  def analysis_data(ctx, run_id) do
+    Reader.analysis_data(ctx.db_path, run_id)
+  end
+
   @doc """
   Opens the store read-only and checks that its schema version is readable.
   """

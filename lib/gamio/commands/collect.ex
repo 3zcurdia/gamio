@@ -12,7 +12,7 @@ defmodule Gamio.Commands.Collect do
   alias Gamio.Extract.Runner
   alias Gamio.Facts.Reader
 
-  @phases ["source", "beam", "groups"]
+  @phases ["source", "beam", "groups", "xref"]
 
   @doc """
   Detects the project's languages, runs their extractors and stores one run.
@@ -208,7 +208,7 @@ defmodule Gamio.Commands.Collect do
   defp o7(value), do: ~s(Option --include-deps needs "true" or "false", got "#{value}".)
 
   defp o8(value) do
-    ~s(Option --phases needs a comma-separated subset of source, beam, groups, got "#{value}".)
+    ~s(Option --phases needs a comma-separated subset of source, beam, groups, xref, got "#{value}".)
   end
 
   defp o9(languages) do

@@ -3,6 +3,17 @@
   "data": {
     "commands": [
       {
+        "name": "analyze",
+        "summary": "Run one analysis from the catalog and return its findings with file and line evidence.",
+        "usage": "gamio analyze ID [--params JSON] [--format json] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "format", "value": "json", "default": "json", "description": "Output format; only json in this version."},
+          {"name": "params", "value": "JSON", "default": "{}", "description": "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
         "name": "collect",
         "summary": "Run the language extractors on a clean git repository and store one run.",
         "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
@@ -10,7 +21,7 @@
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of dependencies (elixir only)."},
           {"name": "language", "value": "LANG", "default": null, "description": "Collect only this language; default: every language detected under the root."},
-          {"name": "phases", "value": "LIST", "default": "source,beam,groups", "description": "Comma-separated extractor phases (elixir only)."},
+          {"name": "phases", "value": "LIST", "default": "source,beam,groups,xref", "description": "Comma-separated extractor phases (elixir only)."},
           {"name": "root", "value": "PATH", "default": "<cwd>", "description": "The project root to collect."}
         ]
       },

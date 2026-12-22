@@ -180,6 +180,175 @@ defmodule Gamio.Store.SQLite.Reader do
     }
   end
 
+  @doc """
+  Returns the read-only snapshot of one run that the analyses read: its
+  languages, units, symbols, edges, edge kinds, groups and group edges,
+  each sorted as its query orders them, with the stored 0/1 flags
+  decoded to booleans (and a nil `specced` kept nil).
+  """
+  @spec analysis_data(String.t(), pos_integer()) ::
+          {:ok, %{String.t() => term()}} | {:error, String.t()}
+  def analysis_data(db_path, run_id) do
+    with {:ok, conn} <- SQLite.open_readonly(db_path) do
+      result = read_analysis_data(conn, run_id)
+      Exqlite.Sqlite3.close(conn)
+      result
+    end
+  end
+
+  defp read_analysis_data(conn, run_id) do
+    with {:ok, languages} <-
+           read_rows(
+             conn,
+             "SELECT language FROM run_sources WHERE run_id = ? ORDER BY language",
+             [
+               run_id
+             ]
+           ),
+         {:ok, units} <-
+           read_rows(
+             conn,
+             "SELECT language, name, kind, group_name, file, line, loc, documented FROM units WHERE run_id = ? ORDER BY language, name",
+             [run_id]
+           ),
+         {:ok, symbols} <-
+           read_rows(
+             conn,
+             "SELECT language, unit_name, name, arity, kind, public, file, line_start, line_end, loc, complexity, documented, specced FROM symbols WHERE run_id = ? ORDER BY language, unit_name, name, arity, kind",
+             [run_id]
+           ),
+         {:ok, edges} <-
+           read_rows(
+             conn,
+             "SELECT language, kind, from_unit, from_symbol_name, from_symbol_arity, to_unit, to_symbol_name, to_symbol_arity, file, line FROM edges WHERE run_id = ? ORDER BY language, kind, from_unit, from_symbol_name, from_symbol_arity, to_unit, to_symbol_name, to_symbol_arity, file, line",
+             [run_id]
+           ),
+         {:ok, edge_kinds} <-
+           read_rows(
+             conn,
+             "SELECT language, name, compile_time, meaning FROM edge_kinds WHERE run_id = ? ORDER BY language, name",
+             [run_id]
+           ),
+         {:ok, groups} <-
+           read_rows(
+             conn,
+             "SELECT language, name, kind, path, external FROM groups WHERE run_id = ? ORDER BY language, name",
+             [run_id]
+           ),
+         {:ok, group_edges} <-
+           read_rows(
+             conn,
+             "SELECT language, from_group, to_group, kind FROM group_edges WHERE run_id = ? ORDER BY language, from_group, to_group, kind",
+             [run_id]
+           ) do
+      {:ok,
+       %{
+         "languages" => Enum.map(languages, fn [language] -> language end),
+         "units" => Enum.map(units, &analysis_unit/1),
+         "symbols" => Enum.map(symbols, &analysis_symbol/1),
+         "edges" => Enum.map(edges, &analysis_edge/1),
+         "edge_kinds" => Enum.map(edge_kinds, &edge_kind/1),
+         "groups" => Enum.map(groups, &analysis_group/1),
+         "group_edges" => Enum.map(group_edges, &analysis_group_edge/1)
+       }}
+    end
+  end
+
+  defp analysis_unit([language, name, kind, group_name, file, line, loc, documented]) do
+    %{
+      "language" => language,
+      "name" => name,
+      "kind" => kind,
+      "group" => group_name,
+      "file" => file,
+      "line" => line,
+      "loc" => loc,
+      "documented" => documented == 1
+    }
+  end
+
+  defp analysis_symbol([
+         language,
+         unit_name,
+         name,
+         arity,
+         kind,
+         public,
+         file,
+         line_start,
+         line_end,
+         loc,
+         complexity,
+         documented,
+         specced
+       ]) do
+    %{
+      "language" => language,
+      "unit" => unit_name,
+      "name" => name,
+      "arity" => arity,
+      "kind" => kind,
+      "public" => public == 1,
+      "file" => file,
+      "line_start" => line_start,
+      "line_end" => line_end,
+      "loc" => loc,
+      "complexity" => complexity,
+      "documented" => documented == 1,
+      "specced" => specced_value(specced)
+    }
+  end
+
+  defp specced_value(1), do: true
+  defp specced_value(0), do: false
+  defp specced_value(nil), do: nil
+
+  defp analysis_edge([
+         language,
+         kind,
+         from_unit,
+         from_name,
+         from_arity,
+         to_unit,
+         to_name,
+         to_arity,
+         file,
+         line
+       ]) do
+    %{
+      "language" => language,
+      "kind" => kind,
+      "from_unit" => from_unit,
+      "from_symbol" => symbol_part(from_name, from_arity),
+      "to_unit" => to_unit,
+      "to_symbol" => symbol_part(to_name, to_arity),
+      "file" => file,
+      "line" => line
+    }
+  end
+
+  defp symbol_part(nil, _arity), do: nil
+  defp symbol_part(name, arity), do: %{"name" => name, "arity" => arity}
+
+  defp analysis_group([language, name, kind, path, external]) do
+    %{
+      "language" => language,
+      "name" => name,
+      "kind" => kind,
+      "path" => path,
+      "external" => external == 1
+    }
+  end
+
+  defp analysis_group_edge([language, from_group, to_group, kind]) do
+    %{
+      "language" => language,
+      "from" => from_group,
+      "to" => to_group,
+      "kind" => kind
+    }
+  end
+
   defp read_rows(conn, sql, params) do
     case query(conn, sql, params) do
       {:ok, rows} -> {:ok, rows}

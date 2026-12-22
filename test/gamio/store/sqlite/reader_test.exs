@@ -511,4 +511,71 @@ defmodule Gamio.Store.SQLite.ReaderTest do
 
     assert Enum.map(scoped["nodes"], & &1["name"]) == ["Shop.Accounts", "Shop.Store"]
   end
+
+  test "analysis_data returns the run's sorted snapshot with decoded booleans and symbols" do
+    {_dir, db_path} = fresh_db()
+    Exploration.seed(db_path)
+
+    assert {:ok, data} = Reader.analysis_data(db_path, 1)
+    assert data["languages"] == ["elixir"]
+    assert length(data["edge_kinds"]) == 2
+    assert length(data["groups"]) == 2
+    assert length(data["group_edges"]) == 1
+    assert length(data["units"]) == 4
+    assert length(data["symbols"]) == 6
+    assert length(data["edges"]) == 5
+
+    assert Enum.find(data["edge_kinds"], &(&1["name"] == "import")) == %{
+             "language" => "elixir",
+             "name" => "import",
+             "compile_time" => true,
+             "meaning" => "an imported module"
+           }
+
+    assert Enum.find(data["groups"], &(&1["name"] == "dep"))["external"] == true
+    assert Enum.find(data["groups"], &(&1["name"] == "shop"))["external"] == false
+
+    accounts = Enum.find(data["units"], &(&1["name"] == "Shop.Accounts"))
+    assert accounts["documented"] == true
+    assert accounts["loc"] == 20
+    assert accounts["file"] == "lib/shop/accounts.ex"
+    assert accounts["group"] == "shop"
+    assert accounts["kind"] == "module"
+
+    create = Enum.find(data["symbols"], &(&1["name"] == "create_user"))
+    assert create["unit"] == "Shop.Accounts"
+    assert create["public"] == true
+    assert create["specced"] == false
+    assert create["documented"] == true
+    assert create["complexity"] == 3
+    assert create["arity"] == 1
+    assert create["line_start"] == 4
+    assert create["line_end"] == 9
+
+    validate = Enum.find(data["symbols"], &(&1["name"] == "validate"))
+    assert validate["public"] == false
+    assert validate["specced"] == nil
+
+    edge =
+      Enum.find(data["edges"], fn edge ->
+        edge["kind"] == "remote_call" and edge["from_unit"] == "Shop.Accounts"
+      end)
+
+    assert edge["to_unit"] == "Shop.Billing"
+    assert edge["from_symbol"] == %{"name" => "create_user", "arity" => 1}
+    assert edge["to_symbol"] == %{"name" => "charge", "arity" => 2}
+    assert edge["file"] == "lib/shop/accounts.ex"
+    assert edge["line"] == 7
+
+    assert {:ok, ^data} = Reader.analysis_data(db_path, 1)
+  end
+
+  test "analysis_data returns the missing-store error" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    missing = Path.join(dir, "missing.db")
+
+    assert Reader.analysis_data(missing, 1) ==
+             {:error, "No store at #{missing}. Run gamio collect first."}
+  end
 end

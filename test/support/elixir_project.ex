@@ -151,7 +151,7 @@ defmodule Gamio.Test.ElixirProject do
       @moduledoc "Sample A."
 
       def hello do
-        :world
+        SampleB.hello()
       end
     end
     """,

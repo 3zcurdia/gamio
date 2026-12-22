@@ -18,7 +18,7 @@ defmodule Gamio.Commands.DescribeTest do
 
   defp snapshot(db, dir), do: {File.read!(db), dir |> File.ls!() |> Enum.sort()}
 
-  test "plain describe lists every table, the run's edge kinds and an empty analyses list" do
+  test "plain describe lists every table, the run's edge kinds and the analysis catalog" do
     {dir, db} = seed()
     assert {:ok, %{data: data, warnings: []}} = call(db, dir, [], %{"run" => "1"})
 
@@ -47,7 +47,22 @@ defmodule Gamio.Commands.DescribeTest do
              }
            ]
 
-    assert data["analyses"] == []
+    assert Enum.map(data["analyses"], & &1["id"]) == [
+             "boundaries.cross_app",
+             "boundaries.namespace_leaks",
+             "complexity.hotspots",
+             "coupling.compile_time_chains",
+             "coupling.cycles",
+             "coupling.hubs",
+             "hygiene.dead_candidates",
+             "hygiene.undocumented_public",
+             "size.largest_modules"
+           ]
+
+    assert Enum.all?(data["analyses"], fn entry ->
+             is_binary(entry["question"]) and is_list(entry["parameters"]) and
+               is_list(entry["languages"])
+           end)
   end
 
   test "describe --topic returns one section or one table" do
@@ -69,7 +84,7 @@ defmodule Gamio.Commands.DescribeTest do
              call(db, dir, [], %{"run" => "1", "topic" => "analyses"})
 
     assert Map.keys(analyses) |> Enum.sort() == ["analyses", "run_id"]
-    assert analyses["analyses"] == []
+    assert length(analyses["analyses"]) == 9
 
     assert {:ok, %{data: table}} =
              call(db, dir, [], %{"run" => "1", "topic" => "table:units"})

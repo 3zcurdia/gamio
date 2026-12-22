@@ -17,7 +17,7 @@ code wins and this file is fixed in the same change.
   (findings `F-…`, ideas `K-…`, criteria `AC-…`, sections) stay in the
   documents as historical labels; each citation must state the requirement
   itself, so nothing depends on reading `AUDIT.md`.
-- Last reconciled: 2026-12-22, after feature 003 (the read-only exploration commands and `gamio help`).
+- Last reconciled: 2026-12-22, after feature 004 (cross-references and the coupling analyses).
 
 ---
 
@@ -53,9 +53,9 @@ Current state (what is built):
 | Command-line entry (the `gamio` escript) | built |
 | JSON output (the `ok`/`error` map) | built |
 | Facts file reader, facts store and runs (`ingest`, `collect`, `runs`) | built |
-| Elixir extractor (source, BEAM and app phases) | built |
+| Elixir extractor (source, BEAM, app and cross-reference phases) | built |
 | Read-only exploration commands (`describe`, `query`, `find`, `module`, `graph`) and `gamio help` | built |
-| Cross-references and coupling analyses (`analyze`) | not started |
+| Cross-references and coupling analyses (`analyze`) | built |
 | Importers, `report` and `diff` | not started |
 | Git history collection and analyses | not started |
 
@@ -212,7 +212,7 @@ Domain (pure functions over data, no input or output):
   `Gamio.API`.
 - `Gamio.Commands.Collect`, `Gamio.Commands.Ingest`, `Gamio.Commands.Runs`,
   `Gamio.Commands.Describe`, `Gamio.Commands.Query`, `Gamio.Commands.Find`,
-  `Gamio.Commands.Module`, `Gamio.Commands.Graph` — one module per command,
+  `Gamio.Commands.Module`, `Gamio.Commands.Graph`, `Gamio.Commands.Analyze` — one module per command,
   under `lib/gamio/commands/`; `Gamio.Commands.Options` validates their
   options and `Gamio.Commands.Read` holds the read commands' shared
   context, run selection and numeric option helpers. `Gamio.API.commands/0`
@@ -238,7 +238,7 @@ Domain (pure functions over data, no input or output):
 Ports (behaviours only, under `lib/gamio/ports/`). The boundary to
 extractors is a file format, not a behaviour (decision D-13):
 
-- `Gamio.Ports.FactStore` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers and graph views with collapsed edges).
+- `Gamio.Ports.FactStore` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers, graph views with collapsed edges and analysis data snapshots).
 - `Gamio.Ports.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
   with argument lists, an explicit working directory and a 10-second timeout
   (feature 001 reads HEAD and checks cleanliness; feature 006 reads history).
@@ -249,7 +249,19 @@ extractors is a file format, not a behaviour (decision D-13):
   `id/0`, `describe/0`, `languages/0` (a list of language ids, or `["*"]`
   for every language) and `run/2`. File under `lib/gamio/analysis/`
   (feature 004).
-- `Gamio.Analysis.Catalog` — lists the analyses matching a run's languages; returns `[]` until feature 004 fills it. File: `lib/gamio/analysis/catalog.ex` (feature 003).
+- `Gamio.Analysis.Finding` and `Gamio.Analysis.Params` — pure helpers under
+  `lib/gamio/analysis/`: the finding builder with required fields and sorted
+  evidence, and analysis parameter decoding, validation and namespace scope
+  matching (feature 004).
+- `Gamio.Analysis.SizeLargestModules`, `ComplexityHotspots`, `CouplingHubs`,
+  `CouplingCycles`, `CouplingCompileTimeChains`, `BoundariesCrossApp`,
+  `BoundariesNamespaceLeaks`, `HygieneUndocumentedPublic` and
+  `HygieneDeadCandidates` — the nine catalog analyses under
+  `lib/gamio/analysis/`, each implementing `Gamio.Analysis` (feature 004).
+- `Gamio.Analysis.Catalog` — lists the analyses applicable to a run's
+  languages (the nine for an elixir run; entries carry id, question,
+  parameters and languages) and fetches one analysis module by id. File:
+  `lib/gamio/analysis/catalog.ex` (feature 004).
 
 Facts file (target; feature 001 reads it, feature 002 writes it):
 
@@ -507,15 +519,16 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 - The extractor's own stdout (Mix's compile messages) is captured by
   `Gamio.Extract.Runner`; it never reaches Gamio's stdout, which holds only
   the JSON document.
-- Jason is called in exactly six modules: `Gamio.Facts` decodes facts-file
-  lines, `Gamio.Store.SQLite.Writer` encodes the JSON rows of
+- Jason is called in exactly seven modules: `Gamio.Facts` decodes
+  facts-file lines, `Gamio.Store.SQLite.Writer` encodes the JSON rows of
   `unit_attributes`, `Gamio.Store.SQLite.Reader` decodes those JSON rows
   back into unit attributes, `Gamio.Query.Params` decodes `--params`,
-  `Gamio.Query.Builder` decodes `--where`, `--fields` and `--order`, and
-  the interface edge encodes the output document (decision D-9). No other
-  module calls `Jason`. Do not use Elixir's built-in `JSON` module
-  (decision D-5). Test code may decode with `Jason.decode!/1`, because
-  golden outputs are compared after decoding (section 7).
+  `Gamio.Query.Builder` decodes `--where`, `--fields` and `--order`,
+  `Gamio.Analysis.Params` decodes analysis `--params`, and the interface
+  edge encodes the output document (decision D-9). No other module calls
+  `Jason`. Do not use Elixir's built-in `JSON` module (decisions D-5 and
+  D-15). Test code may decode with `Jason.decode!/1`,
+  because golden outputs are compared after decoding (section 7).
 - Code must compile without warnings and pass `mix credo --strict` on Elixir
   1.18.6, 1.19.7 and 1.20.5. No function or option introduced after
   Elixir 1.18 may be used (decision D-15).
@@ -588,7 +601,7 @@ command is the only interface:
 
 | Command | Purpose | Key parameters | Returns |
 | --- | --- | --- | --- |
-| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only | A run summary and the result of each phase |
+| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups,xref`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only | A run summary and the result of each phase |
 | `ingest` | Store a facts file written by any extractor as a new run | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
 | `help` | List every command with its usage and options (also `--help` on any command) | none | Commands from `Gamio.API.commands/0` (feature 003) |
 | `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |
@@ -597,7 +610,7 @@ command is the only interface:
 | `find` | A structured query without SQL | `entity`, `where`, `fields`, `order`, `limit` (default 100, at most 1000), `cursor`, `run` | Rows |
 | `module` | Everything known about one unit (an Elixir module, a Go package) | `name`, `depth` (default 1, at most 3), `language`, `run` | A dossier |
 | `graph` | Part of the dependency graph | `scope`, `direction`, `depth`, `edge-kinds`, `language`, `limit` (default 500, at most 5000), `mermaid` (flag), `run` | Nodes and collapsed edges with `total` and `truncated`; `--mermaid` adds a `mermaid` key |
-| `analyze` | Run one analysis from the catalog | `id`, `params`, `format` (json default; md or table on request) | Findings with evidence, `total` and `truncated` |
+| `analyze` | Run one analysis from the catalog | `id`, `params` (JSON object; `limit` among them), `format` (json only), `run` | Findings with evidence (at most 20 per finding, with `metrics.evidence_total`), plus `total` and `truncated` |
 | `report` | Compose analyses into a document | `profile` (overview, boundaries or risk), `scope`, `format` (json default; md on request) | JSON with the Markdown document in `data.markdown` |
 | `diff` | Compare two runs | `from`, `to` | Added and removed modules, new cycles, metric deltas |
 
@@ -617,7 +630,7 @@ command is the only interface:
 - **Coverage of new code:** every new public function or module has tests,
   and the tests of modified code pass. Tests for one function are grouped
   in `describe "name/arity"`. Coverage (the `Total` line of
-  `mix test --cover`, 91.62% on 2026-12-22: `main/1` halts the VM and is
+  `mix test --cover`, 92.80% on 2026-12-22: `main/1` halts the VM and is
   covered by CI's escript step instead) does not go down, except
   in a change that only removes code. Read the `Total` line, not the exit
   status: the command exits 1 below ExUnit's default 90% threshold.
@@ -644,7 +657,8 @@ command is the only interface:
 - **Done means:** the seven commands in section 2 all exit with status 0
   locally, and CI is green on its three rows.
 
-Today's suite: 239 tests under `test/gamio/` and `test/support/`, plus the golden files `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json` and `test/golden/query.json`, compared after decoding;
+Today's suite: 315 tests under `test/gamio/` and `test/support/`, plus the
+golden files `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json`, `test/golden/query.json`, `test/golden/elixir_single.jsonl` and `test/golden/analyze_coupling_cycles.json`, compared after decoding;
 the command, store and git tests build temporary repositories and set a
 hermetic `PATH` when an extractor must be missing.
 
@@ -673,7 +687,7 @@ hermetic `PATH` when an extractor must be missing.
   as compiling the project yourself; agents run `collect` only on projects
   the owner would build. Gamio never starts the target's applications and
   never edits its source; the extractor may write `_build`, as any compile
-  does, and says so in its `phase` records.
+  does, and says so in its `phase` records. The xref phase recompiles the project with the public compiler tracer and records that in its phase message.
 - **Writes outside the store:** only the extracted exqlite library in the
   user cache directory (decision D-12), the `.gamio/` directory Gamio
   creates in the analysed project's root (holding the store and a

@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "data": {
+    "run_id": 1,
+    "analysis": "coupling.cycles",
+    "findings": [
+      {
+        "id": "coupling.cycles:SampleA,SampleB",
+        "severity": "low",
+        "title": "Dependency cycle",
+        "subject": "SampleA, SampleB",
+        "metrics": {
+          "size": 2,
+          "members": ["SampleA", "SampleB"],
+          "layering": ["SampleA", "SampleB"],
+          "break_edges": [
+            {"from": "SampleA", "to": "SampleB", "kind": "remote_call", "file": "apps/sample_a/lib/sample_a.ex", "line": 5}
+          ],
+          "break_edges_total": 1,
+          "evidence_total": 2
+        },
+        "evidence": [
+          {"file": "apps/sample_a/lib/sample_a.ex", "line": 5},
+          {"file": "apps/sample_b/lib/sample_b.ex", "line": 5}
+        ],
+        "rationale": "These 2 modules form a cycle. Suggested layering (dependencies first): SampleA, SampleB. Removing the 1 reference(s) in break_edges, each from an earlier module to a later one, breaks the cycle."
+      }
+    ],
+    "total": 1,
+    "truncated": false
+  }
+}

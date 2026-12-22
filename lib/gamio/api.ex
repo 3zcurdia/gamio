@@ -3,17 +3,18 @@ defmodule Gamio.API do
   The only entry point that interfaces use.
 
   Every call returns `{:ok, result}` or `{:error, message}`, where the
-  message is a plain string. All commands are registered: collect, describe,
-  find, graph, help, ingest, module, query and runs; commands/0 lists them
+  message is a plain string. All commands are registered: analyze, collect,
+  describe, find, graph, help, ingest, module, query and runs; commands/0 lists them
   for gamio help. The command line calls this module and nothing else.
   """
 
-  alias Gamio.Commands.{Collect, Describe, Find, Graph, Ingest, Query, Runs}
+  alias Gamio.Commands.{Analyze, Collect, Describe, Find, Graph, Ingest, Query, Runs}
   alias Gamio.Commands.Module, as: ModuleCommand
 
   @adapters [store: Gamio.Store.SQLite, git: Gamio.Git.CLI]
 
   @commands %{
+    "analyze" => Analyze,
     "collect" => Collect,
     "describe" => Describe,
     "find" => Find,
@@ -52,6 +53,22 @@ defmodule Gamio.API do
   def commands do
     [
       command(
+        "analyze",
+        "Run one analysis from the catalog and return its findings with file and line evidence.",
+        "gamio analyze ID [--params JSON] [--format json] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option("format", "json", "json", "Output format; only json in this version."),
+          option(
+            "params",
+            "JSON",
+            "{}",
+            "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."
+          ),
+          run_option()
+        ]
+      ),
+      command(
         "collect",
         "Run the language extractors on a clean git repository and store one run.",
         "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
@@ -72,7 +89,7 @@ defmodule Gamio.API do
           option(
             "phases",
             "LIST",
-            "source,beam,groups",
+            "source,beam,groups,xref",
             "Comma-separated extractor phases (elixir only)."
           ),
           option("root", "PATH", "<cwd>", "The project root to collect.")
