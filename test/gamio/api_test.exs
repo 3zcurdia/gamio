@@ -23,7 +23,18 @@ defmodule Gamio.APITest do
     assert {:ok, %{data: %{"commands" => commands}, warnings: []}} = API.run("help", [], %{})
 
     assert Enum.map(commands, & &1["name"]) ==
-             ["collect", "describe", "find", "graph", "help", "ingest", "module", "query", "runs"]
+             [
+               "analyze",
+               "collect",
+               "describe",
+               "find",
+               "graph",
+               "help",
+               "ingest",
+               "module",
+               "query",
+               "runs"
+             ]
 
     assert commands == API.commands()
   end

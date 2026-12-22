@@ -78,8 +78,8 @@ defmodule Gamio.Commands.CollectTest do
     assert data["run_id"] == 1
 
     assert data["counts"] == %{
-             "phase" => 3,
-             "edge_kind" => 0,
+             "phase" => 4,
+             "edge_kind" => 7,
              "group" => 1,
              "group_edge" => 0,
              "unit" => 6,
@@ -89,7 +89,7 @@ defmodule Gamio.Commands.CollectTest do
            }
 
     [source] = data["sources"]
-    assert Enum.map(source["phases"], & &1["status"]) == ["ok", "ok", "ok"]
+    assert Enum.map(source["phases"], & &1["status"]) == ["ok", "ok", "ok", "ok"]
     assert File.exists?(Path.join(root, ".gamio/facts.db"))
   end
 
@@ -301,6 +301,7 @@ defmodule Gamio.Commands.CollectTest do
     assert Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}}) == %{
              "groups" => {"ok", "recorded to support the requested phases"},
              "source" => {"ok", nil},
+             "xref" => {"skipped", "not requested"},
              "beam" => {"skipped", "not requested"}
            }
 
@@ -312,10 +313,10 @@ defmodule Gamio.Commands.CollectTest do
   test "an unknown or duplicate phase fails naming the valid phases" do
     root = generated(:single_project, false)
 
-    for value <- ["xref", "source,source", ""] do
+    for value <- ["bogus", "source,source", ""] do
       assert call(root, %{"phases" => value}) ==
                {:error,
-                ~s(Option --phases needs a comma-separated subset of source, beam, groups, got "#{value}".)}
+                ~s(Option --phases needs a comma-separated subset of source, beam, groups, xref, got "#{value}".)}
     end
 
     refute File.exists?(db_path(root))
@@ -382,5 +383,31 @@ defmodule Gamio.Commands.CollectTest do
     assert with_deps["counts"]["unresolved"] == 0
     assert with_deps["counts"]["unit"] == 7
     assert with_deps["counts"]["symbol"] == 10
+  end
+
+  test "phases xref implies source and groups and stores the umbrella's cross-app edges" do
+    root = generated(:umbrella_project, false)
+
+    assert {:ok, %{data: data}} = call(root, %{"phases" => "xref"})
+
+    assert data["counts"] == %{
+             "phase" => 4,
+             "edge_kind" => 7,
+             "group" => 2,
+             "group_edge" => 1,
+             "unit" => 2,
+             "symbol" => 2,
+             "edge" => 2,
+             "unresolved" => 0
+           }
+
+    [source] = data["sources"]
+
+    assert Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}}) == %{
+             "groups" => {"ok", "recorded to support the requested phases"},
+             "source" => {"ok", "recorded to support the requested phases"},
+             "xref" => {"ok", "recompiled the project"},
+             "beam" => {"skipped", "not requested"}
+           }
   end
 end

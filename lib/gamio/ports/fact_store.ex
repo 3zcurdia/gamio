@@ -46,4 +46,7 @@ defmodule Gamio.Ports.FactStore do
 
   @callback graph(Gamio.Context.t(), pos_integer(), map()) ::
               {:ok, map()} | {:error, String.t()}
+
+  @callback analysis_data(Gamio.Context.t(), pos_integer()) ::
+              {:ok, %{String.t() => term()}} | {:error, String.t()}
 end

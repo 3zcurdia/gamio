@@ -184,6 +184,95 @@
       {"language": "elixir", "name": "import", "compile_time": true, "meaning": "an imported module"},
       {"language": "elixir", "name": "remote_call", "compile_time": false, "meaning": "a call to another module"}
     ],
-    "analyses": []
+    "analyses": [
+      {
+        "id": "boundaries.cross_app",
+        "question": "Which group edges break the allowed layering?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "allowed", "type": "object of arrays of strings", "required": false, "default": {}, "description": "Allowed group-to-group edges as {from: [to, ...]}; edges into external groups are always allowed."},
+          {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "boundaries.namespace_leaks",
+        "question": "Where does outside code call into Foo.Internal.*?",
+        "languages": ["elixir"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "internal_segment", "type": "string", "required": false, "default": "Internal", "description": "Namespace segment that marks internal units."},
+          {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "complexity.hotspots",
+        "question": "Which functions are the most complex?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "coupling.compile_time_chains",
+        "question": "Which modules cause wide recompilations?",
+        "languages": ["elixir"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares. Only included kinds whose compile_time is true start a recompile; every included kind carries it on."},
+          {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "coupling.cycles",
+        "question": "Which modules form cycles, and what layering avoids them?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "coupling.hubs",
+        "question": "Which modules have the highest in and out degree?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "hygiene.dead_candidates",
+        "question": "Which public functions have no inbound reference?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "hygiene.undocumented_public",
+        "question": "Which public functions have no documentation or spec?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "size.largest_modules",
+        "question": "Where is the bulk of the code?",
+        "languages": ["*"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      }
+    ]
   }
 }

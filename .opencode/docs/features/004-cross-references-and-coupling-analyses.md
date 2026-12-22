@@ -9,7 +9,7 @@ interviews of 2026-12-21 corrected them. This file is never renumbered and
 never deleted.
 -->
 
-**Status:** draft
+**Status:** done
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-21; revised 2026-12-22 after the plan audit
 **Architecture version:** commit ed593ce of `.opencode/docs/architecture.md`
@@ -379,9 +379,67 @@ Filled by the builder.
 
 | # | Build step | Plan said | Built instead |
 | --- | --- | --- | --- |
+| D1 | 11 | The scope test expects exactly one finding for scope `Shop.Accounts` in `hygiene.undocumented_public` | Two findings (`[_first, _second]`): both `Shop.Accounts.create_user/1` and `Shop.Accounts.validate/1` are public in that unit and lack documentation or a spec, as the step's first test and Do.4 already require |
+| D2 | 15 | Add an `"analyze"` dispatch clause to `lib/gamio/api.ex` like the existing `"describe"` clause, placed before it | Registered `Analyze` in the existing `@commands` map and alias list that `Gamio.API` dispatches through; there is no per-command `"describe"` clause in the code as built by feature 003 |
+| D3 | 15 | The two collect-based analyze tests create the root with `Sandbox.tmp_dir/0` and then call `ElixirProject.track/1` | Those two tests create the root with `Sandbox.git_repo/0` (a git repository) before `track/1`; the other tests keep `Sandbox.tmp_dir/0` |
+| D4 | 15 | The unknown-option assertion expects `Unknown option --bogus for command "analyze".` | The assertion expects the existing `Gamio.Commands.Options` message with its valid-options suffix: `Unknown option --bogus for command "analyze". Valid options: db, format, params, run.` |
 
 ---
 
 ## 5. Drifts
 
 Filled by the builder.
+
+```
+D1
+  Cause: infeasible
+  Evidence: test/gamio/analysis/hygiene_undocumented_public_test.exs, the scope test failed with two
+    findings for scope Shop.Accounts (create_user/1 and validate/1) where the planned assertion
+    matched one; the same step's first test expects both findings unscoped, and Do.4 keeps symbols
+    whose documented is false or specced is false in the scoped unit
+  Why the plan missed it: the planned count assumed one undocumented public symbol in Shop.Accounts,
+    but the sample (Step 7) carries two, one missing both documentation and spec and one missing
+    only the spec
+  Fix applied: the smallest change that makes the step pass — the scoped assertion now matches the
+    two findings the spec requires; no production code was changed for this deviation
+  Follow-up: none
+```
+
+```
+D2
+  Cause: stale-context
+  Evidence: lib/gamio/api.ex dispatches through the @commands map (command_module/1); there is no
+    "describe" clause to copy or precede (feature 003 recorded the same drift as its D1)
+  Why the plan missed it: the build doc describes a per-command dispatch shape that feature 003
+    replaced with map dispatch before this build started
+  Fix applied: added Analyze to the alias list and entered "analyze" in @commands beside the other
+    commands; the visible contract (Gamio.API.run/3 and the CLI) is exactly as planned
+  Follow-up: none
+```
+
+```
+D3
+  Cause: infeasible
+  Evidence: test/support/elixir_project.ex track/1 runs git add and a commit in the root; with
+    Sandbox.tmp_dir/0 the collect-then-analyze and umbrella-golden tests failed with a MatchError
+    on {"", 128} (not a git repository) before any analyze assertion ran
+  Why the plan missed it: the planned tests assumed track/1 works in any temporary directory, but
+    it stages and commits, so it needs the git repository Sandbox.git_repo/0 creates (as the
+    collect tests' generated/2 helper does)
+  Fix applied: the two tests that call track/1 now start from Sandbox.git_repo/0; assertions are
+    otherwise exactly as planned
+  Follow-up: none
+```
+
+```
+D4
+  Cause: convention-conflict
+  Evidence: lib/gamio/commands/options.ex builds the message as
+    "Unknown option --NAME for command \"CMD\". Valid options: ...." and every other command test
+    asserts that suffix; section 2.6 of the build doc also lists the Options unknown-option message
+    as reused unchanged
+  Why the plan missed it: the planned assertion quoted the message without its valid-options suffix
+  Fix applied: the expected message in the analyze test now carries the suffix
+    "Valid options: db, format, params, run."; the command code is unchanged
+  Follow-up: none
+```

@@ -1,0 +1,4 @@
+{"record":"header","schema_version":1,"language":"go","extractor":"gamio-extract-go","extractor_version":"0.1.0","toolchain":{"go":"1.23"},"root":"/tmp/gamio-go-root","created_at":"2026-12-21T10:00:00Z"}
+{"record":"phase","name":"source","status":"ok","message":null,"counts":{"group":1,"unit":1}}
+{"record":"group","name":"example.com/shop","kind":"go_module","path":".","external":false}
+{"record":"unit","name":"example.com/shop/cart","kind":"package","group":"example.com/shop","file":null,"line":null,"loc":10,"documented":true,"attributes":{}}
