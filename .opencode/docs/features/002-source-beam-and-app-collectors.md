@@ -9,7 +9,7 @@ interviews of 2026-12-21 corrected them. This file is never renumbered and
 never deleted.
 -->
 
-**Status:** draft
+**Status:** done
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-21
 **Architecture version:** commit 33c13fe of `.opencode/docs/architecture.md`
@@ -366,8 +366,38 @@ Filled by the builder.
 
 | # | Build step | Plan said | Built instead |
 | --- | --- | --- | --- |
+| D1 | Step 10 | Replace `lib/gamio/commands/collect.ex` verbatim (both run timestamps taken with `now()` when storing) and convert only the four named tests to go fakes; the test `"records the start before the extractor runs and the finish after it"` is not mentioned | `collect` captures `started_at` before the extractors run and passes it to the store, with `finished_at` taken when storing (the behaviour the current code and that test require); that fifth test also stands for `go` (go.mod marker, `gamio-extract-go` fake, sleep-1 body unchanged). Everything else in `collect.ex` and the tests is exactly as written |
+| D2 | Steps 2 and 10 | Step 2 expects 5 tests in `runner_test.exs`; Step 10 expects 20 tests in `collect_test.exs` | 6 and 21 tests respectively — the extra tests (`start/2` facts-directory error, start/finish timing) were added by commit `1eafb44` after the build doc was planned; no test was added, removed or weakened by this feature beyond the steps' own edits |
 
 ---
 
 ## 5. Drifts
 Filled by the builder.
+
+```
+D1
+  Cause: stale-context
+  Evidence: test/gamio/commands/collect_test.exs:97 (pre-step-10) "records the start before the extractor runs and
+    the finish after it" asserts a >= 1000 ms started/finished span for a sleep-1 fake elixir extractor on a
+    one-line mix.exs; probing Gamio.Extract.BuiltinElixir.run/3 on that root returns {:error, "The extractor for
+    \"elixir\" (mix) exited with status 1: ** (Mix) Cannot execute \"mix run\" without a Mix.Project ..."};
+    lib/gamio/commands/collect.ex:32 (pre-step) captured Shared.timestamp() before the extractors ran
+  Why the plan missed it: the build doc was planned before commit 1eafb44 ("Fix crash paths and harden runs from
+    audit"), which added the start/finish test and the started_at-before-run behaviour; the plan's collect.ex block
+    still carries the older both-timestamps-at-store-time shape
+  Fix applied: as the user approved — collect captures started_at before ensure_clean/extractors and stores it with
+    finished_at = now(); the start/finish test stands for go like the four tests the step names
+  Follow-up: none
+```
+
+```
+D2
+  Cause: stale-context
+  Evidence: mix test test/gamio/extract/runner_test.exs reported 6 passed (Step 2 Expect: 5); mix test
+    test/gamio/commands/collect_test.exs reported 21 tests (Step 10 Expect: 20); git log shows 1eafb44 on top of
+    the planning commits bf08945/33c13fe, and that commit added one test to each file
+  Why the plan missed it: the expected counts were taken from the tree at planning time, before the audit commit
+    added the runner facts-directory test and the collect start/finish test
+  Fix applied: none needed in code — all tests pass at the higher counts; the counts here record the divergence
+  Follow-up: none
+```
