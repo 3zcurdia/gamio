@@ -1,7 +1,7 @@
 defmodule Gamio.Commands.CollectTest do
   use ExUnit.Case
 
-  alias Gamio.Test.Sandbox
+  alias Gamio.Test.{ElixirProject, Sandbox}
 
   defp with_path(bin_dir, fun) do
     original = System.get_env("PATH")
@@ -61,50 +61,49 @@ defmodule Gamio.Commands.CollectTest do
     File.write!(Path.join(root, "go.mod"), "module sample\n")
     track(root)
 
-    bin = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(bin) end)
-    Sandbox.write_executable(bin, "gamio-extract-elixir", "#!/bin/sh\nexit 0\n")
-
-    with_path(bin, fn ->
+    with_path(nil, fn ->
       {:error, message} = call(root)
       assert message == "No extractor for go: gamio-extract-go was not found on PATH."
     end)
   end
 
-  test "looks for gamio-extract-elixir for a mix.exs and stores the run when it exits 0" do
+  test "collect runs the built-in elixir extractor on a generated project and stores the run" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)
-    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
-    track(root)
+    ElixirProject.single_project(root)
+    ElixirProject.compile_project(root)
+    ElixirProject.track(root)
 
-    bin = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(bin) end)
+    assert {:ok, %{data: data}} = call(root)
+    assert data["run_id"] == 1
 
-    Sandbox.write_executable(
-      bin,
-      "gamio-extract-elixir",
-      fixture_body("valid_v1.jsonl")
-    )
+    assert data["counts"] == %{
+             "phase" => 3,
+             "edge_kind" => 0,
+             "group" => 1,
+             "group_edge" => 0,
+             "unit" => 6,
+             "symbol" => 9,
+             "edge" => 0,
+             "unresolved" => 0
+           }
 
-    with_path(bin, fn ->
-      assert {:ok, %{data: data}} = call(root)
-      assert data["run_id"] == 1
-      assert data["counts"]["unit"] == 2
-      assert File.exists?(Path.join(root, ".gamio/facts.db"))
-    end)
+    [source] = data["sources"]
+    assert Enum.map(source["phases"], & &1["status"]) == ["ok", "ok", "ok"]
+    assert File.exists?(Path.join(root, ".gamio/facts.db"))
   end
 
   test "records the start before the extractor runs and the finish after it" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)
-    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
     track(root)
 
     bin = Sandbox.tmp_dir()
     on_exit(fn -> File.rm_rf!(bin) end)
     fixture = Sandbox.fixture("valid_v1.jsonl")
     body = "#!/bin/sh\nsleep 1\ncat #{fixture} > \"$4\"\nexit 0\n"
-    Sandbox.write_executable(bin, "gamio-extract-elixir", body)
+    Sandbox.write_executable(bin, "gamio-extract-go", body)
 
     with_path(bin, fn ->
       assert {:ok, _result} = call(root)
@@ -121,7 +120,7 @@ defmodule Gamio.Commands.CollectTest do
   test "fails with the captured output when the extractor exits non-zero and stores nothing" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)
-    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
     track(root)
 
     bin = Sandbox.tmp_dir()
@@ -130,7 +129,7 @@ defmodule Gamio.Commands.CollectTest do
     exe =
       Sandbox.write_executable(
         bin,
-        "gamio-extract-elixir",
+        "gamio-extract-go",
         "#!/bin/sh\necho boom: no such tool >&2\nexit 3\n"
       )
 
@@ -138,7 +137,7 @@ defmodule Gamio.Commands.CollectTest do
       assert {:error, message} = call(root)
 
       assert message ==
-               "The extractor for \"elixir\" (#{exe}) exited with status 3: boom: no such tool"
+               "The extractor for \"go\" (#{exe}) exited with status 3: boom: no such tool"
 
       refute File.exists?(Path.join(root, ".gamio/facts.db"))
     end)
@@ -177,7 +176,7 @@ defmodule Gamio.Commands.CollectTest do
   test "writes the store under the root by default and honors --db" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)
-    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
     track(root)
 
     bin = Sandbox.tmp_dir()
@@ -185,7 +184,7 @@ defmodule Gamio.Commands.CollectTest do
 
     Sandbox.write_executable(
       bin,
-      "gamio-extract-elixir",
+      "gamio-extract-go",
       fixture_body("valid_v1.jsonl")
     )
 
@@ -196,7 +195,7 @@ defmodule Gamio.Commands.CollectTest do
 
     root_two = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root_two) end)
-    File.write!(Path.join(root_two, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root_two, "go.mod"), "module sample\n")
     track(root_two)
 
     other_dir = Sandbox.tmp_dir()
@@ -213,7 +212,7 @@ defmodule Gamio.Commands.CollectTest do
   test "creates .gamio/.gitignore and keeps git status clean" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)
-    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
     track(root)
 
     bin = Sandbox.tmp_dir()
@@ -221,7 +220,7 @@ defmodule Gamio.Commands.CollectTest do
 
     Sandbox.write_executable(
       bin,
-      "gamio-extract-elixir",
+      "gamio-extract-go",
       fixture_body("valid_v1.jsonl")
     )
 
@@ -236,7 +235,7 @@ defmodule Gamio.Commands.CollectTest do
   test "a phase reported failed rejects the collect" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)
-    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
     track(root)
 
     bin = Sandbox.tmp_dir()
@@ -244,7 +243,7 @@ defmodule Gamio.Commands.CollectTest do
 
     Sandbox.write_executable(
       bin,
-      "gamio-extract-elixir",
+      "gamio-extract-go",
       fixture_body("failed_phase.jsonl")
     )
 
@@ -269,5 +268,118 @@ defmodule Gamio.Commands.CollectTest do
 
     assert call(root, %{"language" => "Go!"}) ==
              {:error, ~s(Option --language needs a lower-case language id, got "Go!".)}
+  end
+
+  defp generated(generator, compile?) do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    apply(ElixirProject, generator, [root])
+    if compile?, do: ElixirProject.compile_project(root)
+    ElixirProject.track(root)
+    root
+  end
+
+  defp db_path(root), do: Path.join(root, ".gamio/facts.db")
+
+  test "collect stores an umbrella project's groups" do
+    root = generated(:umbrella_project, true)
+
+    assert {:ok, %{data: data}} = call(root)
+    assert data["counts"]["group"] == 2
+    assert data["counts"]["group_edge"] == 1
+    assert data["counts"]["unit"] == 2
+    assert data["counts"]["symbol"] == 2
+  end
+
+  test "phases source records the other phases skipped and stores the run" do
+    root = generated(:single_project, false)
+
+    assert {:ok, %{data: data}} = call(root, %{"phases" => "source"})
+    [source] = data["sources"]
+
+    assert Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}}) == %{
+             "groups" => {"ok", "recorded to support the requested phases"},
+             "source" => {"ok", nil},
+             "beam" => {"skipped", "not requested"}
+           }
+
+    assert data["counts"]["group"] == 1
+    assert data["counts"]["unit"] == 6
+    assert data["counts"]["symbol"] == 9
+  end
+
+  test "an unknown or duplicate phase fails naming the valid phases" do
+    root = generated(:single_project, false)
+
+    for value <- ["xref", "source,source", ""] do
+      assert call(root, %{"phases" => value}) ==
+               {:error,
+                ~s(Option --phases needs a comma-separated subset of source, beam, groups, got "#{value}".)}
+    end
+
+    refute File.exists?(db_path(root))
+  end
+
+  test "a bad include-deps value fails naming true or false" do
+    root = generated(:single_project, false)
+
+    assert call(root, %{"include-deps" => "yes"}) ==
+             {:error, ~s(Option --include-deps needs "true" or "false", got "yes".)}
+
+    refute File.exists?(db_path(root))
+  end
+
+  test "phases on a mixed-language project fails naming the languages" do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
+    track(root)
+
+    assert call(root, %{"phases" => "source"}) ==
+             {:error,
+              "Options --phases and --include-deps apply only to elixir, but the detected languages are elixir, go."}
+
+    refute File.exists?(db_path(root))
+  end
+
+  test "a runtime.exs needing a missing env var fails naming the variable" do
+    root = generated(:runtime_project, false)
+    previous = System.get_env("GAMIO_TEST_MISSING_ENV")
+    System.delete_env("GAMIO_TEST_MISSING_ENV")
+
+    on_exit(fn ->
+      if previous, do: System.put_env("GAMIO_TEST_MISSING_ENV", previous)
+    end)
+
+    assert {:error, message} = call(root)
+
+    assert String.starts_with?(
+             message,
+             ~s{The extractor for "elixir" (mix) exited with status 1: }
+           )
+
+    assert String.contains?(message, "GAMIO_TEST_MISSING_ENV")
+    refute File.exists?(db_path(root))
+  end
+
+  test "dependency facts are excluded by default and recorded with include-deps" do
+    root = generated(:path_dep_project, true)
+
+    assert {:ok, %{data: data}} = call(root)
+    assert data["counts"]["group"] == 1
+    assert data["counts"]["unresolved"] == 1
+    assert data["counts"]["unit"] == 6
+
+    other_dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(other_dir) end)
+    other = Path.join(other_dir, "deps.db")
+
+    assert {:ok, %{data: with_deps}} = call(root, %{"include-deps" => "true", "db" => other})
+    assert with_deps["counts"]["group"] == 2
+    assert with_deps["counts"]["group_edge"] == 1
+    assert with_deps["counts"]["unresolved"] == 0
+    assert with_deps["counts"]["unit"] == 7
+    assert with_deps["counts"]["symbol"] == 10
   end
 end

@@ -55,7 +55,7 @@ Current state (what is built):
 | Command-line entry (the `gamio` escript) | built |
 | JSON output (the `ok`/`error` map) | built |
 | Facts file reader, facts store and runs (`ingest`, `collect`, `runs`) | built |
-| Elixir extractor (source, BEAM and app phases) | not started |
+| Elixir extractor (source, BEAM and app phases) | built |
 | Read-only exploration commands (`describe`, `query`, `find`, `module`, `graph`) | not started |
 | Cross-references and coupling analyses (`analyze`) | not started |
 | Importers, `report` and `diff` | not started |
@@ -581,7 +581,7 @@ command is the only interface:
 
 | Command | Purpose | Key parameters | Returns |
 | --- | --- | --- | --- |
-| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` and `include_deps` arrive with feature 002 | A run summary and the result of each phase |
+| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only | A run summary and the result of each phase |
 | `ingest` | Store a facts file written by any extractor as a new run | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
 | `help` | List every command with its usage and options (also `--help` on any command) | none | Commands from `Gamio.API.commands/0` (feature 003) |
 | `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |

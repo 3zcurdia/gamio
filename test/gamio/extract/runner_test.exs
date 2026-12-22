@@ -46,6 +46,27 @@ defmodule Gamio.Extract.RunnerTest do
     refute File.dir?(out_dir)
   end
 
+  test "start/2 keeps the whole captured output and replaces invalid UTF-8" do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+
+    exe =
+      Sandbox.write_executable(
+        bin,
+        "gamio-extract-go",
+        "#!/bin/sh\nhead -c 3000 /dev/zero | tr '\\000' x\nprintf '\\377'\nexit 2\n"
+      )
+
+    out_dir = Sandbox.tmp_dir()
+    expected_output = String.duplicate("x", 3000) <> "\uFFFD"
+
+    assert Runner.start([{"go", exe}], root, dir: out_dir) ==
+             {:error,
+              "The extractor for \"go\" (#{exe}) exited with status 2: #{expected_output}"}
+  end
+
   test "start/2 times out after the given timeout" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)

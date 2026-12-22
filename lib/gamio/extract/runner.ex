@@ -81,13 +81,8 @@ defmodule Gamio.Extract.Runner do
     do: "Cannot create the extractor directory #{dir}: #{:file.format_error(reason)}."
 
   defp output_text(output) do
-    trimmed = String.trim_trailing(output)
-    sliced = String.slice(trimmed, 0, 2000)
-
-    if String.length(trimmed) > 2000 do
-      sliced <> " ... (truncated)"
-    else
-      sliced
-    end
+    output
+    |> String.replace_invalid()
+    |> String.trim_trailing()
   end
 end
