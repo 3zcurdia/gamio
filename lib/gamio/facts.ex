@@ -29,6 +29,8 @@ defmodule Gamio.Facts do
           symbols: [map()],
           edges: [map()],
           unresolved: [map()],
+          coverage: [map()],
+          issues: [map()],
           counts: %{String.t() => non_neg_integer()},
           warnings: [String.t()]
         }
@@ -41,7 +43,9 @@ defmodule Gamio.Facts do
     "unit",
     "symbol",
     "edge",
-    "unresolved"
+    "unresolved",
+    "coverage",
+    "issue"
   ]
 
   @header_spec [
@@ -64,7 +68,8 @@ defmodule Gamio.Facts do
     "edge_kind" => [
       {"name", :name, :string},
       {"compile_time", :compile_time, :boolean},
-      {"meaning", :meaning, :string}
+      {"meaning", :meaning, :string},
+      {"dependency", :dependency, :boolean}
     ],
     "group" => [
       {"name", :name, :string},
@@ -116,8 +121,24 @@ defmodule Gamio.Facts do
       {"reason", :reason, :string},
       {"file", :file, :string_or_null},
       {"line", :line, :integer_or_null}
+    ],
+    "coverage" => [
+      {"unit", :unit, :string},
+      {"symbol", :symbol, :coverage_symbol_or_null},
+      {"covered_lines", :covered_lines, :integer},
+      {"relevant_lines", :relevant_lines, :integer}
+    ],
+    "issue" => [
+      {"check", :check, :string},
+      {"severity", :severity, :string},
+      {"module", :module, :string_or_null},
+      {"file", :file, :string},
+      {"line", :line, :integer},
+      {"message", :message, :string}
     ]
   }
+
+  @defaults %{"edge_kind" => %{"dependency" => true}}
 
   @type_names %{
     string: "a string",
@@ -131,7 +152,9 @@ defmodule Gamio.Facts do
     phase_status: ~s("ok", "failed" or "skipped"),
     string_object: "an object whose values are strings",
     integer_object: "an object whose values are integers",
-    symbol_object: ~s(an object with a string name and an integer or null arity, or null)
+    symbol_object: ~s(an object with a string name and an integer or null arity, or null),
+    coverage_symbol_or_null:
+      "an object with a string name, an integer arity and a string kind, or null"
   }
 
   @doc """
@@ -235,6 +258,7 @@ defmodule Gamio.Facts do
   end
 
   defp validate_record(type, spec, map, number, fields) do
+    map = Map.merge(Map.get(@defaults, type, %{}), map)
     check_fields(type, spec, map, number, count_unknown(type, map, spec, fields), %{})
   end
 
@@ -258,6 +282,10 @@ defmodule Gamio.Facts do
     check_symbol_object(type, field, value, number, fields)
   end
 
+  defp check_value(type, field, :coverage_symbol_or_null, value, number, fields) do
+    check_coverage_symbol(type, field, value, number, fields)
+  end
+
   defp check_value(type, field, kind, value, number, fields) do
     if valid?(kind, value) do
       {:ok, fields}
@@ -277,6 +305,20 @@ defmodule Gamio.Facts do
 
   defp check_symbol_object(type, field, _value, number, _fields) do
     {:error, r6(number, type, field, :symbol_object)}
+  end
+
+  defp check_coverage_symbol(_type, _field, nil, _number, fields), do: {:ok, fields}
+
+  defp check_coverage_symbol(type, field, value, number, fields) when is_map(value) do
+    with :ok <- check_nested_field(value, "name", type, field, number, :string),
+         :ok <- check_nested_field(value, "arity", type, field, number, :integer),
+         :ok <- check_nested_field(value, "kind", type, field, number, :string) do
+      {:ok, fields}
+    end
+  end
+
+  defp check_coverage_symbol(type, field, _value, number, _fields) do
+    {:error, r6(number, type, field, :coverage_symbol_or_null)}
   end
 
   defp check_nested_field(map, key, type, field, number, kind) do
@@ -359,6 +401,10 @@ defmodule Gamio.Facts do
     end
   end
 
+  defp check_record_references({"coverage", number, record}, units, _groups, _kinds) do
+    require_reference(number, "coverage", "unit", "unit", record.unit, units)
+  end
+
   defp check_record_references({"edge", number, record}, units, _groups, kinds) do
     with :ok <- require_reference(number, "edge", "from_unit", "unit", record.from_unit, units),
          :ok <- require_reference(number, "edge", "to_unit", "unit", record.to_unit, units) do
@@ -415,6 +461,18 @@ defmodule Gamio.Facts do
 
   defp natural_key("unresolved", record), do: {record.phase, record.file, record.line, record.ref}
 
+  defp natural_key("coverage", record),
+    do: {record.unit, coverage_symbol_key(record.symbol)}
+
+  defp natural_key("issue", record) do
+    {record.check, record.severity, record.module, record.file, record.line, record.message}
+  end
+
+  defp coverage_symbol_key(nil), do: nil
+
+  defp coverage_symbol_key(symbol),
+    do: {symbol["name"], symbol["arity"], symbol["kind"]}
+
   defp symbol_key(nil), do: :none
   defp symbol_key(symbol), do: {symbol["name"], symbol["arity"]}
 
@@ -437,6 +495,8 @@ defmodule Gamio.Facts do
       symbols: lists["symbol"],
       edges: lists["edge"],
       unresolved: lists["unresolved"],
+      coverage: lists["coverage"],
+      issues: lists["issue"],
       counts: counts,
       warnings: warnings(unknown_types, unknown_fields)
     }

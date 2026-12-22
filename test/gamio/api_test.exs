@@ -27,12 +27,14 @@ defmodule Gamio.APITest do
                "analyze",
                "collect",
                "describe",
+               "diff",
                "find",
                "graph",
                "help",
                "ingest",
                "module",
                "query",
+               "report",
                "runs"
              ]
 

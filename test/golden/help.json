@@ -5,10 +5,10 @@
       {
         "name": "analyze",
         "summary": "Run one analysis from the catalog and return its findings with file and line evidence.",
-        "usage": "gamio analyze ID [--params JSON] [--format json] [--run ID] [--db PATH]",
+        "usage": "gamio analyze ID [--params JSON] [--format json|md|table] [--run ID] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
-          {"name": "format", "value": "json", "default": "json", "description": "Output format; only json in this version."},
+          {"name": "format", "value": "json|md|table", "default": "json", "description": "json prints the JSON document; md and table print Markdown or a text table."},
           {"name": "params", "value": "JSON", "default": "{}", "description": "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
         ]
@@ -16,12 +16,14 @@
       {
         "name": "collect",
         "summary": "Run the language extractors on a clean git repository and store one run.",
-        "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
+        "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--coverage PATH] [--credo-json PATH] [--db PATH]",
         "options": [
+          {"name": "coverage", "value": "PATH", "default": null, "description": "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata); adds the coverage phase (elixir only)."},
+          {"name": "credo-json", "value": "PATH", "default": null, "description": "File written by mix credo --format json; adds the credo phase (elixir only)."},
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of dependencies (elixir only)."},
           {"name": "language", "value": "LANG", "default": null, "description": "Collect only this language; default: every language detected under the root."},
-          {"name": "phases", "value": "LIST", "default": "source,beam,groups,xref", "description": "Comma-separated extractor phases (elixir only)."},
+          {"name": "phases", "value": "LIST", "default": "source,beam,groups,xref", "description": "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."},
           {"name": "root", "value": "PATH", "default": "<cwd>", "description": "The project root to collect."}
         ]
       },
@@ -33,6 +35,16 @@
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
           {"name": "topic", "value": "TOPIC", "default": null, "description": "One of tables, edge_kinds, analyses or table:NAME; default: everything."}
+        ]
+      },
+      {
+        "name": "diff",
+        "summary": "Compare two runs: units added and removed, cycles that appeared or disappeared, and metric deltas.",
+        "usage": "gamio diff --from ID --to ID [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "from", "value": "ID", "default": null, "description": "Required: the older run id; gamio runs lists them."},
+          {"name": "to", "value": "ID", "default": null, "description": "Required: the newer run id."}
         ]
       },
       {
@@ -102,6 +114,18 @@
           {"name": "limit", "value": "N", "default": "100", "description": "Rows per page, 1 to 1000."},
           {"name": "params", "value": "JSON", "default": null, "description": "JSON array of values for the ? placeholders, in order."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
+        ]
+      },
+      {
+        "name": "report",
+        "summary": "Compose a profile of analyses and dependency diagrams into one Markdown document.",
+        "usage": "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--run ID] [--db PATH]",
+        "options": [
+          {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
+          {"name": "format", "value": "json|md", "default": "json", "description": "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."},
+          {"name": "profile", "value": "overview|boundaries|risk", "default": null, "description": "Required: the set of analyses to include."},
+          {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
+          {"name": "scope", "value": "NAME", "default": null, "description": "Keep units equal to NAME or under NAME followed by a dot."}
         ]
       },
       {

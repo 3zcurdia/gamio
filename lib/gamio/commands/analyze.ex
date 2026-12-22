@@ -3,13 +3,14 @@ defmodule Gamio.Commands.Analyze do
   The `analyze` command: runs one catalog analysis read-only against one
   run and returns its findings with file and line evidence.
 
-  JSON is the only output format in this version. The command, not the
-  analysis, applies the `limit` parameter and reports `total` and
-  `truncated`.
+  JSON is the default output format; `md` and `table` print text only
+  when explicitly requested. The command, not the analysis, applies
+  the `limit` parameter and reports `total` and `truncated`.
   """
 
   alias Gamio.Analysis.{Catalog, Params}
   alias Gamio.Commands.{Options, Read}
+  alias Gamio.Render.{Markdown, Table}
 
   @doc """
   Runs the analysis named by the single argument over the selected run.
@@ -28,22 +29,56 @@ defmodule Gamio.Commands.Analyze do
          {:ok, data} <- adapters[:store].analysis_data(ctx, run["id"]),
          {:ok, findings} <- module.run(data, params),
          {:ok, limit} <- Params.limit(params, id, default_limit(module)) do
-      {:ok,
-       %{
-         data: %{
-           "run_id" => run["id"],
-           "analysis" => id,
-           "findings" => Enum.take(findings, limit),
-           "total" => length(findings),
-           "truncated" => length(findings) > limit
-         },
-         warnings: []
-       }}
+      result(opts["format"], run, id, findings, limit)
     end
   end
 
-  defp check_format(format) when format in [nil, "json"], do: :ok
-  defp check_format(_format), do: {:error, "Option --format expects json."}
+  defp result(format, run, id, findings, limit) when format in [nil, "json"] do
+    {:ok,
+     %{
+       data: %{
+         "run_id" => run["id"],
+         "analysis" => id,
+         "findings" => Enum.take(findings, limit),
+         "total" => length(findings),
+         "truncated" => length(findings) > limit
+       },
+       warnings: []
+     }}
+  end
+
+  defp result("md", run, id, findings, limit) do
+    kept = Enum.take(findings, limit)
+
+    {:ok,
+     %{
+       text:
+         Markdown.findings(%{
+           "run_id" => run["id"],
+           "analysis" => id,
+           "findings" => kept
+         }),
+       warnings: []
+     }}
+  end
+
+  defp result("table", run, id, findings, limit) do
+    kept = Enum.take(findings, limit)
+
+    {:ok,
+     %{
+       text:
+         Table.render(%{
+           "run_id" => run["id"],
+           "analysis" => id,
+           "findings" => kept
+         }),
+       warnings: []
+     }}
+  end
+
+  defp check_format(format) when format in [nil, "json", "md", "table"], do: :ok
+  defp check_format(_format), do: {:error, "Option --format expects json, md or table."}
 
   defp fetch(id, run) do
     case Catalog.fetch(id) do

@@ -17,14 +17,19 @@ defmodule Gamio.Query.SchemaTest do
     "unit_attributes",
     "symbols",
     "edges",
-    "unresolved"
+    "unresolved",
+    "coverage",
+    "issues"
   ]
 
-  test "tables/0 returns fourteen tables in schema order with complete column metadata" do
+  test "tables/0 returns sixteen tables in schema order with complete column metadata" do
     tables = Schema.tables()
 
     assert Enum.map(tables, & &1["name"]) == @table_names
-    assert Enum.map(tables, & &1["columns"]) |> List.flatten() |> length() == 92
+    assert Enum.map(tables, & &1["columns"]) |> List.flatten() |> length() == 109
+
+    assert Schema.table("coverage")["columns"] |> length() == 8
+    assert Schema.table("issues")["meaning"] == "Credo issues imported for a run."
 
     for table <- tables, column <- table["columns"] do
       assert Map.keys(column) |> Enum.sort() == ["meaning", "name", "nullable", "type", "unit"]

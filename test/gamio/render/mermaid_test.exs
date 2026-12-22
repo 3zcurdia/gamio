@@ -56,4 +56,29 @@ defmodule Gamio.Render.MermaidTest do
 
     assert Mermaid.graph(data) == ~s{flowchart LR\n  n0["A'B'C"]}
   end
+
+  test "implements the renderer behaviour by delegating to graph/1" do
+    data = %{
+      "nodes" => [
+        %{"language" => "elixir", "name" => "Shop.Billing"},
+        %{"language" => "elixir", "name" => "Shop.Accounts"}
+      ],
+      "edges" => [
+        %{
+          "language" => "elixir",
+          "kind" => "remote_call",
+          "from_unit" => "Shop.Accounts",
+          "to_unit" => "Shop.Billing",
+          "count" => 1,
+          "file" => "lib/shop/accounts.ex",
+          "line" => 7
+        }
+      ]
+    }
+
+    assert Mermaid.render(data) == Mermaid.graph(data)
+
+    assert Gamio.Renderer in (Mermaid.module_info(:attributes)[:behaviour] || [])
+    assert Gamio.Renderer.behaviour_info(:callbacks) == [render: 1]
+  end
 end

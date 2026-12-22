@@ -11,8 +11,10 @@ defmodule Gamio.Analysis.CatalogTest do
     "coupling.compile_time_chains",
     "coupling.cycles",
     "coupling.hubs",
+    "data.ecto_graph",
     "hygiene.dead_candidates",
     "hygiene.undocumented_public",
+    "risk.untested_complexity",
     "size.largest_modules"
   ]
 
@@ -67,11 +69,14 @@ defmodule Gamio.Analysis.CatalogTest do
   end
 
   test "each analysis returns findings with the seven required fields on the sample" do
-    sample = AnalysisData.sample()
-
     for entry <- Catalog.list(["elixir"]) do
+      data =
+        if entry["id"] in ["data.ecto_graph", "risk.untested_complexity"],
+          do: AnalysisData.sample_with_imports(),
+          else: AnalysisData.sample()
+
       {:ok, module} = Catalog.fetch(entry["id"])
-      assert {:ok, findings} = module.run(sample, %{})
+      assert {:ok, findings} = module.run(data, %{})
       assert findings != []
 
       for finding <- findings do
@@ -88,11 +93,29 @@ defmodule Gamio.Analysis.CatalogTest do
   end
 
   test "each analysis returns identical findings when run twice on the sample" do
-    sample = AnalysisData.sample()
-
     for entry <- Catalog.list(["elixir"]) do
+      data =
+        if entry["id"] in ["data.ecto_graph", "risk.untested_complexity"],
+          do: AnalysisData.sample_with_imports(),
+          else: AnalysisData.sample()
+
       {:ok, module} = Catalog.fetch(entry["id"])
-      assert module.run(sample, %{}) == module.run(sample, %{})
+      assert module.run(data, %{}) == module.run(data, %{})
     end
+  end
+
+  test "list/1 includes the two imported-data analyses for elixir only" do
+    elixir_ids = Enum.map(Catalog.list(["elixir"]), & &1["id"])
+    go_ids = Enum.map(Catalog.list(["go"]), & &1["id"])
+
+    assert "data.ecto_graph" in elixir_ids
+    assert "risk.untested_complexity" in elixir_ids
+    refute "data.ecto_graph" in go_ids
+    refute "risk.untested_complexity" in go_ids
+
+    assert {:ok, ecto} = Catalog.fetch("data.ecto_graph")
+    assert ecto.id() == "data.ecto_graph"
+    assert {:ok, risk} = Catalog.fetch("risk.untested_complexity")
+    assert risk.id() == "risk.untested_complexity"
   end
 end

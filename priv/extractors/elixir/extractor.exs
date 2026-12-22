@@ -1,11 +1,21 @@
-for file <- ["facts.ex", "groups.ex", "source.ex", "beam.ex", "tracer.ex", "xref.ex"] do
+for file <- [
+      "facts.ex",
+      "groups.ex",
+      "source.ex",
+      "beam.ex",
+      "tracer.ex",
+      "xref.ex",
+      "coverage.ex",
+      "credo.ex",
+      "ecto.ex"
+    ] do
   Code.require_file(file, __DIR__)
 end
 
 defmodule FactsExtractor.Main do
   @moduledoc false
 
-  alias FactsExtractor.{Beam, Facts, Groups, Source, Xref}
+  alias FactsExtractor.{Beam, Coverage, Credo, Ecto, Facts, Groups, Source, Xref}
 
   def run(argv) do
     args = parse_args(argv, %{})
@@ -22,20 +32,36 @@ defmodule FactsExtractor.Main do
     {beam_phase, units, beam_unresolved} = run_beam(cwd, requested, internal, source_units)
     {edges, xref_unresolved} = Xref.keep_recorded(traced, units)
 
+    {coverage_phase, coverage, coverage_unresolved} =
+      run_coverage(args, requested, units, symbols)
+
+    {credo_phase, issues} = run_credo(args, requested)
+
+    {ecto_phase, ecto_kinds, ecto_edges, ecto_unresolved} =
+      run_ecto(cwd, requested, internal, units)
+
     Facts.write(args["out"], Facts.header(args["root"], args["extractor-version"]), %{
       "phases" => [
         groups_phase,
         source_phase,
         xref_counts(xref_phase, edge_kinds, edges, xref_unresolved),
-        beam_phase
+        beam_phase,
+        coverage_phase,
+        credo_phase,
+        ecto_phase
       ],
-      "edge_kinds" => edge_kinds,
+      "edge_kinds" => edge_kinds ++ ecto_kinds,
       "groups" => groups,
       "group_edges" => group_edges,
       "units" => units,
       "symbols" => symbols,
-      "edges" => edges,
-      "unresolved" => groups_unresolved ++ source_unresolved ++ xref_unresolved ++ beam_unresolved
+      "edges" => edges ++ ecto_edges,
+      "unresolved" =>
+        groups_unresolved ++
+          source_unresolved ++
+          xref_unresolved ++ beam_unresolved ++ coverage_unresolved ++ ecto_unresolved,
+      "coverage" => coverage,
+      "issues" => issues
     })
   end
 
@@ -66,7 +92,7 @@ defmodule FactsExtractor.Main do
   end
 
   defp run_source(cwd, requested, internal) do
-    if "source" in requested or "xref" in requested do
+    if Enum.any?(["source", "xref", "coverage", "ecto"], &(&1 in requested)) do
       {units, symbols, unresolved} = Source.collect(cwd, internal)
 
       message =
@@ -145,6 +171,74 @@ defmodule FactsExtractor.Main do
     end
   rescue
     error -> {Facts.phase("beam", "failed", Exception.message(error), %{}), source_units, []}
+  end
+
+  defp run_coverage(args, requested, units, symbols) do
+    cond do
+      "coverage" not in requested ->
+        {Facts.phase("coverage", "skipped", "not requested", %{}), [], []}
+
+      args["coverage"] == nil ->
+        {Facts.phase("coverage", "failed", "missing --coverage path", %{}), [], []}
+
+      true ->
+        coverage_phase(Coverage.collect(args["coverage"], units, symbols))
+    end
+  rescue
+    error -> {Facts.phase("coverage", "failed", Exception.message(error), %{}), [], []}
+  end
+
+  defp coverage_phase({:ok, {coverage, unresolved}}) do
+    counts = Facts.counts([{"coverage", length(coverage)}, {"unresolved", length(unresolved)}])
+    {Facts.phase("coverage", "ok", nil, counts), coverage, unresolved}
+  end
+
+  defp coverage_phase({:error, message}) do
+    {Facts.phase("coverage", "failed", message, %{}), [], []}
+  end
+
+  defp run_credo(args, requested) do
+    cond do
+      "credo" not in requested ->
+        {Facts.phase("credo", "skipped", "not requested", %{}), []}
+
+      args["credo-json"] == nil ->
+        {Facts.phase("credo", "failed", "missing --credo-json path", %{}), []}
+
+      true ->
+        credo_phase(Credo.collect(args["credo-json"]))
+    end
+  rescue
+    error -> {Facts.phase("credo", "failed", Exception.message(error), %{}), []}
+  end
+
+  defp credo_phase({:ok, issues}) do
+    {Facts.phase("credo", "ok", nil, Facts.counts([{"issue", length(issues)}])), issues}
+  end
+
+  defp credo_phase({:error, message}), do: {Facts.phase("credo", "failed", message, %{}), []}
+
+  defp run_ecto(_cwd, _requested, nil, _units) do
+    {Facts.phase("ecto", "skipped", "groups phase failed", %{}), [], [], []}
+  end
+
+  defp run_ecto(cwd, requested, internal, units) do
+    if "ecto" in requested do
+      {edge_kinds, edges, unresolved} = Ecto.collect(cwd, internal, units)
+
+      counts =
+        Facts.counts([
+          {"edge_kind", length(edge_kinds)},
+          {"edge", length(edges)},
+          {"unresolved", length(unresolved)}
+        ])
+
+      {Facts.phase("ecto", "ok", nil, counts), edge_kinds, edges, unresolved}
+    else
+      {Facts.phase("ecto", "skipped", "not requested", %{}), [], [], []}
+    end
+  rescue
+    error -> {Facts.phase("ecto", "failed", Exception.message(error), %{}), [], [], []}
   end
 end
 

@@ -104,11 +104,11 @@ defmodule Gamio.Store.SQLite.ReaderTest do
     {_dir, db_path} = fresh_db()
 
     write(db_path, [parsed_file()])
-    execute(db_path, "UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+    execute(db_path, "UPDATE meta SET value = '3' WHERE key = 'schema_version'")
 
     assert Reader.list_runs(db_path, 20) ==
              {:error,
-              ~s{The store at #{db_path} uses schema version 2, newer than this Gamio supports (1).}}
+              ~s{The store at #{db_path} uses schema version 3, newer than this Gamio supports (2).}}
   end
 
   test "list_runs returns an empty list for an empty store" do
@@ -298,6 +298,8 @@ defmodule Gamio.Store.SQLite.ReaderTest do
     assert unresolved["line"] == 18
 
     assert Enum.map(dossier["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+    assert dossier["issues"] == []
+    assert dossier["coverage"] == nil
   end
 
   test "module_info reconstructs nested attribute JSON" do
@@ -327,6 +329,73 @@ defmodule Gamio.Store.SQLite.ReaderTest do
 
     assert Enum.map(two["neighbors"], & &1["name"]) ==
              ["Shop.Billing", "Shop.Inventory", "Shop.Ledger"]
+  end
+
+  test "module_info adds coverage rows and matching issues from the imports fixture" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_imports(db_path) == :ok
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+
+    assert dossier["coverage"] == %{
+             "covered_lines" => 3,
+             "relevant_lines" => 10,
+             "symbols" => [
+               %{
+                 "name" => "create_user",
+                 "arity" => 1,
+                 "kind" => "def",
+                 "covered_lines" => 2,
+                 "relevant_lines" => 8
+               },
+               %{
+                 "name" => "find_user",
+                 "arity" => 1,
+                 "kind" => "def",
+                 "covered_lines" => 2,
+                 "relevant_lines" => 2
+               }
+             ]
+           }
+
+    assert Enum.map(dossier["issues"], & &1["check"]) == [
+             "Credo.Check.Refactor.CyclomaticComplexity",
+             "Credo.Check.Warning.IgnoredResult"
+           ]
+
+    assert Enum.at(dossier["issues"], 1)["module"] == nil
+
+    assert {:ok, post} =
+             Reader.module_info(db_path, 1, "Shop.Post", %{depth: 1, language: nil})
+
+    assert post["issues"] == []
+
+    assert post["coverage"] == %{
+             "covered_lines" => 1,
+             "relevant_lines" => 5,
+             "symbols" => []
+           }
+  end
+
+  test "module_info returns coverage null for a unit with no coverage row" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, dossier} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+
+    assert dossier["coverage"] == nil
+    assert dossier["issues"] == []
+
+    {_dir2, db_two} = fresh_db()
+    assert Exploration.seed_minimal(db_two) == :ok
+
+    assert {:ok, solo} =
+             Reader.module_info(db_two, 1, "Solo.Mod", %{depth: 1, language: nil})
+
+    assert solo["coverage"] == nil
+    assert solo["issues"] == []
   end
 
   test "module_info errors for an unknown unit naming it and the run" do
@@ -529,8 +598,20 @@ defmodule Gamio.Store.SQLite.ReaderTest do
              "language" => "elixir",
              "name" => "import",
              "compile_time" => true,
-             "meaning" => "an imported module"
+             "meaning" => "an imported module",
+             "dependency" => true
            }
+
+    assert Enum.all?(data["edge_kinds"], &(&1["dependency"] == true))
+
+    assert Enum.map(data["phases"], &{&1["name"], &1["status"]}) == [
+             {"beam", "skipped"},
+             {"source", "ok"}
+           ]
+
+    assert data["coverage"] == []
+    assert data["issues"] == []
+    assert length(data["unresolved"]) == 2
 
     assert Enum.find(data["groups"], &(&1["name"] == "dep"))["external"] == true
     assert Enum.find(data["groups"], &(&1["name"] == "shop"))["external"] == false
@@ -568,6 +649,94 @@ defmodule Gamio.Store.SQLite.ReaderTest do
     assert edge["line"] == 7
 
     assert {:ok, ^data} = Reader.analysis_data(db_path, 1)
+  end
+
+  test "query reaches run-scoped coverage and issues views" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_imports(db_path) == :ok
+
+    assert {:ok, %{rows: [%{"n" => 7}]}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM coverage", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"n" => 3}]}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM issues", [], 100, 0)
+
+    assert {:ok, %{rows: [%{"n" => 7}]}} =
+             Reader.query(db_path, 1, "SELECT COUNT(*) AS n FROM main.coverage", [], 100, 0)
+  end
+
+  test "query on a version 1 store returns the upgrade message" do
+    {_dir, db_path} = fresh_db()
+    execute(db_path, "CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
+    execute(db_path, "INSERT INTO meta VALUES ('schema_version', '1')")
+
+    assert Reader.query(db_path, 1, "SELECT 1", [], 100, 0) ==
+             {:error,
+              "The store at #{db_path} uses schema version 1; this Gamio needs schema version 2. Run gamio collect to upgrade."}
+  end
+
+  test "analysis_data returns phases, coverage, issues and unresolved from imports" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed_imports(db_path) == :ok
+
+    assert {:ok, data} = Reader.analysis_data(db_path, 1)
+    assert length(data["phases"]) == 7
+
+    coverage_phase = Enum.find(data["phases"], &(&1["name"] == "coverage"))
+    assert coverage_phase["status"] == "ok"
+    assert length(data["coverage"]) == 7
+
+    first = hd(data["coverage"])
+    assert first["symbol"] == nil
+    assert first["unit"] == "Shop.Accounts"
+
+    create_user =
+      Enum.find(data["coverage"], fn row ->
+        row["symbol"] == %{"name" => "create_user", "arity" => 1, "kind" => "def"}
+      end)
+
+    assert create_user != nil
+
+    assert length(data["issues"]) == 3
+    first_issue = hd(data["issues"])
+    assert first_issue["module"] == "Shop.Accounts"
+    assert first_issue["check"] == "Credo.Check.Refactor.CyclomaticComplexity"
+
+    assert data["unresolved"] == [
+             %{
+               "language" => "elixir",
+               "phase" => "source",
+               "file" => "lib/shop/accounts.ex",
+               "line" => 16,
+               "ref" => "Shop.Accounts.legacy/0",
+               "reason" => "function not found"
+             }
+           ]
+
+    assert Enum.map(data["edge_kinds"], &{&1["name"], &1["dependency"]}) == [
+             {"ecto_assoc", false},
+             {"remote_call", true}
+           ]
+  end
+
+  test "analysis_data reports coverage absent without rows" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    assert {:ok, data} = Reader.analysis_data(db_path, 1)
+    assert data["coverage"] == []
+    refute Enum.any?(data["phases"], &(&1["name"] == "coverage" and &1["status"] == "ok"))
+    assert length(data["phases"]) == 2
+  end
+
+  test "analysis_data on a version 1 store returns the upgrade message" do
+    {_dir, db_path} = fresh_db()
+    execute(db_path, "CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
+    execute(db_path, "INSERT INTO meta VALUES ('schema_version', '1')")
+
+    assert Reader.analysis_data(db_path, 1) ==
+             {:error,
+              "The store at #{db_path} uses schema version 1; this Gamio needs schema version 2. Run gamio collect to upgrade."}
   end
 
   test "analysis_data returns the missing-store error" do

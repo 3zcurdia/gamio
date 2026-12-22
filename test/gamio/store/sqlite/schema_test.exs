@@ -4,7 +4,7 @@ defmodule Gamio.Store.SQLite.SchemaTest do
   alias Gamio.Store.SQLite
   alias Gamio.Test.Sandbox
 
-  @tables ~w(meta runs run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved)
+  @tables ~w(meta runs run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved coverage issues)
 
   defp table_names(db_path) do
     {:ok, conn} = Exqlite.Sqlite3.open(db_path)
@@ -45,11 +45,11 @@ defmodule Gamio.Store.SQLite.SchemaTest do
     {dir, Path.join(dir, "facts.db")}
   end
 
-  test "open_write creates the schema and records schema_version 1" do
+  test "open_write creates the schema and records schema_version 2" do
     {_dir, db_path} = fresh_db()
 
     assert {:ok, conn} = SQLite.open_write(db_path)
-    assert meta_value(db_path) == "1"
+    assert meta_value(db_path) == "2"
 
     tables = table_names(db_path)
 
@@ -92,11 +92,11 @@ defmodule Gamio.Store.SQLite.SchemaTest do
     {_dir, db_path} = fresh_db()
     {:ok, conn} = SQLite.open_write(db_path)
     assert SQLite.close(conn) == :ok
-    execute(db_path, "UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+    execute(db_path, "UPDATE meta SET value = '3' WHERE key = 'schema_version'")
 
     assert SQLite.open_readonly(db_path) ==
              {:error,
-              ~s{The store at #{db_path} uses schema version 2, newer than this Gamio supports (1).}}
+              ~s{The store at #{db_path} uses schema version 3, newer than this Gamio supports (2).}}
   end
 
   test "open_readonly reports the path when the file does not exist" do
@@ -105,6 +105,56 @@ defmodule Gamio.Store.SQLite.SchemaTest do
 
     assert SQLite.open_readonly(missing) ==
              {:error, ~s(No store at #{missing}. Run gamio collect first.)}
+  end
+
+  test "open_write upgrades a version 1 store to version 2 keeping its rows" do
+    {_dir, db_path} = fresh_db()
+
+    assert {:ok, conn} = SQLite.open_write(db_path)
+
+    for sql <- [
+          "DROP TABLE coverage",
+          "DROP TABLE issues",
+          "ALTER TABLE edge_kinds DROP COLUMN dependency",
+          "UPDATE meta SET value = '1' WHERE key = 'schema_version'",
+          "INSERT INTO runs (id, root, git_sha, started_at, finished_at) VALUES (1, '/r', 'abc', 't', 't')"
+        ] do
+      assert :ok = Exqlite.Sqlite3.execute(conn, sql)
+    end
+
+    assert SQLite.close(conn) == :ok
+    assert {:ok, conn} = SQLite.open_write(db_path)
+    assert SQLite.close(conn) == :ok
+
+    assert meta_value(db_path) == "2"
+    tables = table_names(db_path)
+    assert "coverage" in tables
+    assert "issues" in tables
+
+    {:ok, pragma_conn} = Exqlite.Sqlite3.open(db_path)
+    {:ok, stmt} = Exqlite.Sqlite3.prepare(pragma_conn, "PRAGMA table_info(edge_kinds)")
+    {:ok, rows} = Exqlite.Sqlite3.fetch_all(pragma_conn, stmt)
+    Exqlite.Sqlite3.release(pragma_conn, stmt)
+
+    {:ok, run_stmt} =
+      Exqlite.Sqlite3.prepare(pragma_conn, "SELECT COUNT(*), root FROM runs")
+
+    {:ok, run_rows} = Exqlite.Sqlite3.fetch_all(pragma_conn, run_stmt)
+    Exqlite.Sqlite3.release(pragma_conn, run_stmt)
+    Exqlite.Sqlite3.close(pragma_conn)
+
+    assert Enum.any?(rows, fn row -> Enum.at(row, 1) == "dependency" end)
+    assert run_rows == [[1, "/r"]]
+  end
+
+  test "open_readonly rejects a version 1 store with the upgrade message" do
+    {_dir, db_path} = fresh_db()
+    execute(db_path, "CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
+    execute(db_path, "INSERT INTO meta VALUES ('schema_version', '1')")
+
+    assert SQLite.open_readonly(db_path) ==
+             {:error,
+              "The store at #{db_path} uses schema version 1; this Gamio needs schema version 2. Run gamio collect to upgrade."}
   end
 
   test "open_readonly accepts a file with no tables as an empty store" do

@@ -36,7 +36,9 @@ defmodule Gamio.FactsTest do
              "unit" => 2,
              "symbol" => 3,
              "edge" => 2,
-             "unresolved" => 1
+             "unresolved" => 1,
+             "coverage" => 0,
+             "issue" => 0
            }
 
     assert file.warnings == []
@@ -84,7 +86,7 @@ defmodule Gamio.FactsTest do
     assert {:ok, file} = parse_fixture("unknown_record_and_field.jsonl")
 
     assert file.warnings == [
-             ~s{ignored 1 record(s) of unknown type "coverage".},
+             ~s{ignored 1 record(s) of unknown type "mystery".},
              ~s{ignored unknown field "unit.arity_hint" (1 records).}
            ]
 
@@ -125,5 +127,80 @@ defmodule Gamio.FactsTest do
 
     assert Facts.parse([valid_header_line(), line]) ==
              {:error, ~s(facts file line 2: unit.loc must be an integer.)}
+  end
+
+  test "parse/1 accepts coverage and issue records and counts them" do
+    assert {:ok, file} = parse_fixture("imports_v1.jsonl")
+
+    assert length(file.coverage) == 7
+    assert length(file.issues) == 3
+    assert file.counts["coverage"] == 7
+    assert file.counts["issue"] == 3
+
+    assert hd(file.coverage) == %{
+             unit: "Shop.Accounts",
+             symbol: nil,
+             covered_lines: 3,
+             relevant_lines: 10
+           }
+
+    assert Enum.at(file.coverage, 1).symbol == %{
+             "name" => "create_user",
+             "arity" => 1,
+             "kind" => "def"
+           }
+
+    issue =
+      Enum.find(file.issues, &(&1.check == "Credo.Check.Warning.IgnoredResult"))
+
+    assert issue.module == nil
+
+    assert Enum.map(file.edge_kinds, &{&1.name, &1.dependency}) == [
+             {"ecto_assoc", false},
+             {"remote_call", true}
+           ]
+  end
+
+  test "parse/1 rejects duplicate coverage keys, bad coverage symbols and dangling coverage units" do
+    group =
+      ~s({"record":"group","name":"shop","kind":"otp_app","path":".","external":false})
+
+    unit =
+      ~s({"record":"unit","name":"Shop.Accounts","kind":"module","group":"shop","file":"lib/shop/accounts.ex","line":1,"loc":20,"documented":true,"attributes":{}})
+
+    coverage =
+      ~s({"record":"coverage","unit":"Shop.Accounts","symbol":null,"covered_lines":3,"relevant_lines":10})
+
+    assert Facts.parse([valid_header_line(), group, unit, coverage, coverage]) ==
+             {:error, ~s(facts file line 5: duplicate coverage; the first is on line 4.)}
+
+    bad_symbol =
+      ~s({"record":"coverage","unit":"Shop.Accounts","symbol":{"name":"f","arity":"1","kind":"def"},"covered_lines":1,"relevant_lines":2})
+
+    assert Facts.parse([valid_header_line(), bad_symbol]) ==
+             {:error, ~s(facts file line 2: coverage.symbol.arity must be an integer.)}
+
+    dangling =
+      ~s({"record":"coverage","unit":"Nope","symbol":null,"covered_lines":1,"relevant_lines":2})
+
+    assert Facts.parse([valid_header_line(), dangling]) ==
+             {:error,
+              ~s(facts file line 2: coverage.unit refers to unit "Nope" that the file does not define.)}
+  end
+
+  test "parse/1 rejects duplicate issue keys" do
+    issue =
+      ~s({"record":"issue","check":"C","severity":"warning","module":null,"file":"a.ex","line":1,"message":"m"})
+
+    assert Facts.parse([valid_header_line(), issue, issue]) ==
+             {:error, ~s(facts file line 3: duplicate issue; the first is on line 2.)}
+  end
+
+  test "parse/1 rejects a non-boolean edge_kind dependency" do
+    line =
+      ~s({"record":"edge_kind","name":"k","compile_time":false,"meaning":"m","dependency":"no"})
+
+    assert Facts.parse([valid_header_line(), line]) ==
+             {:error, ~s(facts file line 2: edge_kind.dependency must be a boolean.)}
   end
 end

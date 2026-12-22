@@ -2,7 +2,7 @@ defmodule Gamio.Analysis.Catalog do
   @moduledoc """
   The list of analyses available for a run's languages.
 
-  The catalog holds the nine analyses of feature 004, each implementing
+  The catalog holds the eleven analyses of features 004 and 005, each implementing
   `Gamio.Analysis`.
   """
 
@@ -13,8 +13,10 @@ defmodule Gamio.Analysis.Catalog do
     CouplingCompileTimeChains,
     CouplingCycles,
     CouplingHubs,
+    DataEctoGraph,
     HygieneDeadCandidates,
     HygieneUndocumentedPublic,
+    RiskUntestedComplexity,
     SizeLargestModules
   }
 
@@ -25,8 +27,10 @@ defmodule Gamio.Analysis.Catalog do
     CouplingCompileTimeChains,
     CouplingCycles,
     CouplingHubs,
+    DataEctoGraph,
     HygieneDeadCandidates,
     HygieneUndocumentedPublic,
+    RiskUntestedComplexity,
     SizeLargestModules
   ]
 

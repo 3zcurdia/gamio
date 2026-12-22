@@ -60,7 +60,9 @@ defmodule Gamio.Commands.IngestTest do
              "unit" => 2,
              "symbol" => 3,
              "edge" => 2,
-             "unresolved" => 1
+             "unresolved" => 1,
+             "coverage" => 0,
+             "issue" => 0
            }
 
     assert data["root"] == root
@@ -155,7 +157,7 @@ defmodule Gamio.Commands.IngestTest do
     assert {:ok, %{data: data, warnings: warnings}} = call("unknown_record_and_field.jsonl", cwd)
 
     assert warnings == [
-             ~s{ignored 1 record(s) of unknown type "coverage".},
+             ~s{ignored 1 record(s) of unknown type "mystery".},
              ~s{ignored unknown field "unit.arity_hint" (1 records).}
            ]
 

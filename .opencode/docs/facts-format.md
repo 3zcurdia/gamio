@@ -149,8 +149,34 @@ A reference the extractor could not resolve. Never dropped silently. Key:
 | `reason` | string | why |
 | `file`, `line` | string, integer or null | where |
 
-Reserved for feature 005 (not part of version 1 yet): `coverage` and `issue`
-records.
+### coverage
+
+A line-coverage observation for one unit or one symbol. Natural key: unit and
+symbol.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `unit` | string | the unit's name; must name a `unit` record in the same file |
+| `symbol` | object or null | `{"name": string, "arity": integer, "kind": string}`; null for the unit row |
+| `covered_lines` | integer | executable lines with a non-zero call count |
+| `relevant_lines` | integer | executable lines recorded by the coverage data |
+
+### issue
+
+One imported tool issue. Natural key: check, severity, module, file, line,
+message.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `check` | string | name of the check that reported the issue |
+| `severity` | string | severity from the tool's category |
+| `module` | string or null | module the issue belongs to; null when unknown |
+| `file` | string | file where the issue was reported |
+| `line` | integer | line where the issue was reported |
+| `message` | string | issue message |
+
+Record order: header, phase, edge_kind, group, group_edge, unit, symbol, edge,
+unresolved, coverage, issue.
 
 ## 3. Reading rules (what the core does)
 
@@ -214,6 +240,9 @@ How `gamio collect` finds and runs an extractor.
 - Parses source with `Code.string_to_quoted/2` and
   `static_atoms_encoder: fn token, _meta -> {:ok, token} end`, and turns the
   atoms that `:beam_lib` returns into strings before writing them.
+- Its optional importer phases are coverage (Erlang .coverdata read with OTP
+  :cover), credo (JSON exported by mix credo --format json) and ecto (source
+  AST); they declare and write the ecto_assoc edge kind.
 
 ## 6. Language mappings
 
@@ -223,10 +252,13 @@ How `gamio collect` finds and runs an extractor.
 | group_edge | `deps` in `mix.exs`, `in_umbrella` | `require` in `go.mod` |
 | unit | module, protocol, impl | package |
 | symbol | `def`, `defp`, `defmacro`, `defmacrop` with arity | `func`, `method`, `type`; arity `null` |
-| edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour` | `import`, `call`, `implements`, `embeds` |
+| edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour`, `ecto_assoc` | `import`, `call`, `implements`, `embeds` |
 | compile-time edges | `require`, `macro`, `struct`, `behaviour`, `import` of macros (`alias` alone is not) | none (only `import`, at build time) |
 | natural sources | source AST, `.beam` chunks, compiler tracer | `golang.org/x/tools/go/packages` with types, `go/callgraph` |
 | attributes example | `behaviours`, `struct`, `exceptions` | `interfaces_implemented` |
+
+Elixir edge kind `ecto_assoc`: compile_time false, dependency false, meaning
+"an Ecto association between two schema modules".
 
 Facts of the language that are not here go into `unit.attributes`, so the
 store schema never grows one language's columns.

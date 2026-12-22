@@ -136,4 +136,24 @@ defmodule Gamio.Analysis.ParamsTest do
     assert Params.internal_segment_meta()["name"] == "internal_segment"
     assert Params.internal_segment_meta()["default"] == "Internal"
   end
+
+  test "dependency_kinds/3 selects dependency kinds by default and any declared kind by name" do
+    kinds = [
+      %{"name" => "remote_call"},
+      %{"name" => "ecto_assoc", "dependency" => false},
+      %{"name" => "macro", "dependency" => true}
+    ]
+
+    assert Params.dependency_kinds(%{}, "a.id", kinds) == {:ok, ["macro", "remote_call"]}
+
+    assert Params.dependency_kinds(%{"edge_kinds" => ["ecto_assoc"]}, "a.id", kinds) ==
+             {:ok, ["ecto_assoc"]}
+
+    assert Params.dependency_kinds(%{"edge_kinds" => ["bogus"]}, "a.id", kinds) ==
+             Params.edge_kinds(%{"edge_kinds" => ["bogus"]}, "a.id", [
+               "ecto_assoc",
+               "macro",
+               "remote_call"
+             ])
+  end
 end

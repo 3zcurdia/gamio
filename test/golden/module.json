@@ -2,6 +2,8 @@
   "ok": true,
   "data": {
     "run_id": 1,
+    "coverage": null,
+    "issues": [],
     "unit": {
       "language": "elixir",
       "name": "Shop.Accounts",

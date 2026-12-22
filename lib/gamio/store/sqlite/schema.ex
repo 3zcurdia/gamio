@@ -1,7 +1,38 @@
 defmodule Gamio.Store.SQLite.Schema do
   @moduledoc "The store's versioned schema: the table definitions and the schema version marker."
 
-  @version 1
+  @version 2
+
+  @coverage_ddl """
+  CREATE TABLE coverage (
+    run_id         INTEGER NOT NULL,
+    language       TEXT NOT NULL,
+    unit_name      TEXT NOT NULL,
+    symbol_name    TEXT NOT NULL,
+    symbol_arity   INTEGER NOT NULL,
+    symbol_kind    TEXT NOT NULL,
+    covered_lines  INTEGER NOT NULL,
+    relevant_lines INTEGER NOT NULL,
+    PRIMARY KEY (run_id, language, unit_name, symbol_name, symbol_arity, symbol_kind),
+    FOREIGN KEY (run_id, language) REFERENCES run_sources(run_id, language),
+    FOREIGN KEY (run_id, language, unit_name) REFERENCES units(run_id, language, name)
+  );
+  """
+
+  @issues_ddl """
+  CREATE TABLE issues (
+    run_id     INTEGER NOT NULL,
+    language   TEXT NOT NULL,
+    check_name TEXT NOT NULL,
+    severity   TEXT NOT NULL,
+    module     TEXT NOT NULL,
+    file       TEXT NOT NULL,
+    line       INTEGER NOT NULL,
+    message    TEXT NOT NULL,
+    PRIMARY KEY (run_id, language, check_name, severity, module, file, line, message),
+    FOREIGN KEY (run_id, language) REFERENCES run_sources(run_id, language)
+  );
+  """
 
   @statements [
     """
@@ -71,6 +102,7 @@ defmodule Gamio.Store.SQLite.Schema do
       name         TEXT NOT NULL,
       compile_time INTEGER NOT NULL CHECK (compile_time IN (0, 1)),
       meaning      TEXT NOT NULL,
+      dependency   INTEGER NOT NULL DEFAULT 1 CHECK (dependency IN (0, 1)),
       PRIMARY KEY (run_id, language, name),
       FOREIGN KEY (run_id, language) REFERENCES run_sources(run_id, language)
     );
@@ -184,8 +216,10 @@ defmodule Gamio.Store.SQLite.Schema do
       FOREIGN KEY (run_id, language) REFERENCES run_sources(run_id, language)
     );
     """,
+    @coverage_ddl,
+    @issues_ddl,
     """
-    INSERT INTO meta (key, value) VALUES ('schema_version', '1');
+    INSERT INTO meta (key, value) VALUES ('schema_version', '2');
     """
   ]
 
@@ -200,4 +234,19 @@ defmodule Gamio.Store.SQLite.Schema do
   """
   @spec version() :: pos_integer()
   def version, do: @version
+
+  @dependency_ddl "ALTER TABLE edge_kinds ADD COLUMN dependency INTEGER NOT NULL DEFAULT 1 CHECK (dependency IN (0, 1));"
+
+  @doc "Returns the statements that upgrade a store from `version` to the current version."
+  @spec migration_statements(pos_integer()) :: [String.t()] | :error
+  def migration_statements(1) do
+    [
+      @coverage_ddl,
+      @issues_ddl,
+      @dependency_ddl,
+      "UPDATE meta SET value = '2' WHERE key = 'schema_version';"
+    ]
+  end
+
+  def migration_statements(_version), do: :error
 end

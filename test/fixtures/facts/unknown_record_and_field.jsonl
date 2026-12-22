@@ -1,4 +1,4 @@
 {"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.17.3","otp":"27"},"root":"/tmp/gamio-fixture-root","created_at":"2026-12-11T10:00:00Z"}
-{"record":"coverage","file":"a.ex","covered":1}
+{"record":"mystery","file":"a.ex","covered":1}
 {"record":"group","name":"my_app","kind":"otp_app","path":".","external":false}
 {"record":"unit","name":"MyApp.Repo","kind":"module","group":"my_app","file":"lib/my_app/repo.ex","line":1,"loc":5,"documented":false,"attributes":{},"arity_hint":0}
