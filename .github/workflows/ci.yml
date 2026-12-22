@@ -37,9 +37,11 @@ jobs:
       - name: Install git and kill
         run: |
           command -v git >/dev/null || (apt-get update -y && apt-get install -y --no-install-recommends git)
-          command -v kill >/dev/null || (apt-get update -y && apt-get install -y --no-install-recommends procps)
+          # sh has a builtin kill, so command -v finds it even when the
+          # procps binary is absent; test for the binary itself.
+          test -x /usr/bin/kill || (apt-get update -y && apt-get install -y --no-install-recommends procps)
           git --version | head -n 1
-          command -v kill
+          /usr/bin/kill --version | head -n 1
       - name: Fetch dependencies
         run: mix deps.get
       - name: Compile
