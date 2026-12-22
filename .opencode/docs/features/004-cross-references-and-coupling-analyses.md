@@ -3,124 +3,361 @@
 <!--
 File name: .opencode/docs/features/004-cross-references-and-coupling-analyses.md (NNN allocated by
 init-context when it drafted the feature).
-Drafted by init-context from the product interview. Expanded in place by
-plan-feature, which replaces every line below with the full feature-template
-sections. This file is never renumbered and never deleted.
+Expanded in place by plan-feature from the init-context outline: the outline's
+intent, roles, stories and candidate criteria became §1, corrected where the
+interviews of 2026-12-21 corrected them. This file is never renumbered and
+never deleted.
 -->
 
-**Status:** outline
-**Drafted by:** init-context, 2026-12-09
-**Architecture version:** commit 35e8aa5 of `.opencode/docs/architecture.md`
+**Status:** draft
+**Author:** plan agent, approved by Luis Ezcurdia
+**Date:** 2026-12-21
+**Architecture version:** commit ed593ce of `.opencode/docs/architecture.md`
+**Build doc:** `.opencode/docs/builds/004-cross-references-and-coupling-analyses.md`
 
 ---
 
-## Intent
+## 1. Product requirements
+
+### 1.1 Problem
+
 Architecture erosion shows in what depends on what: cycles, overloaded hubs
-and calls across boundaries. This feature records cross-references with their
-kind, whether they bind at compile time, and the file and line of each. It
-brings DSM triangularization and degree centrality into Gamio as pure
-functions, and it introduces the analysis catalog and the `analyze` command
-with the nine analyses that need only collected source, BEAM and
-cross-reference facts. With this feature the flow that v0.1 must get right is
-complete: `gamio collect`, then `gamio analyze coupling.cycles --format json`.
+and calls across boundaries. The owner and the AI coding agent working for
+the owner cannot see those shapes in one command today: checking them takes
+expensive reading and build runs, so erosion goes unnoticed while the code
+drifts away from its intended layering. This feature makes cross-references
+and the nine analyses that need only collected source, BEAM and
+cross-reference facts available through one read-only command, so the same
+collect-then-analyze flow works on a fresh project that does not depend on
+Gamio.
 
-## Roles touched
+### 1.2 Users and roles
+
 - Owner (the developer or architect) — may run `collect` with the
-  cross-reference phase, and `analyze`.
-- Ordinary member (the AI coding agent) — the same, on the owner's behalf.
+  cross-reference phase and may run `analyze` to read the nine analyses.
+- Ordinary member (the AI coding agent) — the same, on the owner's behalf;
+  the main reader of findings and their evidence.
 - Outsider — nothing: there are no accounts and no network access.
-- Unauthenticated visitor — nothing: Gamio is a local command.
+- Unauthenticated visitor — nothing: Gamio is a local command and opens no
+  network port.
 
-## Candidate user stories
+### 1.3 User stories
+
 - As an agent, I want to run a named analysis such as `coupling.cycles` and
   get findings with file and line evidence, so that I can open the source and
   check each one.
 - As an architect, I want to know which modules form dependency cycles and
   which order would remove the cycles, so that I know where to start.
+- As an architect, I want the highest-degree hub modules and the modules
+  that cause wide compile-time recompilations, so that I can focus
+  refactoring where coupling and build cost are concentrated.
+- As an owner or agent, I want boundary violations and hygiene gaps —
+  cross-application edges, calls into internal namespaces, undocumented
+  public functions and public functions with no inbound reference — optionally
+  scoped to one namespace, so that I can check one area without reading every
+  finding.
+- As an agent, I want `describe` to list the nine analyses with the question
+  each answers and its parameters, so that I can form a valid `analyze` call
+  without reading Gamio's source.
 
-## Candidate acceptance criteria
-1. Given a fresh Phoenix app and an umbrella project, neither with Gamio in
-   its `mix.exs`, when `gamio collect` and then
+### 1.4 Acceptance criteria
+
+1. Given a generated single-application Mix project standing for a fresh
+   Phoenix app and a generated umbrella project, neither listing Gamio in its
+   `mix.exs`, when `gamio collect` and then
    `gamio analyze coupling.cycles --format json` run, then both commands
-   succeed (AC-1 of `AUDIT.md` section 6.6).
+   succeed with exit status 0 and print one JSON document with `ok: true`
+   (AC-1 of `AUDIT.md` section 6.6, with generated proxy fixtures as in
+   feature 002).
 2. Given a run with modules that form a cycle, when `coupling.cycles` runs,
-   then each cyclic group lists its members and a suggested layering, and its
-   finding carries the file and line of the edges that close the cycle.
-3. Given the fixture umbrella project, when `coupling.cycles` runs, then the
-   output matches the golden file (the exit check of phase P3 in `AUDIT.md`
-   section 8).
+   then each cyclic group is one finding that lists its members and a
+   suggested layering, and whose evidence carries the file and line of the
+   edges inside the cycle.
+3. Given the fixture umbrella project, when `collect` and then
+   `coupling.cycles` run, then the decoded answer matches the golden file
+   `test/golden/analyze_coupling_cycles.json` and the command exits 0 (the
+   exit check of phase P3 in `AUDIT.md` section 8).
 4. Given an analysis id that is not in the catalog, when `gamio analyze`
-   runs, then the answer is `ok: false` with a message naming the unknown
-   id.
-5. Given any of the nine analyses, when it runs, then each finding has the
-   fields `id`, `severity`, `title`, `subject`, `metrics`, `evidence` and
-   `rationale` (`AUDIT.md` section 6.5).
+   runs, then the answer is `ok: false` with a message naming the unknown id.
+5. Given any of the nine analyses, when it returns findings, then each
+   finding has the fields `id`, `severity`, `title`, `subject`, `metrics`,
+   `evidence` and `rationale`, and its evidence locations are sorted by file
+   and line (`AUDIT.md` section 6.5).
 6. Given a run, when each of `size.largest_modules`, `complexity.hotspots`,
    `coupling.hubs`, `coupling.cycles`, `coupling.compile_time_chains`,
    `boundaries.cross_app`, `boundaries.namespace_leaks`,
    `hygiene.undocumented_public` and `hygiene.dead_candidates` runs, then it
    returns its findings in an order that does not change between runs.
-7. Given a namespace `Foo`, when an analysis scoped to it runs, then `Foo.Bar`
-   is inside the scope and `Food` is not (`AUDIT.md` idea K-11).
+7. Given a namespace `Foo`, when an analysis scoped to it runs, then
+   `Foo.Bar` is inside the scope and `Food` is not (`AUDIT.md` idea K-11).
 8. Given the same graph, when DSM and centrality run on it twice, then they
-   return the same result. Both are pure functions, and their examples run as
-   doctests that act as golden cases.
+   return the same result. Both are pure functions, and their examples run
+   as doctests that act as golden cases.
 9. Given this feature built, when `gamio describe` runs, then the catalog
-   lists the nine analyses, the question each answers and its parameters.
-10. Given an analysis whose `languages/0` does not include the run's
-    language, when `gamio analyze` runs it, then the answer is `ok: false`
+   lists the nine analyses for an elixir run, the question each answers, its
+   parameters and its languages.
+10. Given an analysis whose `languages/0` does not include any of the run's
+    languages, when `gamio analyze` runs it, then the answer is `ok: false`
     with a message naming the languages it supports.
 
-## Out of scope
+### 1.5 Out of scope
+
 - `risk.untested_complexity` and `data.ecto_graph`, which need imported data
   (feature 005).
 - The five history analyses (feature 006).
 - Treemaps, PNG and SVG images, the Graphviz program and HTML output.
+- Non-Elixir extractors and their cross-reference phases: the store schema,
+  the fact records, the domain functions and the analyses stay
+  language-neutral, but only the built-in Elixir extractor records
+  cross-references in v0.1.
+- `--format` values other than `json` for `analyze`; Markdown and table
+  renderers arrive with feature 005.
+- Changing the facts-file schema version or adding store tables: the existing
+  `edge_kind` and `edge` records and `edges`/`edge_kinds` tables carry this
+  feature's data.
 
-## Depends on
-- `001-facts-store-and-runs.md`: the store and the run.
-- `002-source-beam-and-app-collectors.md`: the modules, functions and apps
-  the analyses read.
-- `003-read-only-exploration-commands.md`: the catalog section of `describe`,
-  which this feature fills, and the conventions an `analyze` answer follows.
-- Decisions D-8 and D-9 in `../architecture.md`: a failure is
-  `{:error, message}` from `Gamio.API.run/3` and `{"ok": false, "error":
-  message}` on stdout; success is `{"ok": true, "data": ...}`. There are no
-  error codes and no envelope module: where this outline names a failure, the
-  plan writes the exact message and its test.
-- `Gamio.API.run/3` and the `gamio` escript.
+### 1.6 Open questions resolved
 
-## Notes for the planner
-- `AUDIT.md` ideas K-02 (the kinds of cross-reference the compiler tracer
-  reports), K-04 (DSM), K-05 (centrality), K-09 (curated investigations) and
-  K-11 (namespace scoping). Section 7 maps the old code to
-  `lib/gamio/collect/tracer.ex`, `lib/gamio/domain/dsm.ex` and
-  `lib/gamio/domain/centrality.ex`. Finding F-403 asks for a table that is
-  not named globally, so that two collections cannot collide.
-- Phase P3 of `AUDIT.md` section 8 is this feature.
-- Decision D-14 answers most of the next question: the Elixir extractor
-  runs inside the target with `mix run --no-start`, so its `xref` phase can
-  attach a tracer defined in its own sources with the public
-  `Mix.Task.run("compile", ["--force", "--tracer", Tracer])`, as archeometer
-  did, at the cost of a full recompilation that its `phase` record must
-  report. The tracer writes `edge` records with file and line, and declares
-  its `edge_kind` records with `compile_time` set. The plan still compares it with reading the `debug_info` chunk of
-  `.beam` files (no recompilation, but macro, import, alias and require
-  edges are gone after expansion) and with `mix xref graph --label compile`
-  for compile-time chains.
-- The analyses read only language-neutral tables and declare
-  `languages/0` (architecture section 3, catalog table). DSM and centrality
-  run over units and edges of any language.
-- Original question, to resolve before designing: where cross-references come
-  from when the target does not depend on Gamio. AC-1 requires
-  `coupling.cycles` to work on a project without Gamio in its `mix.exs`,
-  while `AUDIT.md` section 5 principle 7 and question Q-4 make the tracer an
-  optional phase that attaches to the host project, and finding F-406
-  prefers reading compiled artifacts over loading the target's code. The plan
-  must choose the source used when the tracer is not attached, or define how
-  the optional phase is started from outside the project, and it must keep
-  AC-1 true. When the needed compiled data is missing, the phase status
-  carries a message that says so (decision D-8).
-- Open question: the format and the default of the allowed-edges settings
-  that `boundaries.cross_app` compares against.
-- Open question: which kinds of edge each analysis uses by default.
+The outline's problem, roles, stories and out-of-scope list were confirmed
+at Gate 1, with three added stories and one added out-of-scope item as
+recorded below. The outline's three planning notes became questions E1–E6
+below; Gate 1 and Gate 2 had no corrections.
+
+| # | Question | Answer |
+| --- | --- | --- |
+| Q0 | Confirm expanding outline 004 in place as restated: the Elixir extractor's xref phase, language-neutral edge facts, pure DSM and degree centrality (with doctests), the nine-analysis catalog filled into describe, and the analyze command with findings, evidence, scope and language checks — planned against features 002 and 003 as already drafted? | Proceed as restated. |
+| Q1 | Does the problem statement stay as the outline states it? | Keep outline problem: expensive, unnoticed architecture erosion in projects Gamio must not modify. |
+| Q2 | Keep the outline's roles unchanged: owner and ordinary member may run collect with the xref phase and analyze; outsider and unauthenticated visitor do nothing? | Keep roles unchanged. |
+| Q3 | Add three stories to the outline's two: hubs and compile-time chains; boundary/hygiene findings with namespace scope; the describe catalog? | Keep 2 + add 3: five stories. |
+| Q4 | Keep the outline's ten candidate criteria as AC1–AC10, with AC1/AC3 using generated dep-free proxy fixtures for the Phoenix/umbrella projects? | Keep 10 with fixture clarification. |
+| Q5 | Keep the outline out-of-scope list and add that non-Elixir extractors and their cross-reference phases are not built? | Keep and add non-Elixir extractors. |
+| G1 | Corrections to the Gate 1 product summary? | None — proceed. |
+| E1 | Where do cross-references come from on a target that does not depend on Gamio: the compiler tracer, `debug_info` chunks, or `mix xref`? | A — compiler tracer phase: the extractor loads its own tracer and runs the public `--tracer` compile inside the target, recording all seven kinds with file/line; the phase message says the project was recompiled. |
+| E2 | How does the xref phase sit in `collect --phases`? | A — default phases include xref; `--phases xref` implies source facts (recorded to support the requested phases); xref compiles before beam. |
+| E3 | What format and default do the allowed edges of `boundaries.cross_app` have? | A — `--params` JSON object field `allowed` shaped `{"from_group": ["to_group", ...]}`, default `{}`; edges into external groups are allowed by default; every other unlisted edge is a finding. |
+| E4 | Which edge kinds do analyses use by default? | A — every declared edge kind, with optional explicit `edge_kinds` to restrict; `coupling.compile_time_chains` defaults to kinds whose `compile_time` is true and intersects explicit lists with them. |
+| E5 | Confirm the `analyze` command contract: JSON object `--params`, json-only `--format`, `{run_id, analysis, findings}`, seven finding fields, exact messages? | Confirm contract. |
+| E6 | Confirm the DSM and centrality APIs: string vertices and `{from, to}` edges, deterministic results, doctests? | Confirm both APIs. |
+| G2 | Corrections to the Gate 2 engineering design summary? | None — write both docs. |
+
+---
+
+## 2. Design decisions
+
+Plain language. Exact paths, signatures, columns and messages are in the
+build doc.
+
+### 2.1 Design considered
+
+**Cross-reference source.** Option A: the extractor's new `xref` phase
+registers a compiler tracer and runs the public `--tracer` form of the
+target's compile from inside the target, so all seven reference kinds,
+their compile-time flags and their file and line are observed as the
+compiler sees them; the phase message reports the recompilation. Option B:
+read `debug_info` from existing `.beam` chunks without recompiling, which
+loses alias, import, require and macro edges after expansion and cannot
+give their call-site lines. Option C: run `mix xref graph --label compile`
+as an external program, which gives compile-time chains but no file and line
+evidence for most kinds. Chosen: A, because requirement 004 needs every
+kind with file and line, and `architecture.md` §5 rule 8 and decision D-14
+allow the extractor's own recompiling phase as long as its phase record
+says so.
+
+**Default phases and xref support.** Option A: `collect` defaults to
+source, beam, groups and xref; `--phases xref` requests xref and the
+extractor also records source and groups facts with the existing
+"recorded to support the requested phases" message; xref compiles before
+beam so beam reads the fresh artifacts. Option B: default includes xref,
+but an xref-only subset is rejected and beam stays before xref. Chosen: A,
+because `--phases xref` alone must still produce a storeable run with units
+and edges, and a fresh project gains beam facts from the same compile.
+
+**Analysis input boundary.** Option A: the store gains one read-only
+callback returning a run snapshot (languages, units, symbols, edges, edge
+kinds, groups and group edges) and the command passes that snapshot to each
+pure analysis. Option B: analyses receive the store context and run their
+own queries. Chosen: A, because `architecture.md` §4 and §5 rule 2 keep
+analyses free of database and file access; the port states the exact data
+each analysis needs and tests run over hand-built snapshots.
+
+**DSM and centrality shape.** Option A: both take a list of vertex names
+and a list of `{from, to}` edges and return plain maps, with all input
+normalised and sorted inside so the result does not depend on input order.
+Option B: take an adjacency map of lists. Chosen: A, because edge pairs
+match the stored facts' shape directly, the caller does not choose a
+traversal order, and the doctests read as graph examples.
+
+**Allowed layering settings.** Option A: `--params` carries an `allowed`
+object mapping each source group to allowed target groups, default empty;
+edges into external groups are always allowed and every other unlisted
+group edge is a finding. Option B: a project-root configuration file. Chosen:
+A, because Gamio reads no project configuration (`architecture.md` §2 and
+§5 rule 8), parameters are explicit per call, and absent settings still
+produce a meaningful check of undeclared cross-application edges.
+
+**Default edge kinds for analyses.** Option A: graph analyses read every
+edge kind the run declares, with an optional `edge_kinds` parameter to
+restrict them; compile-time chains defaults to kinds whose declared
+`compile_time` is true and intersects explicit lists with them. Option B:
+hard-code a call-like subset per analysis. Chosen: A, because
+`architecture.md` §5 rule 15 makes kinds data, and an explicit filter keeps
+the choice visible in the call and in `describe`.
+
+### 2.2 What changes
+
+- **Data:** No facts-schema version and no store-schema change. The existing
+  `edge_kind`, `edge` and `unresolved` facts-file records and the existing
+  `edge_kinds`, `edges` and `unresolved` tables start carrying data: the
+  Elixir extractor's xref phase declares the seven edge kinds
+  (`remote_call`, `import`, `alias`, `require`, `struct`, `macro`,
+  `behaviour`) with compile-time flags and meanings, writes edges between
+  recorded units with file and line, and records an unresolved reference
+  when a referenced project module has no recorded unit. Edges keep the
+  facts-file natural key, so repeated references with the same kind,
+  endpoints, symbol and file collapse to the first line, and all lists stay
+  sorted for determinism. Analyses read a run snapshot: languages, units,
+  symbols, edges, edge kinds, groups and group edges.
+- **Behavior and rules:** The extractor's xref phase runs in the target
+  through the public compiler tracer and reports recompilation in its phase
+  message; `collect` gains xref in its default phases, accepts it in
+  `--phases`, and implies source and groups facts when xref is requested
+  without them. Pure `Gamio.DSM` orders a dependency graph and returns its
+  cyclic groups, and pure `Gamio.Centrality` computes degree centrality;
+  both live under `lib/gamio/domain/`. The analysis catalog under
+  `lib/gamio/analysis/` holds the nine analyses implementing
+  `Gamio.Analysis`, a shared finding builder and shared parameter validator;
+  each analysis is a pure function over the run snapshot and returns
+  findings with the seven required fields in a deterministic order. Every
+  analysis accepts an optional namespace `scope`, matched on dot boundaries
+  so `Foo` includes `Foo.Bar` and excludes `Food`; graph analyses accept an
+  optional `edge_kinds` list; `boundaries.cross_app` accepts `allowed` and
+  `boundaries.namespace_leaks` accepts `internal_segment` (default
+  `Internal`). `Gamio.FactStore` gains a run-snapshot read callback
+  implemented by the SQLite reader over a read-only connection; the store
+  file is never written.
+- **Screens and routes:** `collect` gains `xref` among the valid `--phases`
+  values (default `source,beam,groups,xref`) and keeps its existing output
+  shape with the xref phase record visible. A new `analyze` command takes
+  one positional analysis id and options `--params` (JSON object, default
+  `{}`), `--format` (`json` only in this feature, default `json`), `--run`
+  and `--db`, and answers `{"ok": true, "data": {"run_id": ...,
+  "analysis": ..., "findings": [...]}}`. Success states are an empty
+  finding list when nothing matched and the deterministic finding list when
+  something did. Error states: unknown option, wrong argument count,
+  malformed or non-object `--params`, non-json `--format`, unknown
+  analysis id, analysis not supporting the run's languages, invalid
+  parameter value, unknown parameter, unknown edge kind, unknown allowed
+  group, unknown or missing run, missing or unreadable store — each one
+  `ok: false` with one plain message naming the offending input and
+  writing nothing. `describe` keeps its shape and now fills its `analyses`
+  list with the nine entries (id, question, parameters, languages) for an
+  elixir run, filtered by the run's languages.
+- **Access:** Unchanged. The owner and the ordinary member may run
+  `collect` and `analyze`; an outsider and an unauthenticated visitor get
+  nothing because there are no accounts and no network access. `analyze`
+  opens the store read-only and writes no file. `collect` remains the only
+  writer; its xref phase compiles the target with the public tracer, the
+  same trust as building the project yourself, may write `_build`, and
+  reports the recompilation in its phase message. No analysis reads a file
+  or runs a program.
+- **Background work:** None. Each command is one synchronous call; no
+  process, timer, schedule or retry is added. Re-running `collect` stores a
+  new run, as before.
+- **Configuration:** None. No environment variable and no project
+  configuration file is read. Per-call options and `--params` are the only
+  knobs: collect phase default `source,beam,groups,xref`; analyze format
+  default `json`; analysis limits default to 10 for ranked top lists and
+  100 for listing analyses (maximum 1000 for every limit); cross-app
+  `allowed` default `{}` with external targets always allowed; namespace
+  `internal_segment` default `Internal`; compile-time chains default edge
+  kinds are the declared compile-time kinds. Missing settings fall back to
+  these defaults and never break a run.
+
+### 2.3 External dependencies
+
+- **The target's Mix compiler (through the built-in Elixir extractor).**
+  The xref phase relies on the public compiler tracer option of the
+  target's own Mix compile inside the extractor process: the extractor
+  provides a tracer module, asks Mix to recompile the target with the
+  tracer added, and receives compiler trace events for the seven reference
+  kinds. If the compile reports an error or raises, the extractor records
+  the xref phase as `failed` with the reason and still writes the facts
+  file; `collect` then rejects the run and stores nothing, showing that
+  message. The target must have its own `mix` and toolchain, as feature 002
+  already requires; when the tracer produces no events for a reference
+  kind, that kind simply has no edges. The owning module is
+  `FactsExtractor.Xref` and its tracer under `priv/extractors/elixir/`; no
+  core module runs the target's compiler.
+- **SQLite through the existing store adapter.** Relied on only for
+  read-only `SELECT` queries over the existing fact tables in the new
+  snapshot callback; any open or query error returns the existing plain
+  store message, and the connection is closed on every path. The owning
+  module is `Gamio.Store.SQLite.Reader` behind `Gamio.FactStore`.
+- **No network, no git and no new external program.** `analyze` runs no
+  subprocess and reads no environment variable; no new dependency is
+  added.
+
+### 2.4 Assumptions and risks
+
+- Feature 002 and feature 003 are finished (`Status: done`) and the tree is
+  clean before this build starts; the build doc makes that a precondition
+  rather than planning against moving code.
+- The compiler tracer events and their metadata on Elixir 1.17 through
+  1.20 expose the event names and line information the build doc names for
+  the seven kinds. The xref test compiles a fixture exercising all seven
+  and fails at the step that adds the tracer if any event differs; the
+  builder stops and reports the observed event instead of guessing a
+  replacement.
+- Running the compile task in an umbrella project from the extractor's
+  already-loaded Mix project compiles its child apps and delivers their
+  tracer events; the generated umbrella test is the proof, and a divergence
+  stops the build.
+- Recompiling the target with `--tracer` writes only `_build` artifacts
+  that the fixture's `.gitignore` already ignores; tracked `mix.exs`,
+  sources and `mix.lock` stay unchanged and the existing unchanged-target
+  test still proves it.
+- Compiling the updated umbrella fixture where one app calls a module in
+  the sibling app emits a compiler warning about an undefined sibling
+  module but exits 0; the fixture's compile helper accepts exit 0, and the
+  golden test proves the resulting two remote-call edges.
+- The existing 002 and 003 goldens and tests that assume three default
+  phases or an empty analysis catalog will fail until their updates in this
+  build; the build doc lists the exact updates so no assertion is weakened.
+- Result column order and null ordering in SQLite snapshot queries are
+  stable through `ORDER BY` clauses in the reader; the reader test pins the
+  decoded order and shape.
+
+---
+
+## 3. How we verify
+
+Every criterion is proven by a test or the suite; the project has a runner
+and every result is observable by command, so there are no human rows.
+
+| AC | What proves it | Kind |
+| --- | --- | --- |
+| AC1 | `Gamio.Commands.AnalyzeTest` "collect then analyze coupling.cycles succeeds on a generated app and an umbrella without Gamio" | test |
+| AC2 | `Gamio.Analysis.CouplingCyclesTest` "lists each cyclic group with members, suggested layering and closing edge evidence" and `Gamio.Commands.AnalyzeTest` "coupling.cycles returns cycle findings with evidence on the exploration store" | test |
+| AC3 | `Gamio.Commands.AnalyzeTest` "umbrella fixture coupling.cycles matches the golden file" comparing decoded output with `test/golden/analyze_coupling_cycles.json` | test |
+| AC4 | `Gamio.Commands.AnalyzeTest` "an unknown analysis id names the id and the valid analyses" | test |
+| AC5 | `Gamio.Analysis.CatalogTest` "each analysis returns findings with the seven required fields on the sample" and `Gamio.Analysis.FindingTest` evidence sorting tests | test |
+| AC6 | `Gamio.Analysis.CatalogTest` "each analysis returns identical findings when run twice on the sample" and the ordering assertions in each analysis test | test |
+| AC7 | `Gamio.Analysis.ParamsTest` "in_scope?/2 matches a namespace and its dotted children only" and the scope tests in each analysis test | test |
+| AC8 | `Gamio.DSMTest` and `Gamio.CentralityTest` (each calling `doctest` on its module plus determinism tests) | test |
+| AC9 | `Gamio.Commands.DescribeTest` "plain describe lists every table, the run's edge kinds and the analysis catalog", its topic test, the golden `test/golden/describe.json`, and `Gamio.Analysis.CatalogTest` list tests | test |
+| AC10 | `Gamio.Commands.AnalyzeTest` "a language-specific analysis fails on a run of another language naming its languages" | test |
+
+---
+
+## 4. Deviations
+
+Filled by the builder.
+
+| # | Build step | Plan said | Built instead |
+| --- | --- | --- | --- |
+
+---
+
+## 5. Drifts
+
+Filled by the builder.
