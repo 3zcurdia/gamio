@@ -76,10 +76,13 @@ defmodule Gamio.Exec do
 
   # Without a kill executable (minimal containers have none) the port is
   # already closed, so the leader is gone; only its children may survive.
+  # The "--" matters: procps kill before 4.0.5 misparses a multi-digit
+  # negative pid given as an option (a pid starting with 1 becomes -1,
+  # which signals every process); after "--" it parses the operand as-is.
   defp kill_group(os_pid) do
     case System.find_executable("kill") do
       nil -> :ok
-      kill -> System.cmd(kill, ["-KILL", "-#{os_pid}"], stderr_to_stdout: true)
+      kill -> System.cmd(kill, ["-s", "KILL", "--", "-#{os_pid}"], stderr_to_stdout: true)
     end
   end
 
