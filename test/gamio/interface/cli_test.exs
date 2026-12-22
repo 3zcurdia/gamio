@@ -121,6 +121,17 @@ defmodule Gamio.Interface.CLITest do
     assert CLI.parse("graph", ["--mermaid=x"]) == {:error, "Option --mermaid takes no value."}
   end
 
+  test "report errors stay JSON with status 1" do
+    {json, status} = CLI.run(["report", "--profile", "nope"])
+
+    assert status == 1
+
+    assert Jason.decode!(json) == %{
+             "ok" => false,
+             "error" => ~s{Option --profile must be overview, boundaries or risk, got "nope".}
+           }
+  end
+
   test "help, --help and a command with --help print the help golden with status 0" do
     golden = "test/golden/help.json" |> File.read!() |> Jason.decode!()
 

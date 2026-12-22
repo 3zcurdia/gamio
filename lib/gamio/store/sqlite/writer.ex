@@ -61,8 +61,10 @@ defmodule Gamio.Store.SQLite.Writer do
          :ok <- insert_units(conn, run_id, files),
          :ok <- insert_unit_attributes(conn, run_id, files),
          :ok <- insert_symbols(conn, run_id, files),
-         :ok <- insert_edges(conn, run_id, files) do
-      insert_unresolved(conn, run_id, files)
+         :ok <- insert_edges(conn, run_id, files),
+         :ok <- insert_unresolved(conn, run_id, files),
+         :ok <- insert_coverage(conn, run_id, files) do
+      insert_issues(conn, run_id, files)
     end
   end
 
@@ -137,7 +139,7 @@ defmodule Gamio.Store.SQLite.Writer do
 
   defp insert_edge_kinds(conn, run_id, files) do
     sql =
-      "INSERT INTO edge_kinds (run_id, language, name, compile_time, meaning) VALUES (?, ?, ?, ?, ?)"
+      "INSERT INTO edge_kinds (run_id, language, name, compile_time, meaning, dependency) VALUES (?, ?, ?, ?, ?, ?)"
 
     insert_batch(conn, sql, &edge_kind_rows(&1, run_id), files)
   end
@@ -146,7 +148,7 @@ defmodule Gamio.Store.SQLite.Writer do
     language = file.header.language
 
     Enum.map(file.edge_kinds, fn kind ->
-      [run_id, language, kind.name, bool(kind.compile_time), kind.meaning]
+      [run_id, language, kind.name, bool(kind.compile_time), kind.meaning, bool(kind.dependency)]
     end)
   end
 
@@ -342,6 +344,60 @@ defmodule Gamio.Store.SQLite.Writer do
 
     Enum.map(file.unresolved, fn item ->
       [run_id, language, item.phase, item.file, item.line, item.ref, item.reason]
+    end)
+  end
+
+  defp insert_coverage(conn, run_id, files) do
+    sql =
+      "INSERT INTO coverage (run_id, language, unit_name, symbol_name, symbol_arity, symbol_kind, covered_lines, relevant_lines) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+
+    insert_batch(conn, sql, &coverage_rows(&1, run_id), files)
+  end
+
+  defp coverage_rows(file, run_id) do
+    language = file.header.language
+
+    Enum.map(file.coverage, fn record ->
+      {symbol_name, symbol_arity, symbol_kind} =
+        case record.symbol do
+          nil -> {"", -1, ""}
+          symbol -> {symbol["name"], symbol["arity"], symbol["kind"]}
+        end
+
+      [
+        run_id,
+        language,
+        record.unit,
+        symbol_name,
+        symbol_arity,
+        symbol_kind,
+        record.covered_lines,
+        record.relevant_lines
+      ]
+    end)
+  end
+
+  defp insert_issues(conn, run_id, files) do
+    sql =
+      "INSERT INTO issues (run_id, language, check_name, severity, module, file, line, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+
+    insert_batch(conn, sql, &issue_rows(&1, run_id), files)
+  end
+
+  defp issue_rows(file, run_id) do
+    language = file.header.language
+
+    Enum.map(file.issues, fn record ->
+      [
+        run_id,
+        language,
+        record.check,
+        record.severity,
+        record.module || "",
+        record.file,
+        record.line,
+        record.message
+      ]
     end)
   end
 

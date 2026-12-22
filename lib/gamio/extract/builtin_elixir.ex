@@ -18,7 +18,10 @@ defmodule Gamio.Extract.BuiltinElixir do
     "source.ex",
     "beam.ex",
     "tracer.ex",
-    "xref.ex"
+    "xref.ex",
+    "coverage.ex",
+    "credo.ex",
+    "ecto.ex"
   ]
   @paths Enum.map(@files, &Path.expand("../../../priv/extractors/elixir/" <> &1, __DIR__))
 
@@ -36,7 +39,10 @@ defmodule Gamio.Extract.BuiltinElixir do
   `:include_deps` (default `false`), `:timeout` in seconds (default 600) and
   `:dir`, a directory for the extractor sources that the caller removes.
   Without `:dir` the sources go to a fresh temporary directory that is
-  removed after the run.
+  removed after the run. `:coverage` (an Erlang cover data file) and
+  `:credo_json` (a `mix credo --format json` file) are paths passed to the
+  extractor as `--coverage` and `--credo-json`; without them nothing is
+  passed.
   """
   @spec run(String.t(), String.t(), keyword()) :: {:ok, String.t()} | {:error, String.t()}
   def run(root, out, opts \\ []) do
@@ -50,7 +56,7 @@ defmodule Gamio.Extract.BuiltinElixir do
 
       mix ->
         with_sources(opts[:dir], fn dir ->
-          run_mix(mix, dir, root, out, phases, include_deps, timeout)
+          run_mix(mix, dir, root, out, phases, include_deps, timeout, importer_args(opts))
         end)
     end
   end
@@ -83,7 +89,7 @@ defmodule Gamio.Extract.BuiltinElixir do
     :ok
   end
 
-  defp run_mix(mix, dir, root, out, phases, include_deps, timeout) do
+  defp run_mix(mix, dir, root, out, phases, include_deps, timeout, extra) do
     args = [
       "run",
       "--no-start",
@@ -101,13 +107,19 @@ defmodule Gamio.Extract.BuiltinElixir do
       @version
     ]
 
-    task = Task.async(fn -> System.cmd(mix, args, cd: root, stderr_to_stdout: true) end)
+    task = Task.async(fn -> System.cmd(mix, args ++ extra, cd: root, stderr_to_stdout: true) end)
 
     case Task.yield(task, timeout * 1000) || Task.shutdown(task, :brutal_kill) do
       {:ok, {_output, 0}} -> {:ok, out}
       {:ok, {output, status}} -> {:error, x7(status, output)}
       nil -> {:error, x8(timeout)}
     end
+  end
+
+  defp importer_args(opts) do
+    Enum.flat_map([coverage: "--coverage", credo_json: "--credo-json"], fn {key, flag} ->
+      if opts[key], do: [flag, opts[key]], else: []
+    end)
   end
 
   defp x6, do: "The extractor for \"elixir\" needs the mix executable on PATH."

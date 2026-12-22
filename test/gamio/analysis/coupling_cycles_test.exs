@@ -70,4 +70,43 @@ defmodule Gamio.Analysis.CouplingCyclesTest do
     assert Enum.map(desc["parameters"], & &1["name"]) == ["scope", "edge_kinds", "limit"]
     assert Enum.at(desc["parameters"], 2)["default"] == 100
   end
+
+  test "non-dependency edge kinds form no cycle unless named" do
+    base = AnalysisData.sample()
+
+    data = %{
+      base
+      | "edge_kinds" =>
+          base["edge_kinds"] ++
+            [
+              %{
+                "language" => "elixir",
+                "name" => "ecto_assoc",
+                "compile_time" => false,
+                "meaning" => "assoc",
+                "dependency" => false
+              }
+            ],
+        "edges" =>
+          base["edges"] ++
+            [
+              %{
+                "language" => "elixir",
+                "kind" => "ecto_assoc",
+                "from_unit" => "Shop.Ledger",
+                "from_symbol" => nil,
+                "to_unit" => "Shop.Accounts",
+                "to_symbol" => nil,
+                "file" => "lib/shop/ledger.ex",
+                "line" => 5
+              }
+            ]
+    }
+
+    {:ok, default} = CouplingCycles.run(data, %{})
+    assert Enum.map(default, & &1["metrics"]["members"]) == [["Shop.Accounts", "Shop.Billing"]]
+
+    {:ok, named} = CouplingCycles.run(data, %{"edge_kinds" => ["ecto_assoc", "macro"]})
+    assert Enum.map(named, & &1["metrics"]["members"]) == [["Shop.Accounts", "Shop.Ledger"]]
+  end
 end

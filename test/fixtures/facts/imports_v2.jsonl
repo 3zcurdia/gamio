@@ -1,0 +1,32 @@
+{"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.20.3","otp":"29"},"root":"/tmp/gamio-imports-root","created_at":"2026-12-21T11:00:00Z"}
+{"record":"phase","name":"beam","status":"ok","message":null,"counts":{"unit":4}}
+{"record":"phase","name":"coverage","status":"ok","message":null,"counts":{"coverage":8}}
+{"record":"phase","name":"credo","status":"ok","message":null,"counts":{"issue":2}}
+{"record":"phase","name":"ecto","status":"ok","message":null,"counts":{"edge_kind":1}}
+{"record":"phase","name":"groups","status":"ok","message":null,"counts":{"group":1}}
+{"record":"phase","name":"source","status":"ok","message":null,"counts":{"unit":4,"symbol":4}}
+{"record":"phase","name":"xref","status":"ok","message":"recompiled the project","counts":{"edge_kind":1,"edge":3}}
+{"record":"edge_kind","name":"ecto_assoc","compile_time":false,"meaning":"an Ecto association between two schema modules","dependency":false}
+{"record":"edge_kind","name":"remote_call","compile_time":false,"meaning":"a call to another function"}
+{"record":"group","name":"shop","kind":"otp_app","path":".","external":false}
+{"record":"unit","name":"Shop.Accounts","kind":"module","group":"shop","file":"lib/shop/accounts.ex","line":1,"loc":20,"documented":true,"attributes":{}}
+{"record":"unit","name":"Shop.Billing","kind":"module","group":"shop","file":"lib/shop/billing.ex","line":1,"loc":12,"documented":false,"attributes":{}}
+{"record":"unit","name":"Shop.Comment","kind":"module","group":"shop","file":"lib/shop/comment.ex","line":1,"loc":6,"documented":true,"attributes":{}}
+{"record":"unit","name":"Shop.Inventory","kind":"module","group":"shop","file":"lib/shop/inventory.ex","line":1,"loc":5,"documented":true,"attributes":{}}
+{"record":"symbol","unit":"Shop.Accounts","name":"create_user","arity":1,"kind":"def","public":true,"file":"lib/shop/accounts.ex","line_start":4,"line_end":12,"loc":8,"complexity":8,"documented":true,"specced":true}
+{"record":"symbol","unit":"Shop.Accounts","name":"find_user","arity":1,"kind":"def","public":true,"file":"lib/shop/accounts.ex","line_start":14,"line_end":16,"loc":3,"complexity":2,"documented":true,"specced":true}
+{"record":"symbol","unit":"Shop.Billing","name":"charge","arity":2,"kind":"def","public":true,"file":"lib/shop/billing.ex","line_start":3,"line_end":10,"loc":7,"complexity":6,"documented":false,"specced":false}
+{"record":"symbol","unit":"Shop.Inventory","name":"restock","arity":2,"kind":"def","public":true,"file":"lib/shop/inventory.ex","line_start":3,"line_end":5,"loc":3,"complexity":2,"documented":true,"specced":false}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Accounts","from_symbol":{"name":"create_user","arity":1},"to_unit":"Shop.Billing","to_symbol":{"name":"charge","arity":2},"file":"lib/shop/accounts.ex","line":8}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Billing","from_symbol":{"name":"charge","arity":2},"to_unit":"Shop.Inventory","to_symbol":{"name":"restock","arity":2},"file":"lib/shop/billing.ex","line":6}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Inventory","from_symbol":{"name":"restock","arity":2},"to_unit":"Shop.Billing","to_symbol":{"name":"charge","arity":2},"file":"lib/shop/inventory.ex","line":5}
+{"record":"coverage","unit":"Shop.Accounts","symbol":null,"covered_lines":4,"relevant_lines":10}
+{"record":"coverage","unit":"Shop.Accounts","symbol":{"name":"create_user","arity":1,"kind":"def"},"covered_lines":2,"relevant_lines":8}
+{"record":"coverage","unit":"Shop.Accounts","symbol":{"name":"find_user","arity":1,"kind":"def"},"covered_lines":2,"relevant_lines":2}
+{"record":"coverage","unit":"Shop.Billing","symbol":null,"covered_lines":4,"relevant_lines":8}
+{"record":"coverage","unit":"Shop.Billing","symbol":{"name":"charge","arity":2,"kind":"def"},"covered_lines":5,"relevant_lines":8}
+{"record":"coverage","unit":"Shop.Comment","symbol":null,"covered_lines":3,"relevant_lines":3}
+{"record":"coverage","unit":"Shop.Inventory","symbol":null,"covered_lines":2,"relevant_lines":5}
+{"record":"coverage","unit":"Shop.Inventory","symbol":{"name":"restock","arity":2,"kind":"def"},"covered_lines":2,"relevant_lines":3}
+{"record":"issue","check":"Credo.Check.Refactor.CyclomaticComplexity","severity":"refactor","module":"Shop.Accounts","file":"lib/shop/accounts.ex","line":4,"message":"Function is too complex (complexity is 8, max is 7)."}
+{"record":"issue","check":"Credo.Check.Warning.IgnoredResult","severity":"warning","module":null,"file":"lib/shop/accounts.ex","line":12,"message":"Expression result is ignored."}

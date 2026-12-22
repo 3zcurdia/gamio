@@ -5,6 +5,72 @@ defmodule Gamio.Test.AnalysisData do
   """
 
   @doc """
+  Returns the sample snapshot with imported coverage, issues and Ecto data.
+  """
+  @spec sample_with_imports() :: map()
+  def sample_with_imports do
+    base = sample()
+
+    Map.merge(base, %{
+      "phases" => [
+        %{"language" => "elixir", "name" => "coverage", "status" => "ok"},
+        %{"language" => "elixir", "name" => "ecto", "status" => "ok"},
+        %{"language" => "elixir", "name" => "source", "status" => "ok"}
+      ],
+      "coverage" => [
+        %{
+          "language" => "elixir",
+          "unit" => "Shop.Accounts",
+          "symbol" => nil,
+          "covered_lines" => 3,
+          "relevant_lines" => 10
+        },
+        %{
+          "language" => "elixir",
+          "unit" => "Shop.Accounts",
+          "symbol" => %{"name" => "create_user", "arity" => 1, "kind" => "def"},
+          "covered_lines" => 2,
+          "relevant_lines" => 8
+        },
+        %{
+          "language" => "elixir",
+          "unit" => "Shop.Billing",
+          "symbol" => %{"name" => "charge", "arity" => 2, "kind" => "def"},
+          "covered_lines" => 5,
+          "relevant_lines" => 8
+        }
+      ],
+      "issues" => [],
+      "unresolved" => [],
+      "edge_kinds" =>
+        base["edge_kinds"] ++
+          [
+            %{
+              "language" => "elixir",
+              "name" => "ecto_assoc",
+              "compile_time" => false,
+              "meaning" => "an Ecto association between two schema modules",
+              "dependency" => false
+            }
+          ],
+      "edges" =>
+        base["edges"] ++
+          [
+            %{
+              "language" => "elixir",
+              "kind" => "ecto_assoc",
+              "from_unit" => "Shop.Accounts",
+              "from_symbol" => nil,
+              "to_unit" => "Shop.Billing",
+              "to_symbol" => nil,
+              "file" => "lib/shop/accounts.ex",
+              "line" => 8
+            }
+          ]
+    })
+  end
+
+  @doc """
   Returns the sample snapshot.
   """
   @spec sample() :: map()

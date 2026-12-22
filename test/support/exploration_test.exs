@@ -20,7 +20,9 @@ defmodule Gamio.Test.ExplorationTest do
              "unit" => 4,
              "symbol" => 6,
              "edge" => 5,
-             "unresolved" => 2
+             "unresolved" => 2,
+             "coverage" => 0,
+             "issue" => 0
            }
 
     minimal = Exploration.minimal_facts()

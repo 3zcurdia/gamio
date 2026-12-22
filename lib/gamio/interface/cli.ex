@@ -44,7 +44,9 @@ defmodule Gamio.Interface.CLI do
   working directory is added, and `Gamio.API.run/3` decides the answer:
   `{json, status}` is the success document with status 0, or one error
   document with status 1. Any element equal to "--help" turns the whole
-  line into the help command.
+  line into the help command. A text result (`%{text: ...}`, produced
+  only by an explicit text `--format`) is returned verbatim without
+  JSON encoding.
   """
   @spec run([String.t()]) :: {String.t(), 0 | 1}
   def run(argv) do
@@ -59,6 +61,9 @@ defmodule Gamio.Interface.CLI do
         opts = Map.put(opts, "cwd", File.cwd!())
 
         case API.run(command, args, opts) do
+          {:ok, %{text: text, warnings: _warnings}} ->
+            {text, 0}
+
           {:ok, %{data: data, warnings: warnings}} ->
             {encode(data, warnings), 0}
 

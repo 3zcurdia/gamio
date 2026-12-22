@@ -226,7 +226,7 @@ defmodule Gamio.Store.SQLite.Reader do
          {:ok, edge_kinds} <-
            read_rows(
              conn,
-             "SELECT language, name, compile_time, meaning FROM edge_kinds WHERE run_id = ? ORDER BY language, name",
+             "SELECT language, name, compile_time, meaning, dependency FROM edge_kinds WHERE run_id = ? ORDER BY language, name",
              [run_id]
            ),
          {:ok, groups} <-
@@ -240,6 +240,30 @@ defmodule Gamio.Store.SQLite.Reader do
              conn,
              "SELECT language, from_group, to_group, kind FROM group_edges WHERE run_id = ? ORDER BY language, from_group, to_group, kind",
              [run_id]
+           ),
+         {:ok, phases} <-
+           read_rows(
+             conn,
+             "SELECT language, name, status FROM phase_results WHERE run_id = ? ORDER BY language, name",
+             [run_id]
+           ),
+         {:ok, coverage} <-
+           read_rows(
+             conn,
+             "SELECT language, unit_name, symbol_name, symbol_arity, symbol_kind, covered_lines, relevant_lines FROM coverage WHERE run_id = ? ORDER BY language, unit_name, symbol_name, symbol_arity, symbol_kind",
+             [run_id]
+           ),
+         {:ok, issues} <-
+           read_rows(
+             conn,
+             "SELECT language, check_name, severity, module, file, line, message FROM issues WHERE run_id = ? ORDER BY language, file, line, check_name, severity, module, message",
+             [run_id]
+           ),
+         {:ok, unresolved} <-
+           read_rows(
+             conn,
+             "SELECT language, phase, file, line, ref, reason FROM unresolved WHERE run_id = ? ORDER BY language, phase, ref, file, line",
+             [run_id]
            ) do
       {:ok,
        %{
@@ -247,9 +271,13 @@ defmodule Gamio.Store.SQLite.Reader do
          "units" => Enum.map(units, &analysis_unit/1),
          "symbols" => Enum.map(symbols, &analysis_symbol/1),
          "edges" => Enum.map(edges, &analysis_edge/1),
-         "edge_kinds" => Enum.map(edge_kinds, &edge_kind/1),
+         "edge_kinds" => Enum.map(edge_kinds, &analysis_edge_kind/1),
          "groups" => Enum.map(groups, &analysis_group/1),
-         "group_edges" => Enum.map(group_edges, &analysis_group_edge/1)
+         "group_edges" => Enum.map(group_edges, &analysis_group_edge/1),
+         "phases" => Enum.map(phases, &analysis_phase/1),
+         "coverage" => Enum.map(coverage, &analysis_coverage/1),
+         "issues" => Enum.map(issues, &analysis_issue/1),
+         "unresolved" => Enum.map(unresolved, &analysis_unresolved/1)
        }}
     end
   end
@@ -349,6 +377,67 @@ defmodule Gamio.Store.SQLite.Reader do
     }
   end
 
+  defp analysis_edge_kind([language, name, compile_time, meaning, dependency]) do
+    %{
+      "language" => language,
+      "name" => name,
+      "compile_time" => compile_time == 1,
+      "meaning" => meaning,
+      "dependency" => dependency == 1
+    }
+  end
+
+  defp analysis_phase([language, name, status]) do
+    %{"language" => language, "name" => name, "status" => status}
+  end
+
+  defp analysis_coverage([
+         language,
+         unit_name,
+         symbol_name,
+         symbol_arity,
+         symbol_kind,
+         covered_lines,
+         relevant_lines
+       ]) do
+    %{
+      "language" => language,
+      "unit" => unit_name,
+      "symbol" => coverage_symbol_part(symbol_name, symbol_arity, symbol_kind),
+      "covered_lines" => covered_lines,
+      "relevant_lines" => relevant_lines
+    }
+  end
+
+  defp coverage_symbol_part("", _arity, _kind), do: nil
+
+  defp coverage_symbol_part(name, arity, kind) do
+    %{"name" => name, "arity" => arity, "kind" => kind}
+  end
+
+  defp analysis_issue([language, check_name, severity, module, file, line, message]) do
+    %{
+      "language" => language,
+      "check" => check_name,
+      "severity" => severity,
+      "module" => if(module == "", do: nil, else: module),
+      "file" => file,
+      "line" => line,
+      "message" => message
+    }
+  end
+
+  defp analysis_unresolved([language, phase, file, line, ref, reason]) do
+    %{
+      "language" => language,
+      "phase" => phase,
+      "file" => file,
+      "line" => line,
+      "ref" => ref,
+      "reason" => reason
+    }
+  end
+
   defp read_rows(conn, sql, params) do
     case query(conn, sql, params) do
       {:ok, rows} -> {:ok, rows}
@@ -375,7 +464,7 @@ defmodule Gamio.Store.SQLite.Reader do
   defp reason_text(reason) when is_binary(reason), do: String.replace_invalid(reason)
   defp reason_text(reason), do: inspect(reason)
 
-  @scoped_tables ~w(run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved)
+  @scoped_tables ~w(run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved coverage issues)
 
   @doc """
   Runs one read-only statement against one run and returns one page of rows
@@ -502,17 +591,80 @@ defmodule Gamio.Store.SQLite.Reader do
          {:ok, symbols} <- unit_symbols(conn, run_id, lang, name),
          {:ok, rows} <- edge_rows(conn, edges_sql, [run_id, lang]),
          {:ok, unresolved} <- unit_unresolved(conn, run_id, lang, name),
-         {:ok, units} <- unit_summaries(conn, run_id) do
+         {:ok, units} <- unit_summaries(conn, run_id),
+         {:ok, coverage} <- unit_coverage(conn, run_id, lang, name),
+         {:ok, issues} <- unit_issues(conn, run_id, name, unit["file"]) do
       keys = [{lang, name}] |> reach(rows, "both", depth) |> MapSet.delete({lang, name})
 
       {:ok,
        Map.merge(edge_lists(rows, name), %{
          "unit" => unit,
+         "coverage" => coverage,
+         "issues" => issues,
          "symbols" => symbols,
          "unresolved" => unresolved,
          "neighbors" => keep_units(units, keys)
        })}
     end
+  end
+
+  defp unit_coverage(conn, run_id, language, name) do
+    sql =
+      "SELECT symbol_name, symbol_arity, symbol_kind, covered_lines, relevant_lines FROM coverage WHERE run_id = ? AND language = ? AND unit_name = ? ORDER BY symbol_name, symbol_arity, symbol_kind"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, language, name]) do
+      {:ok, coverage_map(rows)}
+    end
+  end
+
+  defp coverage_map([]), do: nil
+
+  defp coverage_map(rows) do
+    {module_rows, symbol_rows} =
+      Enum.split_with(rows, fn [symbol | _rest] -> symbol == "" end)
+
+    {covered, relevant} =
+      case module_rows do
+        [[_symbol, _arity, _kind, covered, relevant]] -> {covered, relevant}
+        [] -> {0, 0}
+      end
+
+    %{
+      "covered_lines" => covered,
+      "relevant_lines" => relevant,
+      "symbols" => Enum.map(symbol_rows, &coverage_symbol/1)
+    }
+  end
+
+  defp coverage_symbol([name, arity, kind, covered, relevant]) do
+    %{
+      "name" => name,
+      "arity" => arity,
+      "kind" => kind,
+      "covered_lines" => covered,
+      "relevant_lines" => relevant
+    }
+  end
+
+  defp unit_issues(conn, run_id, name, file) do
+    sql =
+      "SELECT language, check_name, severity, module, file, line, message FROM issues WHERE run_id = ? AND (module = ? OR file = ?) ORDER BY file, line, check_name, severity, module, message"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id, name, file || ""]) do
+      {:ok, Enum.map(rows, &issue_map/1)}
+    end
+  end
+
+  defp issue_map([language, check, severity, module, file, line, message]) do
+    %{
+      "language" => language,
+      "check" => check,
+      "severity" => severity,
+      "module" => if(module == "", do: nil, else: module),
+      "file" => file,
+      "line" => line,
+      "message" => message
+    }
   end
 
   defp edge_lists(rows, name) do

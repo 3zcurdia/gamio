@@ -2,7 +2,7 @@
 [
   inputs: [
     "{mix,.formatter}.exs",
-    "{config,lib,test}/**/*.{ex,exs}",
+    "{config,credo,lib,test}/**/*.{ex,exs}",
     "priv/extractors/**/*.{ex,exs}"
   ]
 ]

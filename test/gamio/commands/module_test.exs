@@ -52,6 +52,8 @@ defmodule Gamio.Commands.ModuleTest do
     assert unresolved["line"] == 18
 
     assert Enum.map(data["neighbors"], & &1["name"]) == ["Shop.Billing", "Shop.Inventory"]
+    assert data["coverage"] == nil
+    assert data["issues"] == []
   end
 
   test "reconstructs nested attributes from JSON rows" do
@@ -150,6 +152,18 @@ defmodule Gamio.Commands.ModuleTest do
     {json, status} = CLI.run(["module", "Shop.Accounts", "--db", db, "--run", "1"])
     assert status == 0
     assert Jason.decode!(json) == Exploration.golden("module")
+  end
+
+  test "module includes coverage and issues from imported data" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    db = Path.join(dir, "facts.db")
+    :ok = Exploration.seed_imports(db)
+
+    assert {:ok, %{data: data}} = call(db, dir, ["Shop.Accounts"], %{"run" => "1"})
+    assert data["coverage"]["covered_lines"] == 3
+    assert length(data["coverage"]["symbols"]) == 2
+    assert length(data["issues"]) == 2
   end
 
   test "module leaves the store unchanged" do

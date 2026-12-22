@@ -2,7 +2,7 @@ defmodule Gamio.Store.SQLite.WriterTest do
   use ExUnit.Case
 
   alias Gamio.Store.SQLite.Writer
-  alias Gamio.Test.Sandbox
+  alias Gamio.Test.{Exploration, Sandbox}
 
   @fact_tables ~w(run_sources phase_results phase_counts source_toolchains edge_kinds groups group_edges units unit_attributes symbols edges unresolved)
 
@@ -143,6 +143,8 @@ defmodule Gamio.Store.SQLite.WriterTest do
       symbols: [],
       edges: [],
       unresolved: [],
+      coverage: [],
+      issues: [],
       counts: %{},
       warnings: []
     }
@@ -186,5 +188,74 @@ defmodule Gamio.Store.SQLite.WriterTest do
              ["two", 0, "string", "a"],
              ["two", 1, "string", "b"]
            ]
+  end
+
+  test "write_run stores coverage rows with sentinels for module rows" do
+    db_path = fresh_db()
+    assert write(db_path, [Exploration.imports_facts()]) == {:ok, %{run_id: 1}}
+
+    rows =
+      rows(
+        db_path,
+        "SELECT unit_name, symbol_name, symbol_arity, symbol_kind, covered_lines, relevant_lines FROM coverage ORDER BY unit_name, symbol_name, symbol_arity, symbol_kind",
+        []
+      )
+
+    assert length(rows) == 7
+    assert ["Shop.Accounts", "", -1, "", 3, 10] in rows
+    assert ["Shop.Accounts", "create_user", 1, "def", 2, 8] in rows
+  end
+
+  test "write_run stores issues with null modules as empty strings" do
+    db_path = fresh_db()
+    assert write(db_path, [Exploration.imports_facts()]) == {:ok, %{run_id: 1}}
+
+    rows =
+      rows(
+        db_path,
+        "SELECT check_name, severity, module, file, line, message FROM issues ORDER BY file, line, check_name",
+        []
+      )
+
+    assert length(rows) == 3
+
+    assert Enum.find(rows, fn [check | _rest] -> check == "Credo.Check.Warning.IgnoredResult" end) ==
+             [
+               "Credo.Check.Warning.IgnoredResult",
+               "warning",
+               "",
+               "lib/shop/accounts.ex",
+               12,
+               "Expression result is ignored."
+             ]
+
+    assert Enum.find(rows, fn [check | _rest] -> check == "Credo.Check.Readability.ModuleDoc" end) ==
+             [
+               "Credo.Check.Readability.ModuleDoc",
+               "readability",
+               "Shop.Billing",
+               "lib/shop/billing.ex",
+               1,
+               "Modules should have a @moduledoc tag."
+             ]
+  end
+
+  test "write_run with coverage and issues leaves earlier runs unchanged" do
+    db_path = fresh_db()
+    assert Exploration.seed_imports(db_path) == :ok
+    assert Exploration.seed_imports_v2(db_path) == :ok
+
+    assert rows(db_path, "SELECT COUNT(*) FROM coverage WHERE run_id = 1", []) == [[7]]
+    assert rows(db_path, "SELECT COUNT(*) FROM issues WHERE run_id = 1", []) == [[3]]
+    assert rows(db_path, "SELECT COUNT(*) FROM coverage WHERE run_id = 2", []) == [[8]]
+    assert rows(db_path, "SELECT COUNT(*) FROM issues WHERE run_id = 2", []) == [[2]]
+  end
+
+  test "write_run stores the edge kind dependency flag" do
+    db_path = fresh_db()
+    assert write(db_path, [Exploration.imports_facts()]) == {:ok, %{run_id: 1}}
+
+    assert rows(db_path, "SELECT name, dependency FROM edge_kinds ORDER BY name", []) ==
+             [["ecto_assoc", 0], ["remote_call", 1]]
   end
 end

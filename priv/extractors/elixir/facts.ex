@@ -41,7 +41,9 @@ defmodule FactsExtractor.Facts do
         unique(Map.get(facts, "units", []), &name_key/1) ++
         unique(Map.get(facts, "symbols", []), &symbol_key/1) ++
         references(Map.get(facts, "edges", [])) ++
-        unique(Map.get(facts, "unresolved", []), &unresolved_key/1)
+        unique(Map.get(facts, "unresolved", []), &unresolved_key/1) ++
+        unique(Map.get(facts, "coverage", []), &coverage_key/1) ++
+        unique(Map.get(facts, "issues", []), &issue_key/1)
 
     File.write!(path, Enum.map_join(records, "\n", &JSON.encode!(clean(&1))) <> "\n")
   end
@@ -83,5 +85,17 @@ defmodule FactsExtractor.Facts do
 
   defp unresolved_key(record) do
     {record["phase"], record["file"] || "", record["line"] || 0, record["ref"]}
+  end
+
+  defp coverage_key(%{"symbol" => nil} = record), do: {record["unit"], "", -1, ""}
+
+  defp coverage_key(record) do
+    symbol = record["symbol"]
+    {record["unit"], symbol["name"], symbol["arity"] || -1, symbol["kind"]}
+  end
+
+  defp issue_key(record) do
+    {record["check"], record["severity"], record["module"] || "", record["file"], record["line"],
+     record["message"]}
   end
 end

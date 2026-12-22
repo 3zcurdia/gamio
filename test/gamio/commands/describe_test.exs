@@ -23,7 +23,11 @@ defmodule Gamio.Commands.DescribeTest do
     assert {:ok, %{data: data, warnings: []}} = call(db, dir, [], %{"run" => "1"})
 
     assert data["run_id"] == 1
-    assert length(data["tables"]) == 14
+    assert length(data["tables"]) == 16
+
+    coverage = Enum.find(data["tables"], &(&1["name"] == "coverage"))
+    covered = Enum.find(coverage["columns"], &(&1["name"] == "covered_lines"))
+    assert covered["unit"] == "lines"
 
     units = Enum.find(data["tables"], &(&1["name"] == "units"))
     loc = Enum.find(units["columns"], &(&1["name"] == "loc"))
@@ -54,8 +58,10 @@ defmodule Gamio.Commands.DescribeTest do
              "coupling.compile_time_chains",
              "coupling.cycles",
              "coupling.hubs",
+             "data.ecto_graph",
              "hygiene.dead_candidates",
              "hygiene.undocumented_public",
+             "risk.untested_complexity",
              "size.largest_modules"
            ]
 
@@ -72,7 +78,7 @@ defmodule Gamio.Commands.DescribeTest do
              call(db, dir, [], %{"run" => "1", "topic" => "tables"})
 
     assert Map.keys(tables) |> Enum.sort() == ["run_id", "tables"]
-    assert length(tables["tables"]) == 14
+    assert length(tables["tables"]) == 16
 
     assert {:ok, %{data: kinds}} =
              call(db, dir, [], %{"run" => "1", "topic" => "edge_kinds"})
@@ -84,13 +90,18 @@ defmodule Gamio.Commands.DescribeTest do
              call(db, dir, [], %{"run" => "1", "topic" => "analyses"})
 
     assert Map.keys(analyses) |> Enum.sort() == ["analyses", "run_id"]
-    assert length(analyses["analyses"]) == 9
+    assert length(analyses["analyses"]) == 11
 
     assert {:ok, %{data: table}} =
              call(db, dir, [], %{"run" => "1", "topic" => "table:units"})
 
     assert Map.keys(table) |> Enum.sort() == ["run_id", "table"]
     assert table["table"]["name"] == "units"
+
+    assert {:ok, %{data: issues_table}} =
+             call(db, dir, [], %{"run" => "1", "topic" => "table:issues"})
+
+    assert issues_table["table"]["name"] == "issues"
   end
 
   test "an unknown topic names the valid topics" do
@@ -98,7 +109,7 @@ defmodule Gamio.Commands.DescribeTest do
 
     assert call(db, dir, [], %{"run" => "1", "topic" => "nope"}) ==
              {:error,
-              ~s{Unknown topic "nope". Valid topics: tables, edge_kinds, analyses, or table:<one of edge_kinds, edges, group_edges, groups, meta, phase_counts, phase_results, run_sources, runs, source_toolchains, symbols, unit_attributes, units, unresolved>.}}
+              ~s{Unknown topic "nope". Valid topics: tables, edge_kinds, analyses, or table:<one of coverage, edge_kinds, edges, group_edges, groups, issues, meta, phase_counts, phase_results, run_sources, runs, source_toolchains, symbols, unit_attributes, units, unresolved>.}}
   end
 
   test "describe reads the newest run by default and --run selects an older run" do

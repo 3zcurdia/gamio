@@ -95,6 +95,25 @@ defmodule Gamio.Analysis.Params do
   end
 
   @doc """
+  Parses `edge_kinds` like `edge_kinds/3`, but when the key is absent it
+  selects only the kinds whose `"dependency"` is not `false`.
+  """
+  @spec dependency_kinds(map(), String.t(), [map()]) ::
+          {:ok, [String.t()]} | {:error, String.t()}
+  def dependency_kinds(params, analysis_id, edge_kind_records) do
+    if Map.has_key?(params, "edge_kinds") do
+      edge_kinds(params, analysis_id, Enum.map(edge_kind_records, & &1["name"]))
+    else
+      {:ok,
+       edge_kind_records
+       |> Enum.reject(&(&1["dependency"] == false))
+       |> Enum.map(& &1["name"])
+       |> Enum.uniq()
+       |> Enum.sort()}
+    end
+  end
+
+  @doc """
   Returns the `allowed` group layering: an empty object when absent,
   otherwise an object mapping group names to arrays of known group
   names.

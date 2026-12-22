@@ -27,4 +27,18 @@ defmodule Gamio.Test.AnalysisDataTest do
     assert Enum.any?(data["symbols"], &(&1["name"] == "create_user" and &1["complexity"] == 12))
     assert Enum.any?(data["edges"], &(&1["kind"] == "macro" and &1["to_unit"] == "Shop.Ledger"))
   end
+
+  test "sample_with_imports adds phases, coverage, issues and an ecto edge" do
+    data = AnalysisData.sample_with_imports()
+
+    phases = Map.new(data["phases"], &{&1["name"], &1["status"]})
+    assert phases["coverage"] == "ok"
+    assert phases["ecto"] == "ok"
+    assert phases["source"] == "ok"
+    assert length(data["coverage"]) == 3
+    assert data["issues"] == []
+    assert List.last(data["edge_kinds"])["name"] == "ecto_assoc"
+    assert length(data["edges"]) == 6
+    refute Map.has_key?(AnalysisData.sample(), "phases")
+  end
 end

@@ -66,7 +66,9 @@ defmodule Gamio.Query.Schema do
        {"name", "TEXT", nil, false, "Edge kind name."},
        {"compile_time", "INTEGER", nil, false,
         "1 when a change to the target forces the source to recompile; 0 otherwise."},
-       {"meaning", "TEXT", nil, false, "One sentence explaining the edge kind."}
+       {"meaning", "TEXT", nil, false, "One sentence explaining the edge kind."},
+       {"dependency", "INTEGER", nil, false,
+        "1 when the kind is a code dependency, 0 otherwise (for example an Ecto association); coupling analyses, report graphs and diff edge counts use only dependency kinds by default."}
      ]},
     {"groups", "Units of build and release recorded by the extractor.",
      [
@@ -158,6 +160,31 @@ defmodule Gamio.Query.Schema do
        {"line", "INTEGER", "line number", true, "Line of the reference; null when unknown."},
        {"ref", "TEXT", nil, false, "Text or name that could not be resolved."},
        {"reason", "TEXT", nil, false, "Why it could not be resolved."}
+     ]},
+    {"coverage",
+     "Executable line coverage per unit and per symbol; module rows use empty symbol fields.",
+     [
+       {"run_id", "INTEGER", nil, false, "The run the coverage row belongs to."},
+       {"language", "TEXT", nil, false, "Language of the unit."},
+       {"unit_name", "TEXT", nil, false, "Name of the unit the coverage belongs to."},
+       {"symbol_name", "TEXT", nil, false, "Symbol name; empty string for the module-level row."},
+       {"symbol_arity", "INTEGER", nil, false, "Symbol arity; -1 for the module-level row."},
+       {"symbol_kind", "TEXT", nil, false, "Symbol kind; empty string for the module-level row."},
+       {"covered_lines", "INTEGER", "lines", false,
+        "Number of executable lines with a non-zero call count."},
+       {"relevant_lines", "INTEGER", "lines", false,
+        "Number of executable lines recorded by the coverage data."}
+     ]},
+    {"issues", "Credo issues imported for a run.",
+     [
+       {"run_id", "INTEGER", nil, false, "The run the issue belongs to."},
+       {"language", "TEXT", nil, false, "Language of the file."},
+       {"check_name", "TEXT", nil, false, "Name of the Credo check."},
+       {"severity", "TEXT", nil, false, "Severity from the issue category."},
+       {"module", "TEXT", nil, false, "Module name; empty string when unknown."},
+       {"file", "TEXT", nil, false, "File where the issue was reported."},
+       {"line", "INTEGER", "line number", false, "Line where the issue was reported."},
+       {"message", "TEXT", nil, false, "Issue message."}
      ]}
   ]
 
@@ -239,7 +266,7 @@ defmodule Gamio.Query.Schema do
   end
 
   @doc """
-  Returns the sorted names of all fourteen store tables.
+  Returns the sorted names of all sixteen store tables.
   """
   @spec table_names() :: [String.t()]
   def table_names do

@@ -1,6 +1,8 @@
 defmodule Gamio.Commands.CollectTest do
   use ExUnit.Case
 
+  alias Gamio.Store.SQLite
+  alias Gamio.Store.SQLite.Reader
   alias Gamio.Test.{ElixirProject, Sandbox}
 
   defp with_path(bin_dir, fun) do
@@ -78,18 +80,23 @@ defmodule Gamio.Commands.CollectTest do
     assert data["run_id"] == 1
 
     assert data["counts"] == %{
-             "phase" => 4,
+             "phase" => 7,
              "edge_kind" => 7,
              "group" => 1,
              "group_edge" => 0,
              "unit" => 6,
              "symbol" => 9,
              "edge" => 0,
-             "unresolved" => 0
+             "unresolved" => 0,
+             "coverage" => 0,
+             "issue" => 0
            }
 
     [source] = data["sources"]
-    assert Enum.map(source["phases"], & &1["status"]) == ["ok", "ok", "ok", "ok"]
+
+    assert Enum.map(source["phases"], & &1["status"]) ==
+             ["ok", "skipped", "skipped", "skipped", "ok", "ok", "ok"]
+
     assert File.exists?(Path.join(root, ".gamio/facts.db"))
   end
 
@@ -260,7 +267,7 @@ defmodule Gamio.Commands.CollectTest do
 
     assert call(root, %{"nope" => "1"}) ==
              {:error,
-              ~s(Unknown option --nope for command "collect". Valid options: db, include-deps, language, phases, root.)}
+              ~s(Unknown option --nope for command "collect". Valid options: coverage, credo-json, db, include-deps, language, phases, root.)}
   end
 
   test "errors on an invalid --language" do
@@ -302,7 +309,10 @@ defmodule Gamio.Commands.CollectTest do
              "groups" => {"ok", "recorded to support the requested phases"},
              "source" => {"ok", nil},
              "xref" => {"skipped", "not requested"},
-             "beam" => {"skipped", "not requested"}
+             "beam" => {"skipped", "not requested"},
+             "coverage" => {"skipped", "not requested"},
+             "credo" => {"skipped", "not requested"},
+             "ecto" => {"skipped", "not requested"}
            }
 
     assert data["counts"]["group"] == 1
@@ -316,7 +326,8 @@ defmodule Gamio.Commands.CollectTest do
     for value <- ["bogus", "source,source", ""] do
       assert call(root, %{"phases" => value}) ==
                {:error,
-                ~s(Option --phases needs a comma-separated subset of source, beam, groups, xref, got "#{value}".)}
+                "Option --phases needs a comma-separated subset of " <>
+                  ~s(source, beam, groups, xref, coverage, credo, ecto, got "#{value}".)}
     end
 
     refute File.exists?(db_path(root))
@@ -340,7 +351,7 @@ defmodule Gamio.Commands.CollectTest do
 
     assert call(root, %{"phases" => "source"}) ==
              {:error,
-              "Options --phases and --include-deps apply only to elixir, but the detected languages are elixir, go."}
+              "Options --phases, --include-deps, --coverage and --credo-json apply only to elixir, but the detected languages are elixir, go."}
 
     refute File.exists?(db_path(root))
   end
@@ -391,14 +402,16 @@ defmodule Gamio.Commands.CollectTest do
     assert {:ok, %{data: data}} = call(root, %{"phases" => "xref"})
 
     assert data["counts"] == %{
-             "phase" => 4,
+             "phase" => 7,
              "edge_kind" => 7,
              "group" => 2,
              "group_edge" => 1,
              "unit" => 2,
              "symbol" => 2,
              "edge" => 2,
-             "unresolved" => 0
+             "unresolved" => 0,
+             "coverage" => 0,
+             "issue" => 0
            }
 
     [source] = data["sources"]
@@ -407,7 +420,185 @@ defmodule Gamio.Commands.CollectTest do
              "groups" => {"ok", "recorded to support the requested phases"},
              "source" => {"ok", "recorded to support the requested phases"},
              "xref" => {"ok", "recompiled the project"},
-             "beam" => {"skipped", "not requested"}
+             "beam" => {"skipped", "not requested"},
+             "coverage" => {"skipped", "not requested"},
+             "credo" => {"skipped", "not requested"},
+             "ecto" => {"skipped", "not requested"}
            }
+  end
+
+  @absent "No coverage data was collected; coverage is stored as absent for this run."
+
+  test "collect without --coverage warns and records the coverage phase skipped" do
+    root = generated(:single_project, false)
+
+    assert {:ok, %{data: data, warnings: [@absent]}} = call(root, %{"phases" => "source"})
+    [source] = data["sources"]
+    phases = Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}})
+
+    assert phases["coverage"] == {"skipped", "not requested"}
+    assert {data["counts"]["coverage"], data["counts"]["issue"]} == {0, 0}
+    assert {:ok, %{"coverage" => []}} = Reader.analysis_data(db_path(root), 1)
+  end
+
+  test "collect --coverage imports coverage and implies source and groups" do
+    root = generated(:single_project, false)
+    cov_dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(cov_dir) end)
+    cov = Path.join(cov_dir, "sample.coverdata")
+    :ok = ElixirProject.export_coverage(root, cov)
+
+    assert {:ok, %{data: data, warnings: []}} =
+             call(root, %{"phases" => "groups", "coverage" => cov})
+
+    [source] = data["sources"]
+    phases = Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}})
+
+    assert phases["coverage"] == {"ok", nil}
+    assert phases["source"] == {"ok", "recorded to support the requested phases"}
+    assert phases["groups"] == {"ok", nil}
+    assert data["counts"]["coverage"] > 0
+    assert {:ok, snapshot} = Reader.analysis_data(db_path(root), 1)
+    assert length(snapshot["coverage"]) == data["counts"]["coverage"]
+  end
+
+  test "collect --credo-json imports issues without running Credo" do
+    root = generated(:single_project, false)
+    json = Path.expand("test/fixtures/credo_sample.json")
+
+    assert {:ok, %{data: data, warnings: [@absent]}} =
+             call(root, %{"phases" => "groups", "credo-json" => json})
+
+    [source] = data["sources"]
+    phases = Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}})
+
+    assert phases["credo"] == {"ok", nil}
+    assert data["counts"]["issue"] == 2
+    assert {:ok, snapshot} = Reader.analysis_data(db_path(root), 1)
+    assert length(snapshot["issues"]) == 2
+  end
+
+  test "collect --phases ecto records associations and implies source and groups" do
+    root = generated(:ecto_project, false)
+
+    assert {:ok, %{data: data}} = call(root, %{"phases" => "ecto"})
+    assert {data["counts"]["edge_kind"], data["counts"]["edge"]} == {1, 5}
+    assert data["counts"]["unresolved"] == 0
+
+    [source] = data["sources"]
+
+    assert Map.new(source["phases"], &{&1["name"], {&1["status"], &1["message"]}}) == %{
+             "groups" => {"ok", "recorded to support the requested phases"},
+             "source" => {"ok", "recorded to support the requested phases"},
+             "xref" => {"skipped", "not requested"},
+             "beam" => {"skipped", "not requested"},
+             "coverage" => {"skipped", "not requested"},
+             "credo" => {"skipped", "not requested"},
+             "ecto" => {"ok", nil}
+           }
+  end
+
+  test "coverage and credo phases require their path options" do
+    root = generated(:single_project, false)
+
+    cases = [
+      {%{"phases" => "coverage"},
+       ~s(Option --phases includes "coverage" but --coverage is missing.)},
+      {%{"phases" => "credo"}, ~s(Option --phases includes "credo" but --credo-json is missing.)},
+      {%{"coverage" => ""}, "Option --coverage needs a file path."},
+      {%{"credo-json" => ""}, "Option --credo-json needs a file path."}
+    ]
+
+    for {opts, message} <- cases do
+      assert call(root, opts) == {:error, message}
+    end
+
+    refute File.exists?(db_path(root))
+  end
+
+  test "importer paths on a mixed-language project fail before running" do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    File.write!(Path.join(root, "go.mod"), "module sample\n")
+    track(root)
+
+    message =
+      "Options --phases, --include-deps, --coverage and --credo-json apply only to elixir, " <>
+        "but the detected languages are elixir, go."
+
+    assert call(root, %{"coverage" => "x.coverdata"}) == {:error, message}
+    assert call(root, %{"credo-json" => "x.json"}) == {:error, message}
+    refute File.exists?(db_path(root))
+  end
+
+  test "a missing importer file fails the collect naming the phase and stores nothing" do
+    root = generated(:single_project, false)
+
+    missing = Path.join(root, "none.coverdata")
+
+    assert {:error, coverage_message} =
+             call(root, %{"phases" => "groups", "coverage" => missing})
+
+    assert String.starts_with?(
+             coverage_message,
+             ~s(Cannot collect: phase "coverage" failed: Cannot read coverage file )
+           )
+
+    bad_dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bad_dir) end)
+    bad = Path.join(bad_dir, "bad.json")
+    File.write!(bad, "{bad")
+    assert {:error, credo_message} = call(root, %{"phases" => "groups", "credo-json" => bad})
+
+    assert String.starts_with?(
+             credo_message,
+             ~s(Cannot collect: phase "credo" failed: Invalid Credo JSON: )
+           )
+
+    refute File.exists?(db_path(root))
+  end
+
+  test "collect upgrades a version 1 store keeping its runs" do
+    root = generated(:single_project, false)
+    db = db_path(root)
+    File.mkdir_p!(Path.dirname(db))
+
+    {:ok, conn} = SQLite.open_write(db)
+
+    for sql <- [
+          "DROP TABLE coverage",
+          "DROP TABLE issues",
+          "ALTER TABLE edge_kinds DROP COLUMN dependency",
+          "UPDATE meta SET value = '1' WHERE key = 'schema_version'",
+          "INSERT INTO runs (id, root, git_sha, started_at, finished_at) VALUES (1, '/old', 'oldsha', '2026-12-20T10:00:00Z', '2026-12-20T10:00:01Z')"
+        ] do
+      :ok = Exqlite.Sqlite3.execute(conn, sql)
+    end
+
+    :ok = Exqlite.Sqlite3.close(conn)
+
+    assert {:ok, %{data: %{"run_id" => 2}}} = call(root)
+
+    {:ok, read_conn} = Exqlite.Sqlite3.open(db, mode: :readonly)
+
+    query_one = fn sql ->
+      {:ok, stmt} = Exqlite.Sqlite3.prepare(read_conn, sql)
+      {:ok, rows} = Exqlite.Sqlite3.fetch_all(read_conn, stmt)
+      Exqlite.Sqlite3.release(read_conn, stmt)
+      rows
+    end
+
+    assert query_one.("SELECT value FROM meta WHERE key = 'schema_version'") == [["2"]]
+
+    tables =
+      query_one.("SELECT name FROM sqlite_master WHERE type = 'table'")
+      |> Enum.map(fn [name] -> name end)
+
+    assert "coverage" in tables
+    assert "issues" in tables
+    assert query_one.("SELECT root, git_sha FROM runs WHERE id = 1") == [["/old", "oldsha"]]
+
+    Exqlite.Sqlite3.close(read_conn)
   end
 end

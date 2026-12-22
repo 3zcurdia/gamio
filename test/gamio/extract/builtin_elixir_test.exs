@@ -22,6 +22,10 @@ defmodule Gamio.Extract.BuiltinElixirTest do
     end)
   end
 
+  defp core_phase_view(records) do
+    Map.drop(phase_view(records), ["coverage", "credo", "ecto"])
+  end
+
   defp project(generator, compile?) do
     root = Sandbox.tmp_dir()
     on_exit(fn -> File.rm_rf!(root) end)
@@ -95,7 +99,7 @@ defmodule Gamio.Extract.BuiltinElixirTest do
     assert header["extractor_version"] == "0.1.0"
     assert header["root"] == root
     assert header["toolchain"] == %{"elixir" => System.version(), "otp" => otp}
-    assert phase_view(records) == expected_default_phases()
+    assert core_phase_view(records) == expected_default_phases()
     assert Path.wildcard(Path.join(System.tmp_dir!(), "gamio-extract-elixir-*")) == []
   end
 
@@ -135,7 +139,7 @@ defmodule Gamio.Extract.BuiltinElixirTest do
 
     assert records_named(records, "group_edge") == []
 
-    assert phase_view(records) == %{
+    assert core_phase_view(records) == %{
              "groups" => %{"status" => "ok", "message" => nil, "counts" => %{"group" => 1}},
              "source" => %{"status" => "skipped", "message" => "not requested", "counts" => %{}},
              "xref" => %{"status" => "skipped", "message" => "not requested", "counts" => %{}},
@@ -510,7 +514,7 @@ defmodule Gamio.Extract.BuiltinElixirTest do
     records = extract(root, "out.jsonl", phases: ["xref"])
     support = "recorded to support the requested phases"
 
-    assert phase_view(records) == %{
+    assert core_phase_view(records) == %{
              "groups" => %{"status" => "ok", "message" => support, "counts" => %{"group" => 1}},
              "source" => %{
                "status" => "ok",
@@ -597,5 +601,301 @@ defmodule Gamio.Extract.BuiltinElixirTest do
     assert view["source"]["status"] == "ok"
     assert records_named(records, "edge_kind") == []
     assert records_named(records, "edge") == []
+  end
+
+  test "a run records the coverage, credo and ecto phases skipped when not requested" do
+    root = project(:single_project, false)
+    records = extract(root, "out.jsonl", phases: ["source"])
+    skipped = %{"status" => "skipped", "message" => "not requested", "counts" => %{}}
+
+    assert Map.take(phase_view(records), ["coverage", "credo", "ecto"]) == %{
+             "coverage" => skipped,
+             "credo" => skipped,
+             "ecto" => skipped
+           }
+
+    assert records_named(records, "coverage") == []
+    assert records_named(records, "issue") == []
+  end
+
+  test "coverage phase records module and symbol coverage from a cover data file" do
+    root = project(:single_project, false)
+    cov_dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(cov_dir) end)
+    cov = Path.join(cov_dir, "sample.coverdata")
+    :ok = ElixirProject.export_coverage(root, cov)
+
+    records = extract(root, "out.jsonl", phases: ["coverage"], coverage: cov)
+    second = extract(root, "out2.jsonl", phases: ["coverage"], coverage: cov)
+    coverage = records_named(records, "coverage")
+    view = phase_view(records)
+    support = "recorded to support the requested phases"
+
+    assert coverage != []
+    assert records_named(second, "coverage") == coverage
+
+    assert view["coverage"] == %{
+             "status" => "ok",
+             "message" => nil,
+             "counts" => %{"coverage" => length(coverage)}
+           }
+
+    assert {view["groups"]["status"], view["groups"]["message"]} == {"ok", support}
+    assert {view["source"]["status"], view["source"]["message"]} == {"ok", support}
+
+    for name <- ["beam", "xref", "credo", "ecto"] do
+      assert {view[name]["status"], view[name]["message"]} == {"skipped", "not requested"}
+    end
+
+    module = Enum.find(coverage, &(&1["unit"] == "SampleApp.Accounts" and &1["symbol"] == nil))
+    assert module["relevant_lines"] > 0
+    assert module["covered_lines"] in 0..module["relevant_lines"]
+
+    create_user = %{"name" => "create_user", "arity" => 1, "kind" => "def"}
+    symbol = Enum.find(coverage, &(&1["symbol"] == create_user))
+    assert symbol["relevant_lines"] > 0
+    assert symbol["covered_lines"] in 1..symbol["relevant_lines"]
+  end
+
+  test "coverage phase fails with a plain message on a missing or invalid file" do
+    root = project(:single_project, false)
+    missing = Path.join(root, "missing.coverdata")
+    records = extract(root, "out.jsonl", phases: ["coverage"], coverage: missing)
+    view = phase_view(records)
+
+    assert view["coverage"]["status"] == "failed"
+    assert String.starts_with?(view["coverage"]["message"], "Cannot read coverage file ")
+    assert records_named(records, "coverage") == []
+
+    invalid = Path.join(root, "invalid.coverdata")
+    File.write!(invalid, "not cover data")
+    records = extract(root, "out2.jsonl", phases: ["coverage"], coverage: invalid)
+    view = phase_view(records)
+
+    assert view["coverage"] == %{
+             "status" => "failed",
+             "message" => "Cannot read coverage file #{invalid}: it is not Erlang cover data.",
+             "counts" => %{}
+           }
+
+    assert records_named(records, "coverage") == []
+  end
+
+  test "coverage phase without a coverage path fails naming the option" do
+    root = project(:single_project, false)
+    records = extract(root, "out.jsonl", phases: ["coverage"])
+
+    assert phase_view(records)["coverage"] == %{
+             "status" => "failed",
+             "message" => "missing --coverage path",
+             "counts" => %{}
+           }
+  end
+
+  test "credo phase stores issues with check, severity, module, file, line and message" do
+    root = project(:single_project, false)
+    json = Path.expand("test/fixtures/credo_sample.json")
+    records = extract(root, "out.jsonl", phases: ["credo"], credo_json: json)
+    view = phase_view(records)
+
+    assert records_named(records, "issue") == [
+             %{
+               "record" => "issue",
+               "check" => "Credo.Check.Readability.ModuleDoc",
+               "severity" => "readability",
+               "module" => "SampleApp.Accounts",
+               "file" => "lib/sample_app/accounts.ex",
+               "line" => 1,
+               "message" => "Modules should have a @moduledoc tag."
+             },
+             %{
+               "record" => "issue",
+               "check" => "Credo.Check.Refactor.CyclomaticComplexity",
+               "severity" => "refactor",
+               "module" => "SampleApp.Accounts",
+               "file" => "lib/sample_app/accounts.ex",
+               "line" => 6,
+               "message" => "Function is too complex (complexity is 12, max is 7)."
+             }
+           ]
+
+    assert view["credo"] == %{"status" => "ok", "message" => nil, "counts" => %{"issue" => 2}}
+
+    assert {view["groups"]["status"], view["groups"]["message"]} ==
+             {"ok", "recorded to support the requested phases"}
+
+    for name <- ["source", "xref", "beam", "coverage", "ecto"] do
+      assert {view[name]["status"], view[name]["message"]} == {"skipped", "not requested"}
+    end
+  end
+
+  test "credo phase fails with plain messages on a missing path or invalid JSON" do
+    root = project(:single_project, false)
+
+    credo_view = fn name, opts ->
+      phase_view(extract(root, name, [phases: ["credo"]] ++ opts))["credo"]
+    end
+
+    assert credo_view.("none.jsonl", [])["message"] == "missing --credo-json path"
+
+    missing = credo_view.("missing.jsonl", credo_json: Path.join(root, "missing.json"))
+    assert missing["status"] == "failed"
+    assert String.starts_with?(missing["message"], "Cannot read Credo JSON file ")
+
+    cases = [
+      {"{bad", "Invalid Credo JSON: "},
+      {~s({"nope":[]}), ~s(Invalid Credo JSON: expected an object with an "issues" array.)},
+      {~s({"issues":[{"check":1}]}),
+       ~s(Invalid Credo JSON: issue 0 field "check" must be a string.)}
+    ]
+
+    for {{content, prefix}, index} <- Enum.with_index(cases) do
+      path = Path.join(root, "credo_#{index}.json")
+      File.write!(path, content)
+      view = credo_view.("credo_#{index}.jsonl", credo_json: path)
+      assert view["status"] == "failed"
+      assert String.starts_with?(view["message"], prefix)
+    end
+  end
+
+  test "ecto phase records associations as ecto_assoc edges and resolves through chains" do
+    root = project(:ecto_project, false)
+    records = extract(root, "out.jsonl", phases: ["ecto"])
+    view = phase_view(records)
+    support = "recorded to support the requested phases"
+
+    assert view["ecto"] == %{
+             "status" => "ok",
+             "message" => nil,
+             "counts" => %{"edge" => 5, "edge_kind" => 1}
+           }
+
+    assert {view["groups"]["status"], view["groups"]["message"]} == {"ok", support}
+    assert {view["source"]["status"], view["source"]["message"]} == {"ok", support}
+
+    assert records_named(records, "edge_kind") == [
+             %{
+               "record" => "edge_kind",
+               "name" => "ecto_assoc",
+               "compile_time" => false,
+               "meaning" => "an Ecto association between two schema modules",
+               "dependency" => false
+             }
+           ]
+
+    assert Enum.map(
+             records_named(records, "edge"),
+             &Map.take(&1, ["from_unit", "to_unit", "file", "line"])
+           ) == [
+             %{
+               "from_unit" => "SampleApp.Blog.Author",
+               "to_unit" => "SampleApp.Blog.Comment",
+               "file" => "lib/sample_app/blog/author.ex",
+               "line" => 10
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Author",
+               "to_unit" => "SampleApp.Blog.Post",
+               "file" => "lib/sample_app/blog/author.ex",
+               "line" => 9
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Comment",
+               "to_unit" => "SampleApp.Blog.Post",
+               "file" => "lib/sample_app/blog/comment.ex",
+               "line" => 6
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Post",
+               "to_unit" => "SampleApp.Blog.Author",
+               "file" => "lib/sample_app/blog/post.ex",
+               "line" => 8
+             },
+             %{
+               "from_unit" => "SampleApp.Blog.Post",
+               "to_unit" => "SampleApp.Blog.Comment",
+               "file" => "lib/sample_app/blog/post.ex",
+               "line" => 9
+             }
+           ]
+
+    for edge <- records_named(records, "edge") do
+      assert {edge["kind"], edge["from_symbol"], edge["to_symbol"]} == {"ecto_assoc", nil, nil}
+    end
+
+    assert records_named(records, "unresolved") == []
+  end
+
+  test "an unresolvable association is an unresolved reference" do
+    root = project(:ecto_project, false)
+
+    write_extra(root, "lib/sample_app/blog/broken.ex", """
+    defmodule SampleApp.Blog.Broken do
+      @moduledoc "Broken associations."
+      use Ecto.Schema
+
+      schema "broken" do
+        has_many :things, Missing
+        has_many :ghosts, through: [:nope, :x]
+      end
+    end
+    """)
+
+    records = extract(root, "out.jsonl", phases: ["ecto"])
+    file = "lib/sample_app/blog/broken.ex"
+
+    assert records_named(records, "unresolved") == [
+             %{
+               "record" => "unresolved",
+               "phase" => "ecto",
+               "file" => file,
+               "line" => 6,
+               "ref" => "Missing",
+               "reason" => "association target module not found in the recorded units"
+             },
+             %{
+               "record" => "unresolved",
+               "phase" => "ecto",
+               "file" => file,
+               "line" => 7,
+               "ref" => "SampleApp.Blog.Broken.nope",
+               "reason" => "through association not found"
+             }
+           ]
+
+    refute Enum.any?(
+             records_named(records, "edge"),
+             &(&1["from_unit"] == "SampleApp.Blog.Broken")
+           )
+  end
+
+  test "a module with a schema block but a wrapper use is a schema" do
+    root = project(:ecto_project, false)
+
+    write_extra(root, "lib/sample_app/blog/tag.ex", """
+    defmodule SampleApp.Blog.Tag do
+      @moduledoc "Tag through a wrapper macro."
+      use SampleApp.Schema
+
+      schema "tags" do
+        belongs_to :post, SampleApp.Blog.Post
+      end
+    end
+    """)
+
+    records = extract(root, "out.jsonl", phases: ["ecto"])
+
+    assert phase_view(records)["ecto"]["counts"] == %{"edge" => 6, "edge_kind" => 1}
+
+    assert %{
+             "record" => "edge",
+             "kind" => "ecto_assoc",
+             "from_unit" => "SampleApp.Blog.Tag",
+             "from_symbol" => nil,
+             "to_unit" => "SampleApp.Blog.Post",
+             "to_symbol" => nil,
+             "file" => "lib/sample_app/blog/tag.ex",
+             "line" => 6
+           } in records_named(records, "edge")
   end
 end

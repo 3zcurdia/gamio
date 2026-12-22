@@ -228,6 +228,56 @@ defmodule Gamio.Test.ElixirProject do
     write_files(root, Map.merge(@single_files, base_files(@single_mix)))
   end
 
+  @ecto_files %{
+    "lib/sample_app/blog/author.ex" => ~S"""
+    defmodule SampleApp.Blog.Author do
+      @moduledoc "Sample author."
+      use Ecto.Schema
+
+      alias SampleApp.Blog.Post
+      alias SampleApp.Blog.Comment
+
+      schema "authors" do
+        has_many :posts, Post
+        has_many :comments, through: [:posts, :comments]
+      end
+    end
+    """,
+    "lib/sample_app/blog/post.ex" => ~S"""
+    defmodule SampleApp.Blog.Post do
+      @moduledoc "Sample post."
+      use Ecto.Schema
+
+      alias SampleApp.Blog.Comment
+
+      schema "posts" do
+        belongs_to :author, SampleApp.Blog.Author
+        has_many :comments, Comment
+      end
+    end
+    """,
+    "lib/sample_app/blog/comment.ex" => ~S"""
+    defmodule SampleApp.Blog.Comment do
+      @moduledoc "Sample comment."
+      use Ecto.Schema
+
+      schema "comments" do
+        belongs_to :post, SampleApp.Blog.Post
+      end
+    end
+    """
+  }
+
+  @doc """
+  Writes the single-app project plus three Ecto schema files. Ecto is not a
+  dependency: the files are read as source and never compiled.
+  """
+  @spec ecto_project(String.t()) :: :ok
+  def ecto_project(root) do
+    files = Map.merge(@single_files, base_files(@single_mix))
+    write_files(root, Map.merge(files, @ecto_files))
+  end
+
   @doc "Writes the two-child umbrella project into `root`."
   @spec umbrella_project(String.t()) :: :ok
   def umbrella_project(root) do
@@ -255,6 +305,35 @@ defmodule Gamio.Test.ElixirProject do
     case System.cmd("mix", ["compile"], cd: root, stderr_to_stdout: true) do
       {_output, 0} -> :ok
       {output, _status} -> raise RuntimeError, output
+    end
+  end
+
+  @export_script ~S"""
+  Mix.ensure_application!(:tools)
+  {:ok, _pid} = :cover.start()
+
+  for beam <- Enum.sort(Path.wildcard(Path.join([Mix.Project.app_path(), "ebin", "*.beam"]))) do
+    {:ok, _module} = :cover.compile_beam(String.to_charlist(beam))
+  end
+
+  SampleApp.Accounts.create_user(%{id: 1})
+  :ok = :cover.export(String.to_charlist(System.fetch_env!("GAMIO_COVER_OUT")))
+  """
+
+  @doc "Compiles the fixture and exports Erlang cover data for one call to `out_path`."
+  @spec export_coverage(String.t(), String.t()) :: :ok
+  def export_coverage(root, out_path) do
+    :ok = compile_project(root)
+    script = Path.join(Path.dirname(out_path), "gamio_export_coverage.exs")
+    File.write!(script, @export_script)
+
+    case System.cmd("mix", ["run", "--no-start", script],
+           cd: root,
+           env: [{"GAMIO_COVER_OUT", out_path}],
+           stderr_to_stdout: true
+         ) do
+      {_output, 0} -> :ok
+      {output, status} -> raise "coverage export failed with status #{status}: #{output}"
     end
   end
 

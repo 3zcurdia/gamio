@@ -1,0 +1,28 @@
+{
+  "issues": [
+    {
+      "check": "Credo.Check.Readability.ModuleDoc",
+      "category": "readability",
+      "filename": "lib/sample_app/accounts.ex",
+      "line_no": 1,
+      "column": 1,
+      "column_end": 7,
+      "trigger": "defmodule",
+      "message": "Modules should have a @moduledoc tag.",
+      "priority": 1,
+      "scope": "SampleApp.Accounts"
+    },
+    {
+      "check": "Credo.Check.Refactor.CyclomaticComplexity",
+      "category": "refactor",
+      "filename": "lib/sample_app/accounts.ex",
+      "line_no": 6,
+      "column": 3,
+      "column_end": 14,
+      "trigger": "def create_user",
+      "message": "Function is too complex (complexity is 12, max is 7).",
+      "priority": 21,
+      "scope": "SampleApp.Accounts.create_user"
+    }
+  ]
+}

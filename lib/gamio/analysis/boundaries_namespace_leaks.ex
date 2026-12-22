@@ -22,7 +22,9 @@ defmodule Gamio.Analysis.BoundariesNamespaceLeaks do
       "question" => "Where does outside code call into Foo.Internal.*?",
       "parameters" => [
         Params.scope_meta(),
-        Params.edge_kinds_meta("Edge kinds to include; default: every kind the run declares."),
+        Params.edge_kinds_meta(
+          "Edge kinds to include; default: every kind the run declares as a dependency."
+        ),
         Params.internal_segment_meta(),
         Params.limit_meta(100)
       ]
@@ -37,13 +39,11 @@ defmodule Gamio.Analysis.BoundariesNamespaceLeaks do
 
     with :ok <- Params.validate_keys(params, id(), keys),
          {:ok, scope} <- Params.scope(params, id()),
-         {:ok, kinds} <- Params.edge_kinds(params, id(), declared_names(data)),
+         {:ok, kinds} <- Params.dependency_kinds(params, id(), data["edge_kinds"]),
          {:ok, segment} <- Params.internal_segment(params, id()) do
       {:ok, findings(data, scope, kinds, segment)}
     end
   end
-
-  defp declared_names(data), do: Enum.map(data["edge_kinds"], & &1["name"])
 
   defp findings(data, scope, kinds, segment) do
     internal = internal_units(data, scope, segment)

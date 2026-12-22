@@ -3,8 +3,8 @@ defmodule Gamio.Commands.Collect do
   The `collect` command: checks a clean repository, runs one extractor per
   language and stores one run of all the facts files.
 
-  Elixir runs built in (`Gamio.Extract.BuiltinElixir`); the `phases` and
-  `include-deps` options apply to it only.
+  Elixir runs built in (`Gamio.Extract.BuiltinElixir`); the `phases`,
+  `include-deps`, `coverage` and `credo-json` options apply to it only.
   """
 
   alias Gamio.Commands.Options
@@ -12,7 +12,9 @@ defmodule Gamio.Commands.Collect do
   alias Gamio.Extract.Runner
   alias Gamio.Facts.Reader
 
-  @phases ["source", "beam", "groups", "xref"]
+  @phases ["source", "beam", "groups", "xref", "coverage", "credo", "ecto"]
+  @default_phases ["source", "beam", "groups", "xref"]
+  @options ["root", "language", "db", "phases", "include-deps", "coverage", "credo-json"]
 
   @doc """
   Detects the project's languages, runs their extractors and stores one run.
@@ -24,13 +26,20 @@ defmodule Gamio.Commands.Collect do
   """
   @spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def run(args, opts, adapters) do
-    with {:ok, opts} <-
-           Options.validate(opts, "collect", ["root", "language", "db", "phases", "include-deps"]),
+    with {:ok, opts} <- Options.validate(opts, "collect", @options),
          :ok <- require_no_args(args),
          {:ok, include_deps, include_deps_given?} <- parse_include_deps(opts),
-         {:ok, phases, phases_given?} <- parse_phases(opts) do
-      elixir_opts = [phases: phases, include_deps: include_deps]
-      collect(opts, elixir_opts, phases_given? or include_deps_given?, adapters)
+         {:ok, phases, phases_given?} <- parse_phases(opts),
+         {:ok, importers} <- parse_importers(opts, phases) do
+      elixir_opts = [
+        phases: importers.phases,
+        include_deps: include_deps,
+        coverage: importers.coverage,
+        credo_json: importers.credo_json
+      ]
+
+      elixir_only? = phases_given? or include_deps_given? or importers.given?
+      collect(opts, elixir_opts, elixir_only?, adapters)
     end
   end
 
@@ -49,7 +58,40 @@ defmodule Gamio.Commands.Collect do
     if valid, do: {:ok, segments, true}, else: {:error, o8(value)}
   end
 
-  defp parse_phases(_opts), do: {:ok, @phases, false}
+  defp parse_phases(_opts), do: {:ok, @default_phases, false}
+
+  defp parse_importers(opts, phases) do
+    coverage = opts["coverage"]
+    credo_json = opts["credo-json"]
+
+    with :ok <- require_path("coverage", "coverage", coverage, phases),
+         :ok <- require_path("credo", "credo-json", credo_json, phases) do
+      {:ok,
+       %{
+         phases: phases |> add_phase("coverage", coverage) |> add_phase("credo", credo_json),
+         coverage: expand(coverage, opts["cwd"]),
+         credo_json: expand(credo_json, opts["cwd"]),
+         given?: coverage != nil or credo_json != nil
+       }}
+    end
+  end
+
+  defp require_path(_phase, option, "", _phases), do: {:error, o10(option)}
+
+  defp require_path(phase, option, nil, phases) do
+    if phase in phases, do: {:error, o11(phase, option)}, else: :ok
+  end
+
+  defp require_path(_phase, _option, _path, _phases), do: :ok
+
+  defp add_phase(phases, _phase, nil), do: phases
+
+  defp add_phase(phases, phase, _path) do
+    if phase in phases, do: phases, else: phases ++ [phase]
+  end
+
+  defp expand(nil, _cwd), do: nil
+  defp expand(path, cwd), do: Path.expand(path, cwd)
 
   defp require_no_args([]), do: :ok
   defp require_no_args(_args), do: {:error, o3a()}
@@ -141,8 +183,16 @@ defmodule Gamio.Commands.Collect do
     attrs = %{root: root, git_sha: sha, started_at: started_at, finished_at: now()}
 
     with {:ok, %{run_id: run_id}} <- adapters[:store].write_run(ctx, attrs, files) do
-      warnings = Enum.flat_map(files, & &1.warnings)
+      warnings = Enum.flat_map(files, & &1.warnings) ++ coverage_warning(files, opts)
       {:ok, %{data: summary(run_id, root, sha, files), warnings: warnings}}
+    end
+  end
+
+  defp coverage_warning(files, opts) do
+    if opts["coverage"] == nil and Enum.any?(files, &(&1.header.language == "elixir")) do
+      [w1()]
+    else
+      []
     end
   end
 
@@ -208,13 +258,22 @@ defmodule Gamio.Commands.Collect do
   defp o7(value), do: ~s(Option --include-deps needs "true" or "false", got "#{value}".)
 
   defp o8(value) do
-    ~s(Option --phases needs a comma-separated subset of source, beam, groups, xref, got "#{value}".)
+    "Option --phases needs a comma-separated subset of " <>
+      ~s(source, beam, groups, xref, coverage, credo, ecto, got "#{value}".)
   end
 
   defp o9(languages) do
-    "Options --phases and --include-deps apply only to elixir, " <>
+    "Options --phases, --include-deps, --coverage and --credo-json apply only to elixir, " <>
       "but the detected languages are #{Enum.join(languages, ", ")}."
   end
+
+  defp o10(option), do: "Option --#{option} needs a file path."
+
+  defp o11(phase, option) do
+    ~s(Option --phases includes "#{phase}" but --#{option} is missing.)
+  end
+
+  defp w1, do: "No coverage data was collected; coverage is stored as absent for this run."
 
   defp o3a, do: ~s(Command "collect" takes no arguments.)
 end

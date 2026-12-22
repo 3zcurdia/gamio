@@ -140,7 +140,7 @@ defmodule Gamio.Commands.AnalyzeTest do
 
     assert call(db, dir, ["nope"]) ==
              {:error,
-              ~s{Unknown analysis "nope". Valid analyses: boundaries.cross_app, boundaries.namespace_leaks, complexity.hotspots, coupling.compile_time_chains, coupling.cycles, coupling.hubs, hygiene.dead_candidates, hygiene.undocumented_public, size.largest_modules.}}
+              ~s{Unknown analysis "nope". Valid analyses: boundaries.cross_app, boundaries.namespace_leaks, complexity.hotspots, coupling.compile_time_chains, coupling.cycles, coupling.hubs, data.ecto_graph, hygiene.dead_candidates, hygiene.undocumented_public, risk.untested_complexity, size.largest_modules.}}
   end
 
   test "success answers contain only run_id, analysis and findings with the seven fields" do
@@ -182,8 +182,8 @@ defmodule Gamio.Commands.AnalyzeTest do
     assert call(db, dir, ["a", "b"]) ==
              {:error, ~s{Command "analyze" takes one argument: the analysis id.}}
 
-    assert call(db, dir, ["coupling.cycles"], %{"format" => "md"}) ==
-             {:error, "Option --format expects json."}
+    assert call(db, dir, ["coupling.cycles"], %{"format" => "xml"}) ==
+             {:error, "Option --format expects json, md or table."}
 
     assert call(db, dir, ["coupling.cycles"], %{"params" => "{bad"}) ==
              {:error, "Option --params needs a JSON object."}
@@ -253,6 +253,122 @@ defmodule Gamio.Commands.AnalyzeTest do
 
     assert call(empty, dir, ["size.largest_modules"]) ==
              {:error, "No runs in the store at #{empty}. Run gamio collect first."}
+  end
+
+  test "the imported-data analyses fail with missing-data messages on the exploration run" do
+    {dir, db} = seed()
+
+    assert call(db, dir, ["risk.untested_complexity"], %{"run" => "1"}) ==
+             {:error, "This run has no coverage data. Run gamio collect with --coverage PATH."}
+
+    assert call(db, dir, ["data.ecto_graph"], %{"run" => "1"}) ==
+             {:error,
+              "This run has no Ecto association data. Run gamio collect with --phases ecto."}
+  end
+
+  test "risk.untested_complexity runs on the imports fixture" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    db = Path.join(dir, "facts.db")
+    :ok = Exploration.seed_imports(db)
+
+    assert {:ok, %{data: data, warnings: []}} =
+             call(db, dir, ["risk.untested_complexity"], %{"run" => "1"})
+
+    assert data["run_id"] == 1
+    assert data["analysis"] == "risk.untested_complexity"
+
+    assert Enum.map(data["findings"], & &1["subject"]) == [
+             "Shop.Accounts.create_user/1",
+             "Shop.Billing.charge/2"
+           ]
+  end
+
+  test "data.ecto_graph returns the association graph" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    db = Path.join(dir, "facts.db")
+    :ok = Exploration.seed_imports(db)
+
+    assert {:ok, %{data: data, warnings: []}} =
+             call(db, dir, ["data.ecto_graph"], %{"run" => "1"})
+
+    assert data["findings"] == [
+             %{
+               "id" => "data.ecto_graph",
+               "severity" => "low",
+               "title" => "Ecto association graph",
+               "subject" => "Ecto schema graph",
+               "metrics" => %{
+                 "nodes" => ["Shop.Comment", "Shop.Post"],
+                 "edges" => [
+                   %{
+                     "from_unit" => "Shop.Post",
+                     "to_unit" => "Shop.Comment",
+                     "file" => "lib/shop/post.ex",
+                     "line" => 6
+                   }
+                 ],
+                 "evidence_total" => 1
+               },
+               "evidence" => [%{"file" => "lib/shop/post.ex", "line" => 6}],
+               "rationale" =>
+                 "2 Ecto schema modules connected by 1 association edges of kind ecto_assoc."
+             }
+           ]
+  end
+
+  test "analyze --format md prints a Markdown findings document" do
+    {_dir, db} = seed()
+
+    {text, status} =
+      CLI.run(["analyze", "coupling.cycles", "--format", "md", "--db", db, "--run", "1"])
+
+    assert status == 0
+
+    assert String.starts_with?(
+             text,
+             "# Analysis: coupling.cycles\n\n- Run: 1\n\n## Dependency cycle: Shop.Accounts, Shop.Billing, Shop.Inventory"
+           )
+
+    assert text =~ "- Severity: medium"
+    assert text =~ "- Evidence: lib/shop/accounts.ex:7"
+    assert {:error, _reason} = Jason.decode(text)
+  end
+
+  test "analyze --format table prints the pipe table" do
+    {_dir, db} = seed()
+
+    {text, status} =
+      CLI.run(["analyze", "coupling.cycles", "--format", "table", "--db", db, "--run", "1"])
+
+    assert status == 0
+    [first, second, third | _rest] = String.split(text, "\n")
+    assert first == "SEVERITY | ID | SUBJECT | TITLE | RATIONALE"
+    assert second == "--- | --- | --- | --- | ---"
+
+    assert String.starts_with?(
+             third,
+             "medium | coupling.cycles:Shop.Accounts,Shop.Billing,Shop.Inventory | Shop.Accounts, Shop.Billing, Shop.Inventory | Dependency cycle | These 3 modules form a cycle."
+           )
+
+    assert {:error, _reason} = Jason.decode(text)
+  end
+
+  test "analyze md and table keep errors JSON" do
+    {dir, db} = seed()
+
+    expected =
+      {:error,
+       ~s{Unknown analysis "nope". Valid analyses: boundaries.cross_app, boundaries.namespace_leaks, complexity.hotspots, coupling.compile_time_chains, coupling.cycles, coupling.hubs, data.ecto_graph, hygiene.dead_candidates, hygiene.undocumented_public, risk.untested_complexity, size.largest_modules.}}
+
+    assert call(db, dir, ["nope"], %{"format" => "md"}) == expected
+
+    {json, status} =
+      CLI.run(["analyze", "nope", "--format", "md", "--db", db, "--run", "1"])
+
+    assert status == 1
+    assert Jason.decode!(json) == %{"ok" => false, "error" => elem(expected, 1)}
   end
 
   test "analyze leaves the store unchanged" do

@@ -3,12 +3,23 @@ defmodule Gamio.API do
   The only entry point that interfaces use.
 
   Every call returns `{:ok, result}` or `{:error, message}`, where the
-  message is a plain string. All commands are registered: analyze, collect,
-  describe, find, graph, help, ingest, module, query and runs; commands/0 lists them
+  message is a plain string. All commands are registered: analyze, collect, describe, diff, find, graph, help, ingest, module, query, report and runs; commands/0 lists them
   for gamio help. The command line calls this module and nothing else.
   """
 
-  alias Gamio.Commands.{Analyze, Collect, Describe, Find, Graph, Ingest, Query, Runs}
+  alias Gamio.Commands.{
+    Analyze,
+    Collect,
+    Describe,
+    Diff,
+    Find,
+    Graph,
+    Ingest,
+    Query,
+    Report,
+    Runs
+  }
+
   alias Gamio.Commands.Module, as: ModuleCommand
 
   @adapters [store: Gamio.Store.SQLite, git: Gamio.Git.CLI]
@@ -17,11 +28,13 @@ defmodule Gamio.API do
     "analyze" => Analyze,
     "collect" => Collect,
     "describe" => Describe,
+    "diff" => Diff,
     "find" => Find,
     "graph" => Graph,
     "ingest" => Ingest,
     "module" => ModuleCommand,
     "query" => Query,
+    "report" => Report,
     "runs" => Runs
   }
 
@@ -55,10 +68,15 @@ defmodule Gamio.API do
       command(
         "analyze",
         "Run one analysis from the catalog and return its findings with file and line evidence.",
-        "gamio analyze ID [--params JSON] [--format json] [--run ID] [--db PATH]",
+        "gamio analyze ID [--params JSON] [--format json|md|table] [--run ID] [--db PATH]",
         [
           db_option(),
-          option("format", "json", "json", "Output format; only json in this version."),
+          option(
+            "format",
+            "json|md|table",
+            "json",
+            "json prints the JSON document; md and table print Markdown or a text table."
+          ),
           option(
             "params",
             "JSON",
@@ -71,8 +89,20 @@ defmodule Gamio.API do
       command(
         "collect",
         "Run the language extractors on a clean git repository and store one run.",
-        "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--db PATH]",
+        "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--coverage PATH] [--credo-json PATH] [--db PATH]",
         [
+          option(
+            "coverage",
+            "PATH",
+            nil,
+            "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata); adds the coverage phase (elixir only)."
+          ),
+          option(
+            "credo-json",
+            "PATH",
+            nil,
+            "File written by mix credo --format json; adds the credo phase (elixir only)."
+          ),
           db_option(),
           option(
             "include-deps",
@@ -90,7 +120,7 @@ defmodule Gamio.API do
             "phases",
             "LIST",
             "source,beam,groups,xref",
-            "Comma-separated extractor phases (elixir only)."
+            "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."
           ),
           option("root", "PATH", "<cwd>", "The project root to collect.")
         ]
@@ -108,6 +138,16 @@ defmodule Gamio.API do
             nil,
             "One of tables, edge_kinds, analyses or table:NAME; default: everything."
           )
+        ]
+      ),
+      command(
+        "diff",
+        "Compare two runs: units added and removed, cycles that appeared or disappeared, and metric deltas.",
+        "gamio diff --from ID --to ID [--db PATH]",
+        [
+          db_option(),
+          option("from", "ID", nil, "Required: the older run id; gamio runs lists them."),
+          option("to", "ID", nil, "Required: the newer run id.")
         ]
       ),
       command(
@@ -237,6 +277,33 @@ defmodule Gamio.API do
           option("limit", "N", "100", "Rows per page, 1 to 1000."),
           option("params", "JSON", nil, "JSON array of values for the ? placeholders, in order."),
           run_option()
+        ]
+      ),
+      command(
+        "report",
+        "Compose a profile of analyses and dependency diagrams into one Markdown document.",
+        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--run ID] [--db PATH]",
+        [
+          db_option(),
+          option(
+            "format",
+            "json|md",
+            "json",
+            "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."
+          ),
+          option(
+            "profile",
+            "overview|boundaries|risk",
+            nil,
+            "Required: the set of analyses to include."
+          ),
+          run_option(),
+          option(
+            "scope",
+            "NAME",
+            nil,
+            "Keep units equal to NAME or under NAME followed by a dot."
+          )
         ]
       ),
       command(

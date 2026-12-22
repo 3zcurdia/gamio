@@ -4,6 +4,12 @@ defmodule Gamio.Render.Mermaid do
   text. Pure: it reads only its argument.
   """
 
+  @behaviour Gamio.Renderer
+
+  @impl true
+  @spec render(map()) :: String.t()
+  def render(data), do: graph(data)
+
   @doc """
   Returns the Mermaid text: a `flowchart LR` header, one node line per node
   sorted by language and name (ids `n0`, `n1`, ...), then one arrow per edge

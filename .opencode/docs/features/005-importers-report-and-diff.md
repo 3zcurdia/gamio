@@ -9,7 +9,7 @@ interviews of 2026-12-21 corrected them. This file is never renumbered and
 never deleted.
 -->
 
-**Status:** draft
+**Status:** done
 **Author:** plan agent, approved by Luis Ezcurdia
 **Date:** 2026-12-21
 **Architecture version:** commit e31b4c6 of `.opencode/docs/architecture.md`,
@@ -460,8 +460,97 @@ Filled by the builder.
 
 | # | Build step | Plan said | Built instead |
 | --- | --- | --- | --- |
+| D1 | 1 | Update only the exact `counts` maps in facts/ingest/exploration/collect tests | Also changed the unknown-type example record in `unknown_record_and_field.jsonl` from `coverage` to `mystery` and updated the two warning expectations, because `coverage` became a known, validated record type |
+| D2 | 1 | Duplicate-coverage test: header line 1 plus two identical coverage rows gives the duplicate error on line 3 | Built the duplicate case with group and unit definition lines, expecting line 5 (first on line 4), because reference checks run before duplicate checks, so a header-only file cannot reach the duplicate error |
+| D3 | 3 | Writer reads `file.coverage`/`file.issues`; no mention of the hand-built file map in the rollback test | Added `coverage: []` and `issues: []` to that map in `writer_test.exs` |
+| D4 | 4 | Red check: scoped coverage/issues queries fail before the change with `no such table` | The tests as written pass before the change (one seeded run: an unscoped name resolves to the main table with the same count); the scoped-table change was still made exactly as planned |
+| D5 | 12 | Replacement `collect.ex` sets both run timestamps at store time | Retained the pre-extractor `started_at` capture (passed through `continue/7`/`store/6`), because an existing test requires the run span to cover extractor time |
+| D6 | 12 | Upgrade test: "make a database with the current schema", then downgrade it to version 1 | Test creates `.gamio/` and the schema with `SQLite.open_write/1` before executing the downgrade statements |
+| D7 | 16 | No moduledoc change in the catalog step | Updated the catalog moduledoc from nine to eleven analyses |
+| D8 | 17 | Do.1 grep for the old edge-kinds description must list only files in the step | The grep substring also matches `coupling_compile_time_chains.ex` (explicitly unchanged), `api.ex` and `help.json` (the `graph` option); those were left unchanged. Also removed the now-unused `declared_names/1` helpers from the four switched analyses |
+| D9 | 22 | Add a `report` clause to `Gamio.API` with the same cwd check as the other commands | Added a `"report"` entry to the existing `@commands` map (the generic dispatch performs the cwd check); the moduledoc command sentence was rewrapped to one line so Step 25's replacement text matches |
 
 ---
 
 ## 5. Drifts
-Filled by the builder.
+
+```
+D1
+  Cause: plan-gap
+  Evidence: test/fixtures/facts/unknown_record_and_field.jsonl used a coverage record as its unknown-type example; after Step 1 that record fails validation (missing unit), breaking the warning tests in facts_test.exs and ingest_test.exs
+  Why the plan missed it: the plan inventoried counts-map assertions but not the fixture that used coverage as the unknown type
+  Fix applied: record type changed to mystery in the fixture; both expected warnings updated to match
+  Follow-up: none
+```
+
+```
+D2
+  Cause: infeasible
+  Evidence: Gamio.Facts.parse/1 runs check_references/1 before check_duplicates/1 (lib/gamio/facts.ex), so header plus coverage rows alone yields the dangling-unit error, never the duplicate error
+  Why the plan missed it: the stated line numbers were derived without the group/unit lines the reference check requires
+  Fix applied: duplicate case built with group and unit lines (coverage on lines 4-5); bad-symbol and dangling cases keep the planned line 2 messages
+  Follow-up: none
+```
+
+```
+D3
+  Cause: plan-gap
+  Evidence: the hand-built file map in writer_test.exs ("write_run rolls back on a constraint failure") predates the coverage/issues keys the writer now reads
+  Why the plan missed it: the plan listed parsed-file flows only
+  Fix applied: added coverage: [] and issues: [] to that map
+  Follow-up: none
+```
+
+```
+D4
+  Cause: plan-gap
+  Evidence: Reader.query/6 temp views shadow main tables; without the view and with a single seeded run, unqualified coverage resolves to main.coverage with the same count, so the new tests passed before Do.1
+  Why the plan missed it: the red check assumed a missing view means a missing table
+  Fix applied: none to the code (implemented as planned); recorded here so a future two-run assertion can strengthen the test
+  Follow-up: none
+```
+
+```
+D5
+  Cause: stale-context
+  Evidence: test "records the start before the extractor runs and the finish after it" (collect_test.exs) requires started_at to precede extraction; the plan's collect block set both timestamps after extraction
+  Why the plan missed it: the replacement file was written against a version without the started_at plumbing other steps of feature 002 had added
+  Fix applied: restored started_at capture at the start of collect/4 and threaded it to store/6; finished_at still taken at store time
+  Follow-up: none
+```
+
+```
+D6
+  Cause: unclear-instruction
+  Evidence: "make a database with the current schema" does not name the call that creates it; a bare Exqlite open creates an empty file with no tables
+  Why the plan missed it: the schema-creation call (SQLite.open_write/1) was left implicit
+  Fix applied: test creates the parent directory and opens the store with SQLite.open_write/1 (aliased for Credo), then runs the downgrade statements on that connection
+  Follow-up: none
+```
+
+```
+D7
+  Cause: plan-gap
+  Evidence: lib/gamio/analysis/catalog.ex moduledoc said "nine analyses"
+  Why the plan missed it: the step listed code and test edits but not the moduledoc count
+  Fix applied: moduledoc now reads eleven analyses (features 004 and 005)
+  Follow-up: none
+```
+
+```
+D8
+  Cause: plan-gap
+  Evidence: grep -rln "default: every kind the run declares." lib test printed coupling_compile_time_chains.ex, api.ex and help.json in addition to the step's files; the four switched analyses also each held a declared_names/1 helper used only by the replaced call
+  Why the plan missed it: the grep pattern is a substring of the compile-time-chains description and of the graph help text, and the helper removal was not listed
+  Fix applied: left the three extra files unchanged per Do.3's intent; removed the four unused helpers (compiler warnings-as-errors requires it)
+  Follow-up: none
+```
+
+```
+D9
+  Cause: stale-context
+  Evidence: lib/gamio/api.ex dispatches through the @commands map in a generic run/3 with require_cwd/1; there are no per-command clauses to extend
+  Why the plan missed it: the step was written against a clause-per-command dispatch shape
+  Fix applied: added "report" => Report to @commands (cwd check unchanged, in the generic clause) and rewrapped the moduledoc registered-commands sentence to the single-line form Step 25 replaces
+  Follow-up: none
+```

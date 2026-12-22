@@ -75,7 +75,8 @@
           {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language that declares the edge kind.", "nullable": false},
           {"name": "name", "type": "TEXT", "unit": null, "meaning": "Edge kind name.", "nullable": false},
           {"name": "compile_time", "type": "INTEGER", "unit": null, "meaning": "1 when a change to the target forces the source to recompile; 0 otherwise.", "nullable": false},
-          {"name": "meaning", "type": "TEXT", "unit": null, "meaning": "One sentence explaining the edge kind.", "nullable": false}
+          {"name": "meaning", "type": "TEXT", "unit": null, "meaning": "One sentence explaining the edge kind.", "nullable": false},
+          {"name": "dependency", "type": "INTEGER", "unit": null, "meaning": "1 when the kind is a code dependency, 0 otherwise (for example an Ecto association); coupling analyses, report graphs and diff edge counts use only dependency kinds by default.", "nullable": false}
         ]
       },
       {
@@ -178,6 +179,34 @@
           {"name": "ref", "type": "TEXT", "unit": null, "meaning": "Text or name that could not be resolved.", "nullable": false},
           {"name": "reason", "type": "TEXT", "unit": null, "meaning": "Why it could not be resolved.", "nullable": false}
         ]
+      },
+      {
+        "name": "coverage",
+        "meaning": "Executable line coverage per unit and per symbol; module rows use empty symbol fields.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the coverage row belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the unit.", "nullable": false},
+          {"name": "unit_name", "type": "TEXT", "unit": null, "meaning": "Name of the unit the coverage belongs to.", "nullable": false},
+          {"name": "symbol_name", "type": "TEXT", "unit": null, "meaning": "Symbol name; empty string for the module-level row.", "nullable": false},
+          {"name": "symbol_arity", "type": "INTEGER", "unit": null, "meaning": "Symbol arity; -1 for the module-level row.", "nullable": false},
+          {"name": "symbol_kind", "type": "TEXT", "unit": null, "meaning": "Symbol kind; empty string for the module-level row.", "nullable": false},
+          {"name": "covered_lines", "type": "INTEGER", "unit": "lines", "meaning": "Number of executable lines with a non-zero call count.", "nullable": false},
+          {"name": "relevant_lines", "type": "INTEGER", "unit": "lines", "meaning": "Number of executable lines recorded by the coverage data.", "nullable": false}
+        ]
+      },
+      {
+        "name": "issues",
+        "meaning": "Credo issues imported for a run.",
+        "columns": [
+          {"name": "run_id", "type": "INTEGER", "unit": null, "meaning": "The run the issue belongs to.", "nullable": false},
+          {"name": "language", "type": "TEXT", "unit": null, "meaning": "Language of the file.", "nullable": false},
+          {"name": "check_name", "type": "TEXT", "unit": null, "meaning": "Name of the Credo check.", "nullable": false},
+          {"name": "severity", "type": "TEXT", "unit": null, "meaning": "Severity from the issue category.", "nullable": false},
+          {"name": "module", "type": "TEXT", "unit": null, "meaning": "Module name; empty string when unknown.", "nullable": false},
+          {"name": "file", "type": "TEXT", "unit": null, "meaning": "File where the issue was reported.", "nullable": false},
+          {"name": "line", "type": "INTEGER", "unit": "line number", "meaning": "Line where the issue was reported.", "nullable": false},
+          {"name": "message", "type": "TEXT", "unit": null, "meaning": "Issue message.", "nullable": false}
+        ]
       }
     ],
     "edge_kinds": [
@@ -201,7 +230,7 @@
         "languages": ["elixir"],
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
-          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares as a dependency."},
           {"name": "internal_segment", "type": "string", "required": false, "default": "Internal", "description": "Namespace segment that marks internal units."},
           {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
         ]
@@ -231,7 +260,7 @@
         "languages": ["*"],
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
-          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares as a dependency."},
           {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
         ]
       },
@@ -241,8 +270,16 @@
         "languages": ["*"],
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
-          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares as a dependency."},
           {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "data.ecto_graph",
+        "question": "How are Ecto schemas associated?",
+        "languages": ["elixir"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."}
         ]
       },
       {
@@ -251,7 +288,7 @@
         "languages": ["*"],
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
-          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares as a dependency."},
           {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
         ]
       },
@@ -262,6 +299,15 @@
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
           {"name": "limit", "type": "integer", "required": false, "default": 100, "description": "Maximum number of findings to return (1 to 1000)."}
+        ]
+      },
+      {
+        "id": "risk.untested_complexity",
+        "question": "Which code is complex and poorly covered?",
+        "languages": ["elixir"],
+        "parameters": [
+          {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
+          {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
         ]
       },
       {
