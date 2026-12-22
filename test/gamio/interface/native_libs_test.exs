@@ -56,4 +56,23 @@ defmodule Gamio.Interface.NativeLibsTest do
 
     assert :ok = NativeLibs.extract(bin, target)
   end
+
+  test "extract/2 returns an error for an archive that is not a zip" do
+    target = Path.join(Sandbox.tmp_dir(), "exqlite-test")
+    on_exit(fn -> File.rm_rf!(Path.dirname(target)) end)
+
+    assert {:error, "Cannot load exqlite: extraction failed: " <> _reason} =
+             NativeLibs.extract("not a zip archive", target)
+  end
+
+  test "extract/2 returns an error when the target cannot be created" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    blocker = Path.join(dir, "file")
+    File.write!(blocker, "x")
+    {:ok, {_name, archive}} = :zip.create(~c"a.zip", [{~c"exqlite/priv/lib", "x"}], [:memory])
+
+    assert {:error, "Cannot load exqlite: extraction failed: " <> _reason} =
+             NativeLibs.extract(archive, Path.join(blocker, "exqlite-test"))
+  end
 end

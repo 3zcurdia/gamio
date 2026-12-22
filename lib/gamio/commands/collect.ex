@@ -4,7 +4,7 @@ defmodule Gamio.Commands.Collect do
   language and stores one run of all the facts files.
   """
 
-  alias Gamio.Commands.Options
+  alias Gamio.Commands.{Options, Shared}
   alias Gamio.Extract.Runner
   alias Gamio.Facts.Reader
 
@@ -29,6 +29,7 @@ defmodule Gamio.Commands.Collect do
   defp require_no_args(_args), do: {:error, o3a()}
 
   defp collect(opts, adapters) do
+    started_at = Shared.timestamp()
     cwd = opts["cwd"]
     root = Path.expand(Map.get(opts, "root", cwd), cwd)
 
@@ -36,7 +37,8 @@ defmodule Gamio.Commands.Collect do
          {:ok, languages} <- Gamio.Extract.detect(root, opts["language"]),
          {:ok, executables} <- resolve(languages),
          {:ok, %{paths: paths, dir: dir}} <- Runner.start(executables, root) do
-      continue(paths, dir, root, sha, opts, adapters)
+      run = %{root: root, git_sha: sha, started_at: started_at}
+      continue(paths, dir, run, opts, adapters)
     end
   end
 
@@ -49,11 +51,11 @@ defmodule Gamio.Commands.Collect do
     end
   end
 
-  defp continue(paths, dir, root, sha, opts, adapters) do
+  defp continue(paths, dir, run, opts, adapters) do
     result =
       with {:ok, files} <- read_files(paths),
-           :ok <- reject_failed_phases(files) do
-        store(files, root, sha, opts, adapters)
+           :ok <- Shared.reject_failed_phases(files, "Cannot collect") do
+        store(files, run, opts, adapters)
       end
 
     Runner.cleanup(dir)
@@ -74,27 +76,13 @@ defmodule Gamio.Commands.Collect do
     end
   end
 
-  defp reject_failed_phases(files) do
-    failed =
-      Enum.flat_map(files, fn file ->
-        Enum.filter(file.phases, &(&1.status == "failed"))
-      end)
-
-    case failed do
-      [] -> :ok
-      phases -> {:error, p2(phases)}
-    end
-  end
-
-  defp store(files, root, sha, opts, adapters) do
-    db_path = Map.get(opts, "db") || Path.join(root, ".gamio/facts.db")
-    ctx = Gamio.Context.new(db_path, adapters[:store], adapters[:git])
-
-    attrs = %{root: root, git_sha: sha, started_at: now(), finished_at: now()}
+  defp store(files, run, opts, adapters) do
+    ctx = Shared.context(opts, run.root, adapters)
+    attrs = Map.put(run, :finished_at, Shared.timestamp())
 
     with {:ok, %{run_id: run_id}} <- adapters[:store].write_run(ctx, attrs, files) do
       warnings = Enum.flat_map(files, & &1.warnings)
-      {:ok, %{data: summary(run_id, root, sha, files), warnings: warnings}}
+      {:ok, %{data: summary(run_id, run.root, run.git_sha, files), warnings: warnings}}
     end
   end
 
@@ -103,7 +91,7 @@ defmodule Gamio.Commands.Collect do
       "run_id" => run_id,
       "root" => root,
       "git_sha" => sha,
-      "sources" => Enum.map(files, &source/1),
+      "sources" => Enum.map(files, &Shared.source/1),
       "counts" => sum_counts(files)
     }
   end
@@ -117,44 +105,6 @@ defmodule Gamio.Commands.Collect do
         Map.update(sum, key, count, &(&1 + count))
       end)
     end)
-  end
-
-  defp source(file) do
-    phases =
-      Enum.map(file.phases, fn phase ->
-        %{
-          "name" => phase.name,
-          "status" => phase.status,
-          "message" => phase.message,
-          "counts" => phase.counts
-        }
-      end)
-
-    %{
-      "language" => file.header.language,
-      "extractor" => file.header.extractor,
-      "extractor_version" => file.header.extractor_version,
-      "toolchain" => file.header.toolchain,
-      "counts" => file.counts,
-      "phases" => phases
-    }
-  end
-
-  defp now do
-    DateTime.utc_now() |> DateTime.to_iso8601()
-  end
-
-  defp p2(phases) do
-    joined =
-      Enum.map_join(phases, "; ", fn phase ->
-        if phase.message do
-          "phase \"#{phase.name}\" failed: #{phase.message}"
-        else
-          "phase \"#{phase.name}\" failed"
-        end
-      end)
-
-    "Cannot collect: #{joined}"
   end
 
   defp o3a, do: ~s(Command "collect" takes no arguments.)

@@ -4,7 +4,7 @@ defmodule Gamio.Git.CLI do
   captured output, 10-second timeout.
   """
 
-  @behaviour Gamio.Git
+  @behaviour Gamio.Ports.Git
 
   @timeout 10
 
@@ -59,7 +59,7 @@ defmodule Gamio.Git.CLI do
     case run(["rev-parse", "--is-inside-work-tree"], root) do
       {:ok, {"true\n", 0}} -> :ok
       {:ok, _other} -> {:error, "is not a git repository"}
-      {:error, _timeout} -> {:error, g6()}
+      {:error, reason} -> {:error, failure(reason)}
     end
   end
 
@@ -67,7 +67,7 @@ defmodule Gamio.Git.CLI do
     case run(["rev-parse", "--verify", "HEAD"], root) do
       {:ok, {output, 0}} -> {:ok, String.trim(output)}
       {:ok, _other} -> {:error, "has no commit yet"}
-      {:error, _timeout} -> {:error, g6()}
+      {:error, reason} -> {:error, failure(reason)}
     end
   end
 
@@ -75,7 +75,7 @@ defmodule Gamio.Git.CLI do
     case run(["status", "--porcelain", "--untracked-files=all"], root) do
       {:ok, {"", 0}} -> {:ok, ""}
       {:ok, {output, _status}} -> {:error, dirty(root, output)}
-      {:error, _timeout} -> {:error, g6()}
+      {:error, reason} -> {:error, failure(reason)}
     end
   end
 
@@ -111,14 +111,10 @@ defmodule Gamio.Git.CLI do
   defp sentence(root, "has no commit yet"), do: "The root #{root} has no commit yet."
   defp sentence(_root, reason), do: reason
 
+  defp failure(:timeout), do: g6()
+  defp failure(:not_found), do: "git is not installed"
+
   defp g6, do: "timed out after 10 seconds."
 
-  defp run(args, root) do
-    task = Task.async(fn -> System.cmd("git", args, cd: root, stderr_to_stdout: true) end)
-
-    case Task.yield(task, @timeout * 1000) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {output, status}} -> {:ok, {output, status}}
-      nil -> {:error, {:timeout, @timeout}}
-    end
-  end
+  defp run(args, root), do: Gamio.Exec.run("git", args, root, @timeout * 1000)
 end

@@ -4,7 +4,7 @@ defmodule Gamio.Commands.Ingest do
   and stores it as a new run.
   """
 
-  alias Gamio.Commands.Options
+  alias Gamio.Commands.{Options, Shared}
   alias Gamio.Facts.Reader
 
   @doc """
@@ -27,33 +27,26 @@ defmodule Gamio.Commands.Ingest do
   defp one_argument(_args), do: {:error, o3b()}
 
   defp ingest(file, opts, adapters) do
+    started_at = Shared.timestamp()
     cwd = opts["cwd"]
     path = Path.expand(file, cwd)
 
     with {:ok, lines} <- Reader.read(path),
          {:ok, parsed} <- Gamio.Facts.parse(lines),
-         :ok <- reject_failed_phases(parsed) do
+         :ok <- Shared.reject_failed_phases([parsed], "Cannot ingest the facts file") do
       root = Path.expand(Map.get(opts, "root", parsed.header.root), cwd)
 
       with {:ok, sha} <- adapters[:git].ensure_clean(root),
-           {:ok, %{run_id: run_id}} <- write_run(opts, parsed, root, cwd, sha, adapters) do
+           attrs = %{root: root, git_sha: sha, started_at: started_at},
+           {:ok, %{run_id: run_id}} <- write_run(opts, parsed, attrs, adapters) do
         {:ok, %{data: summary(run_id, root, sha, parsed), warnings: parsed.warnings}}
       end
     end
   end
 
-  defp reject_failed_phases(parsed) do
-    case Enum.filter(parsed.phases, &(&1.status == "failed")) do
-      [] -> :ok
-      failed -> {:error, p1(failed)}
-    end
-  end
-
-  defp write_run(opts, parsed, root, cwd, sha, adapters) do
-    db_path = Map.get(opts, "db") || Path.join(cwd, ".gamio/facts.db")
-    ctx = Gamio.Context.new(db_path, adapters[:store], adapters[:git])
-
-    attrs = %{root: root, git_sha: sha, started_at: now(), finished_at: now()}
+  defp write_run(opts, parsed, attrs, adapters) do
+    ctx = Shared.context(opts, opts["cwd"], adapters)
+    attrs = Map.put(attrs, :finished_at, Shared.timestamp())
 
     adapters[:store].write_run(ctx, attrs, [parsed])
   end
@@ -63,47 +56,9 @@ defmodule Gamio.Commands.Ingest do
       "run_id" => run_id,
       "root" => root,
       "git_sha" => sha,
-      "sources" => [source(parsed)],
+      "sources" => [Shared.source(parsed)],
       "counts" => parsed.counts
     }
-  end
-
-  defp source(file) do
-    phases =
-      Enum.map(file.phases, fn phase ->
-        %{
-          "name" => phase.name,
-          "status" => phase.status,
-          "message" => phase.message,
-          "counts" => phase.counts
-        }
-      end)
-
-    %{
-      "language" => file.header.language,
-      "extractor" => file.header.extractor,
-      "extractor_version" => file.header.extractor_version,
-      "toolchain" => file.header.toolchain,
-      "counts" => file.counts,
-      "phases" => phases
-    }
-  end
-
-  defp now do
-    DateTime.utc_now() |> DateTime.to_iso8601()
-  end
-
-  defp p1(phases) do
-    joined =
-      Enum.map_join(phases, "; ", fn phase ->
-        if phase.message do
-          "phase \"#{phase.name}\" failed: #{phase.message}"
-        else
-          "phase \"#{phase.name}\" failed"
-        end
-      end)
-
-    "Cannot ingest the facts file: #{joined}"
   end
 
   defp o3b, do: ~s(Command "ingest" takes one argument: the facts file.)

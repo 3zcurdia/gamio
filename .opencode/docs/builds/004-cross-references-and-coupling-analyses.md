@@ -141,7 +141,7 @@ namespace scope and analysis parameters.
 ### 2.4 Conventions
 
 1. **Dependencies point inward (rule 1).** `Gamio.Commands.Analyze` depends
-   only on `Gamio.FactStore`, `Gamio.Commands.Read`, `Gamio.Analysis.Catalog`,
+   only on `Gamio.Ports.FactStore`, `Gamio.Commands.Read`, `Gamio.Analysis.Catalog`,
    `Gamio.Analysis.Params` and the analysis modules; the pure modules under
    `lib/gamio/domain/` and `lib/gamio/analysis/` reference no adapter. Tell:
    `grep -rn "Exqlite\|Mix\.\|System\.cmd\|Code.eval_string\|File\." lib/gamio/domain lib/gamio/analysis lib/gamio/query lib/gamio/render` prints no lines.
@@ -4024,7 +4024,7 @@ the nearest lines; do not reword anything else.
   parameters and languages) and fetches one analysis module by id. File:
   `lib/gamio/analysis/catalog.ex` (feature 004).
 ```
-6. In §3 "Ports", replace the `Gamio.FactStore` bullet text
+6. In §3 "Ports", replace the `Gamio.Ports.FactStore` bullet text
    `module dossiers and graph views with collapsed edges).`
    with
    `module dossiers, graph views with collapsed edges and analysis data snapshots).`

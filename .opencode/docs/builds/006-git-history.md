@@ -1198,7 +1198,7 @@ relative paths in the fixture; check the exploration fixture's
 ```elixir
   defmodule FailingHistoryGit do
     @moduledoc false
-    @behaviour Gamio.Git
+    @behaviour Gamio.Ports.Git
 
     alias Gamio.Git.CLI
 
@@ -3330,12 +3330,12 @@ History tables are built by feature 006: `history_runs`, `history_commits`, `his
   under `lib/gamio/analysis/` and implement `Gamio.Analysis` (feature 006).
 ```
 
-6. In §3 under Ports, replace the whole `Gamio.Git` bullet (three lines; it
-   starts ``- `Gamio.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program``
+6. In §3 under Ports, replace the whole `Gamio.Ports.Git` bullet (three lines; it
+   starts ``- `Gamio.Ports.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program``
    and ends `feature 006 reads history).`) with:
 
 ```
-- `Gamio.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
+- `Gamio.Ports.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
   with argument lists and an explicit working directory. Feature 001 reads
   HEAD and checks cleanliness with a 10-second timeout; feature 006 reads
   commits, touched files, tracked files and the shallow flag with a

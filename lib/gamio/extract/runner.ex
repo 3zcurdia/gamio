@@ -2,7 +2,7 @@ defmodule Gamio.Extract.Runner do
   @moduledoc """
   Runs extractor executables with an argument list, a working directory, a
   timeout and captured output, writing their facts files into a temporary
-  directory.
+  directory. On a timeout the extractor's whole process group is killed.
   """
 
   @timeout 600
@@ -21,9 +21,11 @@ defmodule Gamio.Extract.Runner do
   def start(executables, root, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @timeout)
     dir = Keyword.get(opts, :dir) || temporary_dir()
-    File.mkdir_p!(dir)
 
-    run_all(executables, root, dir, timeout, %{})
+    case File.mkdir_p(dir) do
+      :ok -> run_all(executables, root, dir, timeout, %{})
+      {:error, reason} -> {:error, x6(dir, reason)}
+    end
   end
 
   @doc """
@@ -51,21 +53,17 @@ defmodule Gamio.Extract.Runner do
         run_all(rest, root, dir, timeout, Map.put(paths, language, out))
 
       {:error, message} ->
-        File.rm_rf!(dir)
+        cleanup(dir)
         {:error, message}
     end
   end
 
   defp run_one(language, exe, root, out, timeout) do
-    task =
-      Task.async(fn ->
-        System.cmd(exe, ["--root", root, "--out", out], cd: root, stderr_to_stdout: true)
-      end)
-
-    case Task.yield(task, timeout * 1000) || Task.shutdown(task, :brutal_kill) do
+    case Gamio.Exec.run(exe, ["--root", root, "--out", out], root, timeout * 1000) do
       {:ok, {_output, 0}} -> :ok
       {:ok, {output, status}} -> {:error, x3(language, exe, status, output)}
-      nil -> {:error, x4(language, exe, timeout)}
+      {:error, :timeout} -> {:error, x4(language, exe, timeout)}
+      {:error, :not_found} -> {:error, x5(language, exe)}
     end
   end
 
@@ -76,6 +74,11 @@ defmodule Gamio.Extract.Runner do
   defp x4(language, exe, timeout) do
     "The extractor for \"#{language}\" (#{exe}) timed out after #{timeout} seconds."
   end
+
+  defp x5(language, exe), do: "The extractor for \"#{language}\" (#{exe}) cannot be run."
+
+  defp x6(dir, reason),
+    do: "Cannot create the extractor directory #{dir}: #{:file.format_error(reason)}."
 
   defp output_text(output) do
     trimmed = String.trim_trailing(output)

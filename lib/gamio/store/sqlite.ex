@@ -4,15 +4,14 @@ defmodule Gamio.Store.SQLite do
   wiring the writer and the reader. The only place that references Exqlite.
   """
 
-  @behaviour Gamio.FactStore
+  @behaviour Gamio.Ports.FactStore
 
   alias Gamio.Store.SQLite.{Reader, Schema, Writer}
 
   @impl true
-  @spec write_run(Gamio.Context.t(), Gamio.FactStore.run_attrs(), [Gamio.Facts.file()]) ::
+  @spec write_run(Gamio.Context.t(), Gamio.Ports.FactStore.run_attrs(), [Gamio.Facts.file()]) ::
           {:ok, %{run_id: pos_integer()}} | {:error, String.t()}
   def write_run(ctx, attrs, files) do
-    prepare_dir(ctx.db_path)
     Writer.write_run(ctx.db_path, attrs, files)
   end
 
@@ -40,11 +39,11 @@ defmodule Gamio.Store.SQLite do
   """
   @spec open_write(String.t()) :: {:ok, Exqlite.Sqlite3.db()} | {:error, String.t()}
   def open_write(db_path) do
-    prepare_dir(db_path)
-
-    case Exqlite.Sqlite3.open(db_path) do
-      {:ok, conn} -> prepare_store(conn, db_path)
-      {:error, reason} -> {:error, s4(db_path, reason)}
+    with :ok <- prepare_dir(db_path) do
+      case Exqlite.Sqlite3.open(db_path) do
+        {:ok, conn} -> prepare_store(conn, db_path)
+        {:error, reason} -> {:error, s4(db_path, reason)}
+      end
     end
   end
 
@@ -178,22 +177,30 @@ defmodule Gamio.Store.SQLite do
   defp prepare_dir(db_path) do
     dir = Path.dirname(db_path)
 
-    unless File.dir?(dir) do
-      File.mkdir_p!(dir)
-      write_gitignore(dir)
+    if File.dir?(dir) do
+      :ok
+    else
+      create_dir(dir, db_path)
     end
+  end
 
-    :ok
+  defp create_dir(dir, db_path) do
+    with :ok <- File.mkdir_p(dir),
+         :ok <- write_gitignore(dir) do
+      :ok
+    else
+      {:error, reason} -> {:error, s4(db_path, to_string(:file.format_error(reason)))}
+    end
   end
 
   defp write_gitignore(dir) do
     gitignore = Path.join(dir, ".gitignore")
 
     if Path.basename(dir) == ".gamio" and not File.exists?(gitignore) do
-      File.write!(gitignore, "*\n")
+      File.write(gitignore, "*\n")
+    else
+      :ok
     end
-
-    :ok
   end
 
   defp s1(path), do: "No store at #{path}. Run gamio collect first."

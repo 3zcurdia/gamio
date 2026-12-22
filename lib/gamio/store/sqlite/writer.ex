@@ -13,7 +13,7 @@ defmodule Gamio.Store.SQLite.Writer do
   store unchanged. The connection is closed on every path, and closing rolls
   back a transaction that is still open.
   """
-  @spec write_run(String.t(), Gamio.FactStore.run_attrs(), [Gamio.Facts.file()]) ::
+  @spec write_run(String.t(), Gamio.Ports.FactStore.run_attrs(), [Gamio.Facts.file()]) ::
           {:ok, %{run_id: pos_integer()}} | {:error, String.t()}
   def write_run(db_path, attrs, files) do
     with {:ok, conn} <- SQLite.open_write(db_path) do

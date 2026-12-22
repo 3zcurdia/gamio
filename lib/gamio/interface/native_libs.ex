@@ -88,8 +88,13 @@ defmodule Gamio.Interface.NativeLibs do
   defp zip?(_other), do: false
 
   defp extract_now(archive, target) do
-    {:ok, entries} = :zip.list_dir(archive)
+    case :zip.list_dir(archive) do
+      {:ok, entries} -> unpack_exqlite(archive, entries, target)
+      {:error, reason} -> {:error, n4(reason)}
+    end
+  end
 
+  defp unpack_exqlite(archive, entries, target) do
     names =
       for {:zip_file, name, _info, _extra, _cs, _us} <- entries,
           List.starts_with?(name, ~c"exqlite/") do
@@ -104,33 +109,40 @@ defmodule Gamio.Interface.NativeLibs do
   end
 
   defp unpack(archive, names, target) do
-    File.mkdir_p!(Path.dirname(target))
     tmp = target <> ".tmp-" <> Integer.to_string(System.unique_integer([:positive, :monotonic]))
-    File.mkdir_p!(tmp)
 
-    case :zip.extract(archive, [{:file_list, names}, {:cwd, String.to_charlist(tmp)}]) do
-      {:ok, _files} ->
-        finish(tmp, target)
-
-      {:error, :eexist} ->
-        File.rm_rf!(tmp)
-        :ok
-
-      {:error, reason} ->
-        File.rm_rf!(tmp)
-        {:error, n4(reason)}
+    case File.mkdir_p(tmp) do
+      :ok -> unpack_into(archive, names, tmp, target)
+      {:error, reason} -> {:error, n4(reason)}
     end
   end
 
+  defp unpack_into(archive, names, tmp, target) do
+    result =
+      case :zip.extract(archive, [{:file_list, names}, {:cwd, String.to_charlist(tmp)}]) do
+        {:ok, _files} -> finish(tmp, target)
+        {:error, :eexist} -> :ok
+        {:error, reason} -> {:error, n4(reason)}
+      end
+
+    File.rm_rf(tmp)
+    result
+  end
+
+  # Another gamio process may have renamed its own copy into place first;
+  # the library is then already there and this copy is dropped.
   defp finish(tmp, target) do
     priv = Path.join(tmp, "exqlite/priv")
 
-    Enum.each(File.ls!(priv), fn entry ->
-      File.chmod(Path.join(priv, entry), 0o755)
-    end)
+    case File.ls(priv) do
+      {:ok, entries} ->
+        Enum.each(entries, fn entry -> File.chmod(Path.join(priv, entry), 0o755) end)
+        File.rename(tmp, target)
+        :ok
 
-    File.rename(tmp, target)
-    :ok
+      {:error, reason} ->
+        {:error, n4(reason)}
+    end
   end
 
   defp replace_code_path(target) do

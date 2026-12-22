@@ -43,6 +43,28 @@ defmodule Gamio.Interface.CLITest do
     assert CLI.parse(nil, ["--verbose"]) == {:ok, [], %{}}
   end
 
+  test "run/1 finds the command after an option and its value" do
+    {json, status} = CLI.run(["--limit", "5", "__no_such_command__"])
+
+    assert status == 1
+
+    assert Jason.decode!(json) ==
+             %{"ok" => false, "error" => ~s(Unknown command: "__no_such_command__".)}
+  end
+
+  test "run/1 reports a missing command when the last option has no value" do
+    {json, 1} = CLI.run(["--limit"])
+
+    assert Jason.decode!(json) == %{"ok" => false, "error" => "Missing command."}
+  end
+
+  test "run/1 replaces invalid UTF-8 in an error message" do
+    {json, 1} = CLI.run(["runs", "--bad" <> <<0xFF>>])
+
+    assert %{"ok" => false, "error" => message} = Jason.decode!(json)
+    assert String.valid?(message)
+  end
+
   test "parse/2 errors on a flag without a value" do
     assert CLI.parse("runs", ["--limit"]) == {:error, "Option --limit needs a value."}
   end

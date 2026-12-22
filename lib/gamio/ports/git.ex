@@ -1,4 +1,4 @@
-defmodule Gamio.Git do
+defmodule Gamio.Ports.Git do
   @moduledoc "The behaviour for reading a repository's state with git; implemented by `Gamio.Git.CLI`."
 
   @doc """

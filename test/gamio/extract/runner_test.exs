@@ -61,6 +61,17 @@ defmodule Gamio.Extract.RunnerTest do
              {:error, "The extractor for \"go\" (#{exe}) timed out after 1 seconds."}
   end
 
+  test "start/2 returns an error when the facts directory cannot be created" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    blocker = Path.join(dir, "file")
+    File.write!(blocker, "x")
+    out_dir = Path.join(blocker, "facts")
+
+    assert Runner.start([{"go", "/bin/true"}], dir, dir: out_dir) ==
+             {:error, "Cannot create the extractor directory #{out_dir}: not a directory."}
+  end
+
   test "cleanup/1 removes the temporary directory" do
     dir = Sandbox.tmp_dir()
     File.write!(Path.join(dir, "x.jsonl"), "x")

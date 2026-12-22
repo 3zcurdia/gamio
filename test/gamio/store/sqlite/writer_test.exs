@@ -151,4 +151,15 @@ defmodule Gamio.Store.SQLite.WriterTest do
     assert message =~ "Cannot store the run"
     assert rows(db_path, "SELECT COUNT(*) FROM runs", []) == [[0]]
   end
+
+  test "write_run returns an error when the store directory cannot be created" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    blocker = Path.join(dir, "file")
+    File.write!(blocker, "x")
+    db_path = Path.join([blocker, ".gamio", "facts.db"])
+
+    assert write(db_path, [parsed_file()]) ==
+             {:error, "Cannot open the store at #{db_path}: not a directory."}
+  end
 end

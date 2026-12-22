@@ -232,8 +232,8 @@ Domain (pure functions over data, no input or output):
 Ports (behaviours only, under `lib/gamio/ports/`). The boundary to
 extractors is a file format, not a behaviour (decision D-13):
 
-- `Gamio.FactStore` — implemented by the SQLite store.
-- `Gamio.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
+- `Gamio.Ports.FactStore` — implemented by the SQLite store.
+- `Gamio.Ports.Git` — implemented by `Gamio.Git.CLI`, which runs the `git` program
   with argument lists, an explicit working directory and a 10-second timeout
   (feature 001 reads HEAD and checks cleanliness; feature 006 reads history).
 - `Gamio.Renderer` — implemented by each text renderer (feature 005). The
@@ -350,6 +350,7 @@ Later (no v0.1 feature builds these):
 | SQLite store | `lib/gamio/store/sqlite/` | The only place that references `Exqlite`. The adapter, the migrations, the batch writer and the read-only reader live here |
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL and builds SQL with parameters from a structured query. No database access of its own |
 | Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs `git` with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git |
+| External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: the one way the extractor runner and the git adapter start a program. Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
 | Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`. Returns data; never renders, never touches a database or a file |
 | Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
 | Command-line interface | `lib/gamio/interface/cli.ex` | The escript's `main/1`: parses arguments, calls `Gamio.API`, prints the JSON document, sets the exit status. No business logic |
@@ -483,9 +484,11 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
   (acceptance criterion AC-6). The places that may reference them are
   `lib/gamio/extract/` (`File`, `System.cmd`), `lib/gamio/store/sqlite/`
   (`Exqlite`, `File`), `lib/gamio/git/` (`System.cmd`, `File`),
-  `lib/gamio/facts/reader.ex` (`File`) and `lib/gamio/interface/`.
-  `Gamio.API` dispatches and passes the port adapters; each command resolves
-  its store path and builds `Gamio.Context`. Gamio itself never calls `Mix`
+  `lib/gamio/exec.ex` (`Port`, `System.cmd`), `lib/gamio/facts/reader.ex`
+  (`File`) and `lib/gamio/interface/`.
+  `Gamio.API` looks the command up in its `@commands` map and passes the port
+  adapters; each command resolves its store path and builds `Gamio.Context`
+  with `Gamio.Commands.Shared.context/3`. Gamio itself never calls `Mix`
   at runtime: the escript has no Mix project; only the Elixir extractor,
   inside the target, does.
 - `System.halt/1` is called only in the escript's `main/1`.

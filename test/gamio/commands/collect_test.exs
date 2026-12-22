@@ -94,6 +94,30 @@ defmodule Gamio.Commands.CollectTest do
     end)
   end
 
+  test "records the start before the extractor runs and the finish after it" do
+    root = Sandbox.git_repo()
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.write!(Path.join(root, "mix.exs"), "defmodule Sample do end\n")
+    track(root)
+
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+    fixture = Sandbox.fixture("valid_v1.jsonl")
+    body = "#!/bin/sh\nsleep 1\ncat #{fixture} > \"$4\"\nexit 0\n"
+    Sandbox.write_executable(bin, "gamio-extract-elixir", body)
+
+    with_path(bin, fn ->
+      assert {:ok, _result} = call(root)
+
+      assert {:ok, %{data: %{"runs" => [run]}}} =
+               Gamio.API.run("runs", [], %{"cwd" => root})
+
+      {:ok, started, 0} = DateTime.from_iso8601(run["started_at"])
+      {:ok, finished, 0} = DateTime.from_iso8601(run["finished_at"])
+      assert DateTime.diff(finished, started, :millisecond) >= 1_000
+    end)
+  end
+
   test "fails with the captured output when the extractor exits non-zero and stores nothing" do
     root = Sandbox.git_repo()
     on_exit(fn -> File.rm_rf!(root) end)

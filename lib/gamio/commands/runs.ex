@@ -4,7 +4,7 @@ defmodule Gamio.Commands.Runs do
   the current HEAD of each recorded root.
   """
 
-  alias Gamio.Commands.Options
+  alias Gamio.Commands.{Options, Shared}
 
   @default_limit 20
 
@@ -23,7 +23,7 @@ defmodule Gamio.Commands.Runs do
          :ok <- require_no_args(args),
          {:ok, limit} <- limit(opts),
          {:ok, %{runs: runs, total: total}} <-
-           adapters[:store].list_runs(context(opts, adapters), limit) do
+           adapters[:store].list_runs(Shared.context(opts, opts["cwd"], adapters), limit) do
       roots = runs |> Enum.map(& &1["root"]) |> Enum.uniq()
       head_list = Enum.map(roots, fn root -> {root, adapters[:git].head(root)} end)
       head_map = Map.new(head_list)
@@ -49,13 +49,6 @@ defmodule Gamio.Commands.Runs do
           _other -> {:error, o4()}
         end
     end
-  end
-
-  defp context(opts, adapters) do
-    cwd = opts["cwd"]
-    db_path = Map.get(opts, "db") || Path.join(cwd, ".gamio/facts.db")
-
-    Gamio.Context.new(db_path, adapters[:store], adapters[:git])
   end
 
   defp describe(runs, head_map) do

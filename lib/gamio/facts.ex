@@ -331,9 +331,11 @@ defmodule Gamio.Facts do
   end
 
   defp check_references(records) do
-    unit_names = for {"unit", _number, record} <- records, do: record.name
-    group_names = for {"group", _number, record} <- records, do: record.name
-    kind_names = for {"edge_kind", _number, record} <- records, do: record.name
+    unit_names = for {"unit", _number, record} <- records, into: MapSet.new(), do: record.name
+    group_names = for {"group", _number, record} <- records, into: MapSet.new(), do: record.name
+
+    kind_names =
+      for {"edge_kind", _number, record} <- records, into: MapSet.new(), do: record.name
 
     Enum.reduce_while(records, :ok, fn record, :ok ->
       case check_record_references(record, unit_names, group_names, kind_names) do

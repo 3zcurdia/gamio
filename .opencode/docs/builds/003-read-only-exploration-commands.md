@@ -124,7 +124,7 @@ data, optionally with Mermaid text for `graph`.
 ### 2.4 Conventions
 
 1. **Dependencies point inward.** The five command modules depend on
-   `Gamio.FactStore` (through `adapters[:store]`) and pure modules under
+   `Gamio.Ports.FactStore` (through `adapters[:store]`) and pure modules under
    `lib/gamio/query/`, never on `Gamio.Store.SQLite` or `Exqlite`. Tell:
    `grep -rn "Exqlite" lib/gamio/commands lib/gamio/query lib/gamio/render lib/gamio/analysis lib/gamio/ports lib/gamio/facts.ex lib/gamio/api.ex` prints no lines.
 2. **Read-only by default.** Every command opens the store with
@@ -165,8 +165,8 @@ data, optionally with Mermaid text for `graph`.
    `grep -rn "IO.puts\|IO.write" lib/gamio/commands lib/gamio/query lib/gamio/render lib/gamio/analysis` prints no lines.
 8. **Exqlite is referenced only inside `lib/gamio/store/sqlite/`.** The
    commands call `adapters[:store]`; `Gamio.Store.SQLite` implements every
-   `Gamio.FactStore` callback with `@impl true` and delegates to `Reader`.
-   Tell: every `Gamio.FactStore` callback has an `@impl true` function in
+   `Gamio.Ports.FactStore` callback with `@impl true` and delegates to `Reader`.
+   Tell: every `Gamio.Ports.FactStore` callback has an `@impl true` function in
    `lib/gamio/store/sqlite.ex` and `mix compile --warnings-as-errors` is
    clean.
 9. **Pure modules stay pure.** `lib/gamio/query/` and `lib/gamio/render/`
@@ -4776,9 +4776,9 @@ reword anything else.
    ```
 
 5. In §3 "Ports", replace the line
-   ``- `Gamio.FactStore` — implemented by the SQLite store.``
+   ``- `Gamio.Ports.FactStore` — implemented by the SQLite store.``
    with
-   ``- `Gamio.FactStore` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers and graph views with collapsed edges).``
+   ``- `Gamio.Ports.FactStore` — implemented by the SQLite store: writes runs and serves the read-only exploration reads (run resolution, describe data, run-scoped queries, module dossiers and graph views with collapsed edges).``
    After the `Gamio.Analysis` bullet paragraph (ending `(feature 004).`),
    add the bullet:
    ``- `Gamio.Analysis.Catalog` — lists the analyses matching a run's languages; returns `[]` until feature 004 fills it. File: `lib/gamio/analysis/catalog.ex` (feature 003).``

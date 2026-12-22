@@ -252,7 +252,7 @@ the choice visible in the call and in `describe`.
   optional `edge_kinds` list; `boundaries.cross_app` accepts `allowed` and
   `boundaries.namespace_leaks` accepts `internal_segment` (default
   `Internal`). An unknown parameter is refused with a message that names
-  the valid parameters. `Gamio.FactStore` gains a run-snapshot read callback
+  the valid parameters. `Gamio.Ports.FactStore` gains a run-snapshot read callback
   implemented by the SQLite reader over a read-only connection; the store
   file is never written.
 - **Screens and routes:** `collect` gains `xref` among the valid `--phases`
@@ -316,7 +316,7 @@ the choice visible in the call and in `describe`.
   read-only `SELECT` queries over the existing fact tables in the new
   snapshot callback; any open or query error returns the existing plain
   store message, and the connection is closed on every path. The owning
-  module is `Gamio.Store.SQLite.Reader` behind `Gamio.FactStore`.
+  module is `Gamio.Store.SQLite.Reader` behind `Gamio.Ports.FactStore`.
 - **No network, no git and no new external program.** `analyze` runs no
   subprocess and reads no environment variable; no new dependency is
   added.

@@ -3,11 +3,10 @@ defmodule Gamio.Interface.CLI do
   The `gamio` escript entry point.
 
   It parses arguments, calls `Gamio.API` and prints one compact JSON document
-  on stdout: `%{"ok" => false, "error" => message}` with exit status 1. No
-  command is registered yet, so every call fails; the success document
-  (`%{"ok" => true, "data" => ...}`, status 0) lands with the first
-  registered command in feature 001. It contains no business logic and no
-  output wrapper: it encodes the result map with `Jason.encode!/1` itself.
+  on stdout: `%{"ok" => true, "data" => ...}` with exit status 0, or
+  `%{"ok" => false, "error" => message}` with exit status 1. It contains no
+  business logic and no output wrapper: it encodes the result map with
+  `Jason.encode!/1` itself.
   """
 
   alias Gamio.API
@@ -25,7 +24,7 @@ defmodule Gamio.Interface.CLI do
     {json, status} =
       case NativeLibs.ensure() do
         :ok -> run(argv)
-        {:error, message} -> {Jason.encode!(%{"ok" => false, "error" => message}), 1}
+        {:error, message} -> {encode_error(message), 1}
       end
 
     IO.puts(json)
@@ -35,9 +34,10 @@ defmodule Gamio.Interface.CLI do
   @doc """
   Handles one command line without any input or output.
 
-  The command is the first element of `argv` that does not start with `"-"`,
-  or `nil` when there is none; the args are all the other elements in their
-  original order. The remaining elements are parsed into options, the
+  The command is the first element of `argv` that is neither an option nor
+  the value of an option (`--name value` takes the next element as its
+  value), or `nil` when there is none; the args are all the other elements in
+  their original order. The remaining elements are parsed into options, the
   working directory is added, and `Gamio.API.run/3` decides the answer:
   `{json, status}` is the success document with status 0, or one error
   document with status 1.
@@ -48,7 +48,7 @@ defmodule Gamio.Interface.CLI do
 
     case parse(command, rest) do
       {:error, message} ->
-        {Jason.encode!(%{"ok" => false, "error" => message}), 1}
+        {encode_error(message), 1}
 
       {:ok, args, opts} ->
         opts = Map.put(opts, "cwd", File.cwd!())
@@ -58,7 +58,7 @@ defmodule Gamio.Interface.CLI do
             {encode(data, warnings), 0}
 
           {:error, message} ->
-            {Jason.encode!(%{"ok" => false, "error" => message}), 1}
+            {encode_error(message), 1}
         end
     end
   end
@@ -101,11 +101,33 @@ defmodule Gamio.Interface.CLI do
     Jason.encode!(map)
   end
 
-  defp split(argv) do
-    case Enum.split_while(argv, &String.starts_with?(&1, "-")) do
-      {flags, []} -> {nil, flags}
-      {flags, [command | rest]} -> {command, flags ++ rest}
+  # Error messages may quote paths and output from outside Gamio, so they are
+  # made valid UTF-8 before encoding; the document must always encode.
+  defp encode_error(message) do
+    Jason.encode!(%{"ok" => false, "error" => String.replace_invalid(message)})
+  end
+
+  defp split(argv), do: split(argv, [])
+
+  defp split([], flags), do: {nil, Enum.reverse(flags)}
+
+  defp split([element | rest], flags) do
+    cond do
+      String.starts_with?(element, "--") and not String.contains?(element, "=") ->
+        split_value(element, rest, flags)
+
+      String.starts_with?(element, "-") ->
+        split(rest, [element | flags])
+
+      true ->
+        {element, Enum.reverse(flags) ++ rest}
     end
+  end
+
+  defp split_value(element, [], flags), do: {nil, Enum.reverse([element | flags])}
+
+  defp split_value(element, [value | rest], flags) do
+    split(rest, [value, element | flags])
   end
 
   defp walk([], args, opts), do: {:ok, Enum.reverse(args), opts}

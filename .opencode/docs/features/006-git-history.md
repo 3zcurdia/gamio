@@ -128,7 +128,7 @@ engineering interviews recorded below.
 | Q4 | Do the outline's twelve candidate acceptance criteria, two stories, four roles and out-of-scope list stand unchanged? | Keep all 12 (Recommended). |
 | G1 | Corrections to the Gate 1 product summary? | Product summary is correct. |
 | E1 | Feature 001 AC9 refuses `collect` on a non-git or no-commit directory, but AC2 asks the history phase to report its status with other phases unaffected. How is the conflict resolved? | Allow collect, skip history (Recommended) — dirty git repositories stay refused; non-git, no-commit and git-missing roots run the extractors and store a run with empty `git_sha` and history `skipped`. |
-| E2 | How is history read: git CLI or `.git` files directly? | Git CLI adapter (Recommended) — extend `Gamio.Git` and `Gamio.Git.CLI` with `history/1` using `git log`, `git ls-files` and `rev-parse` with argument lists and the existing 10-second timeout. |
+| E2 | How is history read: git CLI or `.git` files directly? | Git CLI adapter (Recommended) — extend `Gamio.Ports.Git` and `Gamio.Git.CLI` with `history/1` using `git log`, `git ls-files` and `rev-parse` with argument lists and the existing 10-second timeout. |
 | E3 | How are author identities counted and automated commits treated? | Mailmap, count all authors (Recommended) — resolve names through git's mailmap and count every non-merge commit including automated authors; no bot-name heuristic, with a caveat in the finding. |
 | E4 | What data shape stores history? | Three normalized tables (Recommended) — `history_runs`, `history_commits` and `history_commit_files`, plus `history_files` for the tracked files at collect needed by the still-exists rule; schema version moves to 3 with a migration. |
 | E5 | What dates does the default window cover and what format do parameters take? | Anchor at newest commit (Recommended) — optional inclusive `YYYY-MM-DD` `since` and `until`; default window is 365 days ending at the newest stored commit date (or at `until` when given), so the same run is deterministic. |
@@ -302,7 +302,7 @@ roll back the whole run (design rule 3) and existing callers stay valid.
 
 ### 2.3 External dependencies
 
-- **git (the program), through `Gamio.Git.CLI` behind the `Gamio.Git`
+- **git (the program), through `Gamio.Git.CLI` behind the `Gamio.Ports.Git`
   behaviour.** Relied on to read commit metadata and touched files with
   `git -c log.showSignature=false log --no-color --use-mailmap --no-renames --full-history --relative --date=short --name-only -z -- . ":(exclude).gamio"`,
   the tracked file list with `git ls-files -z -- . ":(exclude).gamio"`, and

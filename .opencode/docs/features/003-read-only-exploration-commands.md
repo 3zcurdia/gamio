@@ -180,7 +180,7 @@ E1–E8 were confirmed at Gate 2.
 | E4 | How should `--where`, `--fields` and `--order` be encoded for `find`? | JSON arguments: `--where` object mapping field to scalar equality or an operator object (`eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `in`); `--fields` array of field names; `--order` array of `"field"` or `"field asc|desc"`. |
 | E5 | What should `module --depth N` control? | `incoming`/`outgoing` stay the direct edges; `--depth N` (default 1, max 3) adds a `neighbors` list of unit summaries reachable within N hops in either direction. |
 | E6 | What contract should `graph` implement? | Explicit scopes `all` (default), `unit:NAME`, `group:NAME`; direction `out|in|both` (default `both`); depth 1..5 (default 1); `--edge-kinds` subset of the run's declared kinds; format json returns `{nodes, edges}`, format mermaid returns the same plus a `mermaid` key. |
-| E7 | Which shape should the new query and store code take? | Semantic `Gamio.FactStore` read callbacks (`resolve_run`, `describe_run`, `query`, `module_info`, `graph`) implemented by the SQLite store/reader; pure modules under `lib/gamio/query/` (`Guard`, `Schema`, `Params`, `Builder`); `Gamio.Render.Mermaid`; `Gamio.Analysis.Catalog.list/1` returning `[]` until 004. |
+| E7 | Which shape should the new query and store code take? | Semantic `Gamio.Ports.FactStore` read callbacks (`resolve_run`, `describe_run`, `query`, `module_info`, `graph`) implemented by the SQLite store/reader; pure modules under `lib/gamio/query/` (`Guard`, `Schema`, `Params`, `Builder`); `Gamio.Render.Mermaid`; `Gamio.Analysis.Catalog.list/1` returning `[]` until 004. |
 | G1 | Gate 1 product summary corrections? | None. |
 | G2 | Gate 2 engineering design corrections? | None. |
 | A1 | Plan audit 2026-12-22: which Elixir is the minimum? | 1.18 (decision D-15); `String.replace_invalid/1` is used. |
@@ -227,7 +227,7 @@ all runs. Option B: run the raw SQL over the whole store and use `--run` only
 as a check. Chosen: A, because every command reads the chosen run, and a
 temporary schema does not touch the store file (design rules 5 and 10).
 
-**Store boundary and query modules.** Option A: extend `Gamio.FactStore`
+**Store boundary and query modules.** Option A: extend `Gamio.Ports.FactStore`
 with semantic read callbacks (`resolve_run`, `describe_run`, `query`,
 `module_info`, `graph`), implemented by the SQLite store through its reader,
 with pure `Gamio.Query.Schema` (table, column and entity metadata),
@@ -277,7 +277,7 @@ placeholder opinions).
   (pure tokenizer) and the store's read-only connection; run resolution
   (`resolve_run`), run-scoped querying with temporary views, pagination,
   module assembly and graph selection live in the SQLite store reader behind
-  `Gamio.FactStore`; option parsing and orchestration live in
+  `Gamio.Ports.FactStore`; option parsing and orchestration live in
   `lib/gamio/commands/` with shared helpers in `Gamio.Commands.Read`;
   structured find parsing and SQL building live in `Gamio.Query.Builder`,
   with table/column/entity metadata in `Gamio.Query.Schema` and `--params`

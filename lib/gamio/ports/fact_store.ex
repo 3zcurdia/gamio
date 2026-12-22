@@ -1,4 +1,4 @@
-defmodule Gamio.FactStore do
+defmodule Gamio.Ports.FactStore do
   @moduledoc "The behaviour every fact store implements; the SQLite store implements it today."
 
   @type run_attrs :: %{
