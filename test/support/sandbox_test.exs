@@ -1,5 +1,5 @@
 defmodule Gamio.Test.SandboxTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Test.Sandbox
 

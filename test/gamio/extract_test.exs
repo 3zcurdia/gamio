@@ -1,5 +1,5 @@
 defmodule Gamio.ExtractTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Extract
   alias Gamio.Test.Sandbox
@@ -32,6 +32,14 @@ defmodule Gamio.ExtractTest do
     assert Extract.detect(dir, "Go!") ==
              {:error, ~s(Option --language needs a lower-case language id, got "Go!".)}
   end
+end
+
+# Sync: this module replaces PATH, which is global to the VM.
+defmodule Gamio.ExtractExecutableTest do
+  use ExUnit.Case
+
+  alias Gamio.Extract
+  alias Gamio.Test.Sandbox
 
   test "executable/1 returns the path or an error naming the executable" do
     original = System.get_env("PATH")

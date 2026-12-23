@@ -1,5 +1,5 @@
 defmodule Gamio.Store.SQLite.SchemaTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Store.SQLite
   alias Gamio.Test.Sandbox

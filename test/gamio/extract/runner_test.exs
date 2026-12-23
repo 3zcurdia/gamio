@@ -1,5 +1,5 @@
 defmodule Gamio.Extract.RunnerTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Extract.Runner
   alias Gamio.Test.Sandbox

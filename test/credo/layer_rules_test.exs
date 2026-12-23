@@ -1,7 +1,7 @@
 Code.require_file("../../credo/checks/layer_rules.ex", __DIR__)
 
 defmodule Gamio.Credo.LayerRulesTest do
-  use Credo.Test.Case, async: false
+  use Credo.Test.Case, async: true
 
   alias Gamio.Credo.LayerRules
 

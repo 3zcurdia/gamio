@@ -1,5 +1,5 @@
 defmodule Gamio.Commands.AnalyzeTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Interface.CLI
   alias Gamio.Store.SQLite.Writer

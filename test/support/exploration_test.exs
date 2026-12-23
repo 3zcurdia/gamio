@@ -1,5 +1,5 @@
 defmodule Gamio.Test.ExplorationTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Store.SQLite.Reader
   alias Gamio.Test.{Exploration, Sandbox}

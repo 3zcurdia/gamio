@@ -1,5 +1,5 @@
 defmodule Gamio.Commands.ReportTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Commands.Options
   alias Gamio.Commands.Report

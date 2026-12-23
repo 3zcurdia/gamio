@@ -1,5 +1,5 @@
 defmodule Gamio.Git.CLITest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Git.CLI
   alias Gamio.Test.Sandbox
@@ -189,26 +189,6 @@ defmodule Gamio.Git.CLITest do
     assert length(history.commits) == 1
   end
 
-  test "history/1 reports skipped reasons for unusable roots and git" do
-    plain = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(plain) end)
-    no_commit = Sandbox.git_repo_without_commit()
-    on_exit(fn -> File.rm_rf!(no_commit) end)
-
-    assert CLI.history(plain) == {:error, %{status: "skipped", message: "not a git repository"}}
-    assert CLI.history(no_commit) == {:error, %{status: "skipped", message: "has no commit yet"}}
-
-    assert CLI.history(Path.join(plain, "missing")) ==
-             {:error, %{status: "skipped", message: "the directory does not exist"}}
-
-    original = System.get_env("PATH")
-    on_exit(fn -> System.put_env("PATH", original) end)
-    bin = Sandbox.tmp_dir()
-    on_exit(fn -> File.rm_rf!(bin) end)
-    System.put_env("PATH", bin)
-    assert CLI.history(bin) == {:error, %{status: "skipped", message: "git is not installed"}}
-  end
-
   test "parse_log/1 splits commits and files, sorts them and replaces invalid UTF-8" do
     output =
       <<0x1E, "h2", 0x1F, "Bob", 0x1F, "2026-02-03", 0x1F, "p1", 0x1F, "bad ", 0xFF, " subject",
@@ -280,5 +260,33 @@ defmodule Gamio.Git.CLITest do
            ]
 
     assert history.files == ["lib/a.ex"]
+  end
+end
+
+# Sync: this module replaces PATH, which is global to the VM.
+defmodule Gamio.Git.CLIWithoutGitTest do
+  use ExUnit.Case
+
+  alias Gamio.Git.CLI
+  alias Gamio.Test.Sandbox
+
+  test "history/1 reports skipped reasons for unusable roots and git" do
+    plain = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(plain) end)
+    no_commit = Sandbox.git_repo_without_commit()
+    on_exit(fn -> File.rm_rf!(no_commit) end)
+
+    assert CLI.history(plain) == {:error, %{status: "skipped", message: "not a git repository"}}
+    assert CLI.history(no_commit) == {:error, %{status: "skipped", message: "has no commit yet"}}
+
+    assert CLI.history(Path.join(plain, "missing")) ==
+             {:error, %{status: "skipped", message: "the directory does not exist"}}
+
+    original = System.get_env("PATH")
+    on_exit(fn -> System.put_env("PATH", original) end)
+    bin = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(bin) end)
+    System.put_env("PATH", bin)
+    assert CLI.history(bin) == {:error, %{status: "skipped", message: "git is not installed"}}
   end
 end

@@ -1,5 +1,5 @@
 defmodule Gamio.Commands.IngestTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Git.CLI
   alias Gamio.Store.SQLite

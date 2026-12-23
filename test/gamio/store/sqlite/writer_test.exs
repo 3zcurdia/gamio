@@ -1,5 +1,5 @@
 defmodule Gamio.Store.SQLite.WriterTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Store.SQLite.Writer
   alias Gamio.Test.{Exploration, Sandbox}

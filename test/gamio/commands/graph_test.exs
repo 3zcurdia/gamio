@@ -1,5 +1,5 @@
 defmodule Gamio.Commands.GraphTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Gamio.Interface.CLI
   alias Gamio.Test.{Exploration, Sandbox}
