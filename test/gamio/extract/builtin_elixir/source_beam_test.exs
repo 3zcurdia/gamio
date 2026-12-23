@@ -141,8 +141,8 @@ defmodule Gamio.Extract.BuiltinElixir.SourceBeamTest do
                {7, 9},
                3,
                1,
-               false,
-               false
+               true,
+               true
              )
            ]
 

@@ -29,4 +29,4 @@
 {"arity":2,"complexity":1,"documented":false,"file":"lib/sample_app/greeter.ex","kind":"def","line_end":7,"line_start":5,"loc":3,"name":"greet","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Greeter"}
 {"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/macros.ex","kind":"defmacro","line_end":8,"line_start":4,"loc":5,"name":"twice","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Macros"}
 {"arity":1,"complexity":1,"documented":true,"file":"lib/sample_app/repo.ex","kind":"def","line_end":9,"line_start":7,"loc":3,"name":"insert","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Repo"}
-{"arity":1,"complexity":1,"documented":false,"file":"lib/sample_app/worker.ex","kind":"def","line_end":9,"line_start":7,"loc":3,"name":"init","public":true,"record":"symbol","specced":false,"unit":"SampleApp.Worker"}
+{"arity":1,"complexity":1,"documented":true,"file":"lib/sample_app/worker.ex","kind":"def","line_end":9,"line_start":7,"loc":3,"name":"init","public":true,"record":"symbol","specced":true,"unit":"SampleApp.Worker"}

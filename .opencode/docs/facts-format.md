@@ -240,8 +240,17 @@ How `gamio collect` finds and runs an extractor.
 - Parses source with `Code.string_to_quoted/2` and
   `static_atoms_encoder: fn token, _meta -> {:ok, token} end`, and turns the
   atoms that `:beam_lib` returns into strings before writing them.
-- Its optional importer phases are coverage (Erlang .coverdata read with OTP
-  :cover), credo (JSON exported by mix credo --format json) and ecto (source
+- Records definitions wherever the module body holds them, also below `if` and
+  `for`. It skips `quote`, whose code belongs to another module. A definition
+  or module whose name is computed (`def unquote(name)(…)`) is `unresolved`.
+- Marks a callback, which is a function with `@impl` or a public function of a
+  `defimpl`, as `documented` and `specced`: its behaviour or protocol documents
+  and types it.
+- With dependencies included, the xref phase also compiles the sources of each
+  direct dependency with the tracer, in memory only, so `_build` keeps what Mix
+  wrote. A dependency that does not compile this way is `unresolved`.
+- Its optional importer phases are coverage (one or more Erlang .coverdata
+  files read with OTP :cover), credo (JSON exported by mix credo --format json) and ecto (source
   AST); they declare and write the ecto_assoc edge kind.
 
 ## 6. Language mappings

@@ -3,6 +3,8 @@ defmodule Gamio.Extract.BuiltinElixir.XrefTest do
 
   import Gamio.Test.ExtractHelpers
 
+  alias Gamio.Test.ElixirProject
+
   test "xref phase records the edge kinds and each kind of cross-reference with file and line" do
     root = project(:single_project, false)
 
@@ -124,6 +126,69 @@ defmodule Gamio.Extract.BuiltinElixir.XrefTest do
            ]
   end
 
+  test "include_deps records the references inside a dependency without touching its build" do
+    root = project(:path_dep_project, false)
+    write_dep_caller(root)
+    ElixirProject.compile_project(root)
+    beams = Path.wildcard(Path.join(root, "_build/dev/lib/dep_app/ebin/*.beam"))
+    before = Map.new(beams, &{&1, File.read!(&1)})
+
+    without = extract(root, "out.jsonl", phases: ["xref"])
+    assert Enum.filter(records_named(without, "edge"), &(&1["from_unit"] =~ "DepApp")) == []
+
+    records = extract(root, "out2.jsonl", phases: ["xref"], include_deps: true)
+
+    assert Enum.filter(records_named(records, "edge"), &(&1["from_unit"] =~ "DepApp")) == [
+             %{
+               "record" => "edge",
+               "kind" => "remote_call",
+               "from_unit" => "DepApp.Caller",
+               "from_symbol" => nil,
+               "to_unit" => "DepApp",
+               "to_symbol" => %{"name" => "ping", "arity" => 0},
+               "file" => "dep_app/lib/dep_app/caller.ex",
+               "line" => 2
+             }
+           ]
+
+    assert records_named(records, "unresolved") == []
+    assert length(beams) == 2
+    assert Map.new(beams, &{&1, File.read!(&1)}) == before
+  end
+
+  test "a dependency that cannot be traced is unresolved and the project's edges remain" do
+    root = project(:path_dep_project, false)
+    write_dep_caller(root)
+
+    write_extra(root, "dep_app/lib/dep_app/once.ex", """
+    defmodule DepApp.Once do
+      if :code.which(__MODULE__) != :non_existing, do: raise("compiled twice")
+    end
+    """)
+
+    write_extra(root, "lib/sample_app/uses_dep.ex", """
+    defmodule SampleApp.UsesDep do
+      def ping, do: DepApp.ping()
+    end
+    """)
+
+    ElixirProject.compile_project(root)
+    records = extract(root, "out.jsonl", phases: ["xref"], include_deps: true)
+
+    assert phase_view(records)["xref"]["status"] == "ok"
+
+    assert [%{"phase" => "xref", "ref" => "dep_app", "file" => nil, "reason" => reason}] =
+             records_named(records, "unresolved")
+
+    assert reason =~ "cannot trace the whole dependency: "
+    assert reason =~ "compiled twice"
+
+    assert Enum.any?(
+             records_named(records, "edge"),
+             &({&1["from_unit"], &1["to_unit"]} == {"SampleApp.UsesDep", "DepApp"})
+           )
+  end
+
   test "a source-only run records no cross-reference records" do
     root = project(:single_project, false)
     records = extract(root, "out.jsonl", phases: ["source"])
@@ -157,5 +222,13 @@ defmodule Gamio.Extract.BuiltinElixir.XrefTest do
     assert view["source"]["status"] == "ok"
     assert records_named(records, "edge_kind") == []
     assert records_named(records, "edge") == []
+  end
+
+  defp write_dep_caller(root) do
+    write_extra(root, "dep_app/lib/dep_app/caller.ex", """
+    defmodule DepApp.Caller do
+      def call, do: DepApp.ping()
+    end
+    """)
   end
 end

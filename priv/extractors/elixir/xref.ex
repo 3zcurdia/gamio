@@ -1,7 +1,7 @@
 defmodule FactsExtractor.Xref do
   @moduledoc false
 
-  alias FactsExtractor.Facts
+  alias FactsExtractor.{Facts, Source}
 
   @kinds [
     {"alias", false, "an alias of another module; an alias alone creates no dependency"},
@@ -36,16 +36,77 @@ defmodule FactsExtractor.Xref do
   def collect(cwd, internal) do
     :persistent_term.put(@collector, self())
     result = Mix.Task.run("compile", @compile_args)
+    failed = if compiled?(result), do: trace_dependencies(internal), else: []
     events = drain([])
     :persistent_term.erase(@collector)
 
     if compiled?(result) do
       project = project_modules(internal)
       edges = Enum.flat_map(events, &edge(&1, cwd, project))
-      {:ok, edges |> drop_covered_references() |> Facts.references()}
+      {:ok, edges |> drop_covered_references() |> Facts.references(), failed}
     else
       {:error, failure(result)}
     end
+  end
+
+  # `mix compile` leaves dependencies alone, so their sources are compiled here,
+  # in memory only: `_build` keeps the files that Mix wrote. A dependency that
+  # does not compile this way becomes one unresolved record.
+  defp trace_dependencies(internal) do
+    env = Mix.env()
+    options = Code.compiler_options()
+
+    # Mix compiles dependencies in the prod environment.
+    Mix.env(:prod)
+    Code.put_compiler_option(:ignore_module_conflict, true)
+
+    try do
+      internal["groups"] |> Enum.filter(& &1["external"]) |> Enum.flat_map(&trace_dependency/1)
+    after
+      Mix.env(env)
+      Code.put_compiler_option(:ignore_module_conflict, options.ignore_module_conflict)
+    end
+  end
+
+  defp trace_dependency(group) do
+    case Source.group_files(group) do
+      [] -> []
+      files -> group |> compile_in_memory(files) |> dependency_result(group)
+    end
+  rescue
+    error -> dependency_result({:raised, Exception.message(error)}, group)
+  end
+
+  # The tracer is set after `mix.exs` is loaded, whose modules are not facts.
+  defp compile_in_memory(%{"mix_app" => app, "dir" => dir}, files) do
+    Mix.Project.in_project(app, dir, fn _module ->
+      tracers = Code.get_compiler_option(:tracers)
+      Code.put_compiler_option(:tracers, [FactsExtractor.Xref.Tracer])
+
+      try do
+        Kernel.ParallelCompiler.compile(files, return_diagnostics: true)
+      after
+        Code.put_compiler_option(:tracers, tracers)
+      end
+    end)
+  end
+
+  defp dependency_result({:ok, _modules, _info}, _group), do: []
+
+  defp dependency_result({:error, diagnostics, _info}, group),
+    do: dependency_result({:raised, Enum.map_join(diagnostics, "; ", &message/1)}, group)
+
+  defp dependency_result({:raised, text}, group) do
+    [
+      %{
+        "record" => "unresolved",
+        "phase" => "xref",
+        "ref" => group["name"],
+        "reason" => "cannot trace the whole dependency: " <> hd(String.split(text, "\n")),
+        "file" => nil,
+        "line" => nil
+      }
+    ]
   end
 
   def keep_recorded(edges, units) do

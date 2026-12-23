@@ -6,6 +6,8 @@ defmodule Gamio.Commands.Collect do
 
   Elixir runs built in (`Gamio.Extract.BuiltinElixir`); the `phases`,
   `include-deps`, `coverage` and `credo-json` options apply to it only.
+  `coverage` is one path or a list of paths: an umbrella project exports one
+  file per child application.
   """
 
   alias Gamio.Commands.Options
@@ -73,11 +75,17 @@ defmodule Gamio.Commands.Collect do
       {:ok,
        %{
          phases: phases |> add_phase("coverage", coverage) |> add_phase("credo", credo_json),
-         coverage: expand(coverage, opts["cwd"]),
+         coverage: coverage |> List.wrap() |> Enum.map(&expand(&1, opts["cwd"])) |> Enum.uniq(),
          credo_json: expand(credo_json, opts["cwd"]),
          given?: coverage != nil or credo_json != nil
        }}
     end
+  end
+
+  defp require_path(phase, option, paths, phases) when is_list(paths) do
+    if "" in paths,
+      do: {:error, o10(option)},
+      else: require_path(phase, option, hd(paths), phases)
   end
 
   defp require_path(_phase, option, "", _phases), do: {:error, o10(option)}

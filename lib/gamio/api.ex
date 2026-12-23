@@ -95,7 +95,7 @@ defmodule Gamio.API do
             "coverage",
             "PATH",
             nil,
-            "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata); adds the coverage phase (elixir only)."
+            "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata, one per child of an umbrella); repeat the option to import several; adds the coverage phase (elixir only)."
           ),
           option(
             "credo-json",
@@ -108,7 +108,7 @@ defmodule Gamio.API do
             "include-deps",
             "true|false",
             "false",
-            "Also record the facts of dependencies (elixir only)."
+            "Also record the facts of direct dependencies, with the references inside them (elixir only)."
           ),
           option(
             "language",

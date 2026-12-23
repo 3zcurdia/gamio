@@ -28,9 +28,12 @@ defmodule FactsExtractor.Main do
     {source_phase, source_units, symbols, source_unresolved} =
       run_source(cwd, requested, internal)
 
-    {xref_phase, edge_kinds, traced} = run_xref(cwd, requested, internal, source_phase)
+    {xref_phase, edge_kinds, traced, untraced} =
+      run_xref(cwd, requested, internal, source_phase)
+
     {beam_phase, units, beam_unresolved} = run_beam(cwd, requested, internal, source_units)
-    {edges, xref_unresolved} = Xref.keep_recorded(traced, units)
+    {edges, unrecorded} = Xref.keep_recorded(traced, units)
+    xref_unresolved = untraced ++ unrecorded
 
     {coverage_phase, coverage, coverage_unresolved} =
       run_coverage(args, requested, units, symbols)
@@ -64,6 +67,9 @@ defmodule FactsExtractor.Main do
       "issues" => issues
     })
   end
+
+  defp parse_args(["--coverage", path | rest], acc),
+    do: parse_args(rest, Map.update(acc, "coverage", [path], &(&1 ++ [path])))
 
   defp parse_args(["--" <> key, value | rest], acc),
     do: parse_args(rest, Map.put(acc, key, value))
@@ -114,27 +120,28 @@ defmodule FactsExtractor.Main do
   end
 
   defp run_xref(_cwd, _requested, nil, _source_phase) do
-    {Facts.phase("xref", "skipped", "groups phase failed", %{}), [], []}
+    {Facts.phase("xref", "skipped", "groups phase failed", %{}), [], [], []}
   end
 
   defp run_xref(_cwd, _requested, _internal, %{"status" => "failed"}) do
-    {Facts.phase("xref", "skipped", "source phase failed", %{}), [], []}
+    {Facts.phase("xref", "skipped", "source phase failed", %{}), [], [], []}
   end
 
   defp run_xref(cwd, requested, internal, _source_phase) do
     if "xref" in requested do
       case Xref.collect(cwd, internal) do
-        {:ok, edges} ->
-          {Facts.phase("xref", "ok", "recompiled the project", %{}), Xref.edge_kinds(), edges}
+        {:ok, edges, untraced} ->
+          phase = Facts.phase("xref", "ok", "recompiled the project", %{})
+          {phase, Xref.edge_kinds(), edges, untraced}
 
         {:error, message} ->
-          {Facts.phase("xref", "failed", message, %{}), [], []}
+          {Facts.phase("xref", "failed", message, %{}), [], [], []}
       end
     else
-      {Facts.phase("xref", "skipped", "not requested", %{}), [], []}
+      {Facts.phase("xref", "skipped", "not requested", %{}), [], [], []}
     end
   rescue
-    error -> {Facts.phase("xref", "failed", Exception.message(error), %{}), [], []}
+    error -> {Facts.phase("xref", "failed", Exception.message(error), %{}), [], [], []}
   end
 
   defp xref_counts(%{"status" => "ok"} = phase, edge_kinds, edges, unresolved) do

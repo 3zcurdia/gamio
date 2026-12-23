@@ -67,6 +67,9 @@ With the optional importers:
     mix test --cover --export-coverage NAME         # writes cover/NAME.coverdata
     gamio collect --coverage cover/NAME.coverdata
 
+    # an umbrella writes one file per child: repeat the option
+    gamio collect --coverage apps/a/cover/NAME.coverdata --coverage apps/b/cover/NAME.coverdata
+
     mix credo --format json > credo.json
     gamio collect --credo-json credo.json
 

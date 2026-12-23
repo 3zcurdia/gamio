@@ -1,12 +1,13 @@
 defmodule FactsExtractor.Coverage do
   @moduledoc false
 
-  def collect(path, units, symbols) do
+  # `:cover` adds up the calls of a module that several files cover.
+  def collect(paths, units, symbols) do
     Mix.ensure_application!(:tools)
 
     case start_cover() do
       :ok ->
-        result = import_and_analyse(path, units, symbols)
+        result = import_and_analyse(paths, units, symbols)
         _ = :cover.stop()
         result
 
@@ -23,8 +24,8 @@ defmodule FactsExtractor.Coverage do
     end
   end
 
-  defp import_and_analyse(path, units, symbols) do
-    with :ok <- import_file(path) do
+  defp import_and_analyse(paths, units, symbols) do
+    with :ok <- import_files(paths) do
       unit_names = MapSet.new(units, & &1["name"])
 
       :cover.imported_modules()
@@ -47,6 +48,12 @@ defmodule FactsExtractor.Coverage do
     do: {:cont, {:ok, {rows ++ coverage, unresolved}}}
 
   defp continue_with({:error, message}, _coverage, _unresolved), do: {:halt, {:error, message}}
+
+  defp import_files([]), do: :ok
+
+  defp import_files([path | rest]) do
+    with :ok <- import_file(path), do: import_files(rest)
+  end
 
   defp import_file(path) do
     case :cover.import(String.to_charlist(path)) do

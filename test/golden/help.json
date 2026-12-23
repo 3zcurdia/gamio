@@ -18,10 +18,10 @@
         "summary": "Run the language extractors, read the git history and store one run; a dirty git repository is refused (the .gamio directory is ignored).",
         "usage": "gamio collect [--root PATH] [--language LANG] [--phases LIST] [--include-deps true|false] [--coverage PATH] [--credo-json PATH] [--db PATH]",
         "options": [
-          {"name": "coverage", "value": "PATH", "default": null, "description": "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata); adds the coverage phase (elixir only)."},
+          {"name": "coverage", "value": "PATH", "default": null, "description": "Erlang cover data file (mix test --cover --export-coverage NAME writes cover/NAME.coverdata, one per child of an umbrella); repeat the option to import several; adds the coverage phase (elixir only)."},
           {"name": "credo-json", "value": "PATH", "default": null, "description": "File written by mix credo --format json; adds the credo phase (elixir only)."},
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
-          {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of dependencies (elixir only)."},
+          {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of direct dependencies, with the references inside them (elixir only)."},
           {"name": "language", "value": "LANG", "default": null, "description": "Collect only this language; default: every language detected under the root."},
           {"name": "phases", "value": "LIST", "default": "source,beam,groups,xref", "description": "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."},
           {"name": "root", "value": "PATH", "default": "<cwd>", "description": "The project root to collect."}

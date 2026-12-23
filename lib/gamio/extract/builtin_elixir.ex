@@ -39,10 +39,10 @@ defmodule Gamio.Extract.BuiltinElixir do
   `:include_deps` (default `false`), `:timeout` in seconds (default 600) and
   `:dir`, a directory for the extractor sources that the caller removes.
   Without `:dir` the sources go to a fresh temporary directory that is
-  removed after the run. `:coverage` (an Erlang cover data file) and
-  `:credo_json` (a `mix credo --format json` file) are paths passed to the
-  extractor as `--coverage` and `--credo-json`; without them nothing is
-  passed.
+  removed after the run. `:coverage` (an Erlang cover data file, or a list of
+  them) and `:credo_json` (a `mix credo --format json` file) are paths passed
+  to the extractor as `--coverage`, once per file, and `--credo-json`; without
+  them nothing is passed.
   """
   @spec run(String.t(), String.t(), keyword()) :: {:ok, String.t()} | {:error, String.t()}
   def run(root, out, opts \\ []) do
@@ -119,7 +119,7 @@ defmodule Gamio.Extract.BuiltinElixir do
 
   defp importer_args(opts) do
     Enum.flat_map([coverage: "--coverage", credo_json: "--credo-json"], fn {key, flag} ->
-      if opts[key], do: [flag, opts[key]], else: []
+      Enum.flat_map(List.wrap(opts[key]), &[flag, &1])
     end)
   end
 

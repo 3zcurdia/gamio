@@ -15,7 +15,7 @@ defmodule FactsExtractor.Groups do
   defp root_group(config, cwd) do
     case config[:app] do
       nil -> []
-      app -> [group(Atom.to_string(app), ".", cwd, false, config)]
+      app -> [group(app, ".", cwd, false, config)]
     end
   end
 
@@ -25,7 +25,7 @@ defmodule FactsExtractor.Groups do
     |> Enum.map(fn {app, path} ->
       dir = Path.expand(path, cwd)
       config = Mix.Project.in_project(app, dir, fn _module -> Mix.Project.config() end)
-      group(Atom.to_string(app), Path.relative_to(dir, cwd), dir, false, config)
+      group(app, Path.relative_to(dir, cwd), dir, false, config)
     end)
   end
 
@@ -48,12 +48,13 @@ defmodule FactsExtractor.Groups do
         []
       end
 
-    group(Atom.to_string(app), Path.relative_to(dir, cwd), dir, true, config)
+    group(app, Path.relative_to(dir, cwd), dir, true, config)
   end
 
-  defp group(name, path, dir, external, config) do
+  defp group(app, path, dir, external, config) do
     %{
-      "name" => name,
+      "name" => Atom.to_string(app),
+      "mix_app" => app,
       "path" => path,
       "dir" => dir,
       "external" => external,

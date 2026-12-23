@@ -15,6 +15,9 @@ defmodule Gamio.Interface.CLI do
   # Options that never take a value: present means "true".
   @flags ["help", "mermaid"]
 
+  # Options that keep every value when repeated; any other option keeps the last.
+  @repeatable ["coverage"]
+
   @doc """
   Runs the command line and exits the VM.
 
@@ -78,7 +81,8 @@ defmodule Gamio.Interface.CLI do
 
   `command` is `nil` when the line holds no command, in which case the rest
   is ignored. Option keys are strings: nothing here turns an option name
-  into an atom. `cwd` is reserved for the working directory the caller adds
+  into an atom. A repeated option keeps its last value, except `coverage`,
+  whose values become a list in the order given. `cwd` is reserved for the working directory the caller adds
   and may not come from the command line.
   """
   @spec parse(String.t() | nil, [String.t()]) ::
@@ -171,7 +175,7 @@ defmodule Gamio.Interface.CLI do
     cond do
       not valid_name?(name) -> {:error, o7(element)}
       name in @flags -> {:error, o8(name)}
-      true -> walk(rest, args, Map.put(opts, name, value))
+      true -> walk(rest, args, put_value(opts, name, value))
     end
   end
 
@@ -188,8 +192,13 @@ defmodule Gamio.Interface.CLI do
   defp next_value(name, [], _args, _opts), do: {:error, o2(name)}
 
   defp next_value(name, [value | tail], args, opts) do
-    walk(tail, args, Map.put(opts, name, value))
+    walk(tail, args, put_value(opts, name, value))
   end
+
+  defp put_value(opts, name, value) when name in @repeatable,
+    do: Map.update(opts, name, value, &(List.wrap(&1) ++ [value]))
+
+  defp put_value(opts, name, value), do: Map.put(opts, name, value)
 
   defp valid_name?(name), do: Regex.match?(~r/^[a-z][a-z0-9-]*$/, name)
 

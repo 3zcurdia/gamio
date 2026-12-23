@@ -41,6 +41,39 @@ defmodule Gamio.Commands.CollectImportersTest do
     assert length(snapshot["coverage"]) == data["counts"]["coverage"]
   end
 
+  test "a repeated --coverage imports the file of every umbrella child" do
+    root = generated(:umbrella_project, false)
+    test_file = "defmodule X do\n  use ExUnit.Case\n  test \"x\", do: assert(true)\nend\n"
+
+    for app <- ["sample_a", "sample_b"] do
+      dir = Path.join([root, "apps", app, "test"])
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "test_helper.exs"), "ExUnit.start()\n")
+      File.write!(Path.join(dir, "x_test.exs"), test_file)
+    end
+
+    File.write!(Path.join(root, ".gitignore"), "/_build/\n/.gamio/\ncover/\n")
+    track(root)
+
+    # The command exits 1 below the coverage threshold, after it wrote the files.
+    System.cmd("mix", ["test", "--cover", "--export-coverage", "all"],
+      cd: root,
+      stderr_to_stdout: true
+    )
+
+    paths = for app <- ["sample_a", "sample_b"], do: "apps/#{app}/cover/all.coverdata"
+    for path <- paths, do: assert(File.exists?(Path.join(root, path)))
+
+    assert {:ok, %{warnings: []}} =
+             call(root, %{"phases" => "groups", "coverage" => paths, "cwd" => root})
+
+    assert {:ok, snapshot} = Reader.analysis_data(db_path(root), 1)
+    assert snapshot["coverage"] |> Enum.map(& &1["unit"]) |> Enum.uniq() == ["SampleA", "SampleB"]
+
+    assert call(root, %{"coverage" => ["x", ""]}) ==
+             {:error, "Option --coverage needs a file path."}
+  end
+
   test "collect --credo-json imports issues without running Credo" do
     root = generated(:single_project, false)
     json = Path.expand("test/fixtures/credo_sample.json")

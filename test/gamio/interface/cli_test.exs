@@ -120,6 +120,13 @@ defmodule Gamio.Interface.CLITest do
     assert CLI.parse("runs", ["--limit", "1", "--limit=2"]) == {:ok, [], %{"limit" => "2"}}
   end
 
+  test "parse/2 keeps every value of a repeated --coverage" do
+    assert CLI.parse("collect", ["--coverage", "a"]) == {:ok, [], %{"coverage" => "a"}}
+
+    assert CLI.parse("collect", ["--coverage", "a", "--coverage=b", "--coverage", "c"]) ==
+             {:ok, [], %{"coverage" => ["a", "b", "c"]}}
+  end
+
   test "encode/2 prints the ok map with warnings and status 0" do
     json = CLI.encode(%{"runs" => []}, [])
 
