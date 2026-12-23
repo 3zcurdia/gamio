@@ -2,7 +2,7 @@
 
 ## What this is
 
-`gamio` is an Elixir/Mix library plus the escript `gamio` (`:gamio`, v0.1.0) — a software
+`gamio` is an Elixir/Mix library plus the escript `gamio` (`:gamio`, v0.2.0) — a software
 archaeology tool built for Elixir projects first and open to other languages. It runs as a
 standalone CLI, outside the analysed project, which never depends on it (decision D-12).
 Facts enter its store only through a facts file written by a language extractor

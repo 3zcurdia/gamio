@@ -52,7 +52,7 @@ defmodule Gamio.Extract.BuiltinElixirTest do
 
     assert header["language"] == "elixir"
     assert header["extractor"] == "gamio-extract-elixir"
-    assert header["extractor_version"] == "0.1.0"
+    assert header["extractor_version"] == "0.2.0"
     assert header["root"] == root
     assert header["toolchain"] == %{"elixir" => System.version(), "otp" => otp}
     assert core_phase_view(records) == expected_default_phases()

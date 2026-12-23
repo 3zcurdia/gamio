@@ -1,4 +1,4 @@
-{"created_at":"2000-01-01T00:00:00Z","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","language":"elixir","record":"header","root":"/fixture/root","schema_version":1,"toolchain":{"elixir":"0.0.0","otp":"0"}}
+{"created_at":"2000-01-01T00:00:00Z","extractor":"gamio-extract-elixir","extractor_version":"0.2.0","language":"elixir","record":"header","root":"/fixture/root","schema_version":1,"toolchain":{"elixir":"0.0.0","otp":"0"}}
 {"counts":{"unit":6},"message":null,"name":"beam","record":"phase","status":"ok"}
 {"counts":{},"message":"not requested","name":"coverage","record":"phase","status":"skipped"}
 {"counts":{},"message":"not requested","name":"credo","record":"phase","status":"skipped"}

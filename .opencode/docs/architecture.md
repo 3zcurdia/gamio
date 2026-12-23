@@ -90,7 +90,7 @@ disagree, this file wins.
 ### 1.1 Monetization
 
 - **Model and price:** none. Gamio is free and open source under the MIT
-  license. The package version is 0.1.0 (`mix.exs`); it is not yet
+  license. The package version is 0.2.0 (`mix.exs`); it is not yet
   published on hex.pm and is installed from source (see `README.md`).
 - **Conversion event:** none. No feature doc will add one.
 - **Payment provider:** none. No feature doc will add one.
@@ -131,7 +131,7 @@ disagree, this file wins.
   dependency, loaded through `requires` in `.credo.exs`. It enforces the
   purity rules of design rule 6 and the domain-layer ban on `Mix`,
   `Exqlite` and `File` (feature 005).
-- Deploy target: nothing hosted. Version 0.1.0 is not yet published; when
+- Deploy target: nothing hosted. Version 0.2.0 is not yet published; when
   released it will be published on hex.pm and
   installed as an escript with `mix escript.install hex gamio`, which builds
   it on the user's machine, so exqlite's native library matches that
