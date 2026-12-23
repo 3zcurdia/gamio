@@ -189,8 +189,8 @@ defmodule Gamio.API do
       ),
       command(
         "graph",
-        "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with Mermaid text.",
-        "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--mermaid] [--run ID] [--db PATH]",
+        "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with a dependency matrix or Mermaid text.",
+        "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--matrix] [--mermaid] [--run ID] [--db PATH]",
         [
           db_option(),
           option(
@@ -229,6 +229,12 @@ defmodule Gamio.API do
             "N",
             "500",
             "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."
+          ),
+          option(
+            "matrix",
+            nil,
+            nil,
+            "Flag without a value: add the dependency matrix, at most 100 names, dependencies first; a mark above the diagonal closes a cycle. Uses only the kinds that are code dependencies unless --edge-kinds is given."
           ),
           option(
             "mermaid",

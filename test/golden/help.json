@@ -66,8 +66,8 @@
       },
       {
         "name": "graph",
-        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with Mermaid text.",
-        "usage": "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--mermaid] [--run ID] [--db PATH]",
+        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with a dependency matrix or Mermaid text.",
+        "usage": "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--matrix] [--mermaid] [--run ID] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "depth", "value": "N", "default": "1", "description": "Hops to follow from the scope, 0 to 5; the default is 0 for a namespace or units scope."},
@@ -77,6 +77,7 @@
           {"name": "language", "value": "LANG", "default": null, "description": "Only units of this language; also chooses between units that share a name."},
           {"name": "level", "value": "unit|group", "default": "unit", "description": "group returns every group with its units and loc, and edges with the declared kinds and the number of code references; --scope, --direction, --depth and --edge-kinds do not apply."},
           {"name": "limit", "value": "N", "default": "500", "description": "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."},
+          {"name": "matrix", "value": null, "default": null, "description": "Flag without a value: add the dependency matrix, at most 100 names, dependencies first; a mark above the diagonal closes a cycle. Uses only the kinds that are code dependencies unless --edge-kinds is given."},
           {"name": "mermaid", "value": null, "default": null, "description": "Flag without a value: add the graph as Mermaid text under the mermaid key."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
           {"name": "scope", "value": "SCOPE", "default": "all", "description": "The part of the graph to return: all, unit:NAME, units:NAME,NAME, group:NAME or namespace:NAME."}

@@ -1024,8 +1024,10 @@ defmodule Gamio.Store.SQLite.Reader do
   collapsed edges (one per language, from, to and kind, with `count` and the
   first reference's `file` and `line`) whose two ends are both nodes.
 
-  At most `limit` edges are returned in (language, from, to, kind) order;
-  `total` counts them all and `truncated` says whether some were left out.
+  `edge_kinds` is a list of names, `nil` for every kind or `:dependency` for
+  the kinds that are code dependencies. At most `limit` edges are returned in
+  (language, from, to, kind) order, or all of them when it is `nil`; `total`
+  counts them all and `truncated` says whether some were left out.
   """
   @spec graph(String.t(), pos_integer(), map()) :: {:ok, map()} | {:error, String.t()}
   def graph(db_path, run_id, opts) do
@@ -1043,13 +1045,14 @@ defmodule Gamio.Store.SQLite.Reader do
          {:ok, keys} <- node_keys(conn, run_id, opts, units, rows),
          {:ok, keys} <- without_tests(conn, run_id, opts, keys) do
       edges = rows |> Enum.filter(&both_in?(&1, keys)) |> collapse_edges()
+      limit = opts.limit || length(edges)
 
       {:ok,
        %{
          "nodes" => keep_units(units, keys),
-         "edges" => Enum.take(edges, opts.limit),
+         "edges" => Enum.take(edges, limit),
          "total" => length(edges),
-         "truncated" => length(edges) > opts.limit
+         "truncated" => length(edges) > limit
        }}
     end
   end
@@ -1079,6 +1082,13 @@ defmodule Gamio.Store.SQLite.Reader do
   defp both_in?(edge, keys) do
     MapSet.member?(keys, {edge["language"], edge["from_unit"]}) and
       MapSet.member?(keys, {edge["language"], edge["to_unit"]})
+  end
+
+  defp allowed_kinds(conn, run_id, :dependency) do
+    sql =
+      "SELECT DISTINCT name FROM edge_kinds WHERE run_id = ? AND dependency = 1 ORDER BY name"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]), do: {:ok, Enum.map(rows, &hd/1)}
   end
 
   defp allowed_kinds(conn, run_id, requested) do

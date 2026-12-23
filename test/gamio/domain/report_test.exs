@@ -111,6 +111,8 @@ defmodule Gamio.ReportTest do
       for i <- 0..100 do
         %{
           "language" => "elixir",
+          "group" => "u",
+          "loc" => 1,
           "name" => "U" <> String.pad_leading(Integer.to_string(i), 3, "0")
         }
       end
@@ -128,6 +130,8 @@ defmodule Gamio.ReportTest do
 
     snapshot = %{
       "edge_kinds" => [%{"language" => "elixir", "name" => "remote_call"}],
+      "groups" => [%{"language" => "elixir", "name" => "u", "external" => false}],
+      "group_edges" => [],
       "units" => units,
       "edges" => [edge]
     }

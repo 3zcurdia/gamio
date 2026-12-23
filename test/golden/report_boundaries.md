@@ -17,6 +17,18 @@ flowchart LR
   n1 -->|remote_call| n0
 ```
 
+## Dependency matrix
+
+A row depends on the column. A number above the diagonal closes a cycle.
+
+```text
+                1 2 3 4
+1 Shop.Accounts # 1 . .
+2 Shop.Billing  1 # . .
+3 Shop.Comment  . . # .
+4 Shop.Post     . . . #
+```
+
 ## boundaries.cross_app
 
 Question: Which group edges break the allowed layering?

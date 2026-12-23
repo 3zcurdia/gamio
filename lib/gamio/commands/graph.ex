@@ -1,15 +1,16 @@
 defmodule Gamio.Commands.Graph do
   @moduledoc """
   The `graph` command: part of one run's dependency graph as unit nodes and
-  collapsed edges, or the graph between the run's groups, optionally with
-  Mermaid text.
+  collapsed edges, or the graph between the run's groups, optionally with a
+  dependency matrix or Mermaid text.
   """
 
-  @unit_options ["scope", "direction", "depth", "edge-kinds"]
-
   alias Gamio.Commands.{Options, Read}
-  alias Gamio.{GroupGraph, Selection}
-  alias Gamio.Render.Mermaid
+  alias Gamio.{GroupGraph, Matrix, Selection}
+  alias Gamio.Render.{MatrixText, Mermaid}
+
+  @unit_options ["scope", "direction", "depth", "edge-kinds"]
+  @matrix_cap 100
 
   @doc """
   Returns the scoped graph of the selected run.
@@ -29,6 +30,7 @@ defmodule Gamio.Commands.Graph do
                "language",
                "level",
                "limit",
+               "matrix",
                "mermaid",
                "run",
                "db"
@@ -40,17 +42,23 @@ defmodule Gamio.Commands.Graph do
          {:ok, selection} <- selection(level, opts),
          ctx = Read.context(opts, adapters),
          {:ok, run} <- Read.resolve_run(opts, adapters, ctx),
-         {:ok, graph, drawing} <- read(level, selection, limit, adapters[:store], ctx, run["id"]) do
-      data = Map.put(graph, "run_id", run["id"])
+         {:ok, graph, drawing} <- read(level, selection, adapters[:store], ctx, run["id"]) do
+      matrix = if(Map.has_key?(opts, "matrix"), do: Matrix.build(drawing, @matrix_cap))
+      drawing = Map.update!(drawing, "edges", &Enum.take(&1, limit))
 
       data =
-        if Map.has_key?(opts, "mermaid"),
-          do: Map.put(data, "mermaid", Mermaid.graph(drawing)),
-          else: data
+        graph
+        |> Map.update!("edges", &Enum.take(&1, limit))
+        |> Map.merge(%{"truncated" => graph["total"] > limit, "run_id" => run["id"]})
+        |> put("matrix", matrix && Map.put(matrix, "text", MatrixText.render(matrix)))
+        |> put("mermaid", if(Map.has_key?(opts, "mermaid"), do: Mermaid.graph(drawing)))
 
       {:ok, %{data: data, warnings: []}}
     end
   end
+
+  defp put(data, _key, nil), do: data
+  defp put(data, key, value), do: Map.put(data, key, value)
 
   defp level(%{"level" => "group"} = opts) do
     case Enum.find(@unit_options, &Map.has_key?(opts, &1)) do
@@ -70,7 +78,7 @@ defmodule Gamio.Commands.Graph do
     with {:ok, scope} <- scope(opts["scope"]),
          {:ok, direction} <- direction(opts["direction"]),
          {:ok, depth} <- depth(opts["depth"], scope),
-         {:ok, edge_kinds} <- edge_kinds(opts["edge-kinds"]) do
+         {:ok, edge_kinds} <- edge_kinds(opts) do
       unit_options = %{scope: scope, direction: direction, depth: depth, edge_kinds: edge_kinds}
       {:ok, Map.merge(base(opts), unit_options)}
     end
@@ -79,14 +87,15 @@ defmodule Gamio.Commands.Graph do
   defp base(opts),
     do: %{include_tests: Map.has_key?(opts, "include-tests"), language: opts["language"]}
 
-  # Returns the graph of the answer and the same graph as the renderers read it.
-  defp read(:unit, selection, limit, store, ctx, run_id) do
-    with {:ok, graph} <- store.graph(ctx, run_id, Map.put(selection, :limit, limit)) do
+  # Returns the graph of the answer and the same graph as the renderers read it,
+  # both with every edge: the matrix needs them all, and `run/3` applies --limit.
+  defp read(:unit, selection, store, ctx, run_id) do
+    with {:ok, graph} <- store.graph(ctx, run_id, Map.put(selection, :limit, nil)) do
       {:ok, graph, graph}
     end
   end
 
-  defp read(:group, selection, limit, store, ctx, run_id) do
+  defp read(:group, selection, store, ctx, run_id) do
     with {:ok, snapshot} <- store.analysis_data(ctx, run_id) do
       %{"nodes" => nodes, "edges" => edges} =
         snapshot |> Selection.tests(selection.include_tests) |> GroupGraph.build()
@@ -95,9 +104,8 @@ defmodule Gamio.Commands.Graph do
 
       graph = %{
         "nodes" => Enum.filter(nodes, &language?(&1, selection.language)),
-        "edges" => Enum.take(edges, limit),
-        "total" => length(edges),
-        "truncated" => length(edges) > limit
+        "edges" => edges,
+        "total" => length(edges)
       }
 
       {:ok, graph, GroupGraph.to_render(graph)}
@@ -142,9 +150,7 @@ defmodule Gamio.Commands.Graph do
   defp direction(dir) when dir in ["out", "in", "both"], do: {:ok, dir}
   defp direction(_other), do: {:error, "Option --direction expects out, in or both."}
 
-  defp edge_kinds(nil), do: {:ok, nil}
-
-  defp edge_kinds(value) do
+  defp edge_kinds(%{"edge-kinds" => value}) do
     items = value |> String.split(",") |> Enum.map(&String.trim/1)
 
     if Enum.any?(items, &(&1 == "")) do
@@ -153,4 +159,7 @@ defmodule Gamio.Commands.Graph do
       {:ok, items |> Enum.uniq() |> Enum.sort()}
     end
   end
+
+  defp edge_kinds(%{"matrix" => _flag}), do: {:ok, :dependency}
+  defp edge_kinds(_opts), do: {:ok, nil}
 end
