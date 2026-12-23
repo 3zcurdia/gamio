@@ -40,17 +40,30 @@ defmodule Gamio.Analysis.Params do
   end
 
   @doc """
-  Returns the optional namespace scope: `nil` when absent, otherwise a
-  non-empty string.
+  Returns the optional scope: `nil` when absent, otherwise a namespace (a
+  non-empty string) or the set of names that `resolve_scope/2` put there.
   """
-  @spec scope(map(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
+  @spec scope(map(), String.t()) :: {:ok, Gamio.Selection.scope()} | {:error, String.t()}
   def scope(params, analysis_id) do
     case Map.fetch(params, "scope") do
       :error -> {:ok, nil}
       {:ok, value} when is_binary(value) and value != "" -> {:ok, value}
+      {:ok, %MapSet{} = names} -> {:ok, names}
       {:ok, _value} -> {:error, pa2(analysis_id)}
     end
   end
+
+  @doc """
+  Replaces a `group:NAME` scope by the set of names it selects in `data`.
+  """
+  @spec resolve_scope(map(), map()) :: {:ok, map()} | {:error, String.t()}
+  def resolve_scope(%{"scope" => "group:" <> _name = scope} = params, data) do
+    with {:ok, names} <- Gamio.Selection.resolve_scope(data, scope) do
+      {:ok, %{params | "scope" => names}}
+    end
+  end
+
+  def resolve_scope(params, _data), do: {:ok, params}
 
   @doc """
   Returns the `limit` parameter: `default` when absent, otherwise an
@@ -146,7 +159,7 @@ defmodule Gamio.Analysis.Params do
       "required" => false,
       "default" => nil,
       "description" =>
-        "Restrict the analysis to names equal to this value or starting with it followed by a dot."
+        "Restrict the analysis to names equal to this value or starting with it followed by a dot, or to one group with group:NAME."
     }
   end
 

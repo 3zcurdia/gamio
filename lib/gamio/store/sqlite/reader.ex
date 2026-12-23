@@ -1056,7 +1056,9 @@ defmodule Gamio.Store.SQLite.Reader do
 
   # A unit that the caller named stays, whether it is a test or not.
   defp without_tests(_conn, _run_id, %{include_tests: true}, keys), do: {:ok, keys}
-  defp without_tests(_conn, _run_id, %{scope: {:unit, _name}}, keys), do: {:ok, keys}
+
+  defp without_tests(_conn, _run_id, %{scope: {kind, _name}}, keys) when kind in [:unit, :units],
+    do: {:ok, keys}
 
   defp without_tests(conn, run_id, _opts, keys) do
     with {:ok, flags} <- unit_flags(conn, run_id) do
@@ -1127,6 +1129,30 @@ defmodule Gamio.Store.SQLite.Reader do
     with {:ok, language} <- find_unit(conn, run_id, name, opts.language) do
       {:ok, reach([{language, name}], rows, opts.direction, opts.depth)}
     end
+  end
+
+  defp node_keys(conn, run_id, %{scope: {:units, names}} = opts, _units, rows) do
+    seeds =
+      Enum.reduce_while(names, {:ok, []}, fn name, {:ok, seeds} ->
+        case find_unit(conn, run_id, name, opts.language) do
+          {:ok, language} -> {:cont, {:ok, [{language, name} | seeds]}}
+          {:error, _message} = error -> {:halt, error}
+        end
+      end)
+
+    with {:ok, seeds} <- seeds, do: {:ok, reach(seeds, rows, opts.direction, opts.depth)}
+  end
+
+  defp node_keys(_conn, run_id, %{scope: {:namespace, name}} = opts, units, rows) do
+    seeds =
+      for unit <- units,
+          Gamio.Selection.in_scope?(unit["name"], name),
+          opts.language in [nil, unit["language"]],
+          do: {unit["language"], unit["name"]}
+
+    if seeds == [],
+      do: {:error, ~s{Run #{run_id} has no unit under the namespace "#{name}".}},
+      else: {:ok, reach(seeds, rows, opts.direction, opts.depth)}
   end
 
   defp node_keys(conn, run_id, %{scope: {:group, name}} = opts, _units, rows) do

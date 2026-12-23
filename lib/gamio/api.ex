@@ -189,16 +189,21 @@ defmodule Gamio.API do
       ),
       command(
         "graph",
-        "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
-        "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--mermaid] [--run ID] [--db PATH]",
+        "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with Mermaid text.",
+        "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--mermaid] [--run ID] [--db PATH]",
         [
           db_option(),
-          option("depth", "N", "1", "Hops from a unit or group scope, 1 to 5."),
+          option(
+            "depth",
+            "N",
+            "1",
+            "Hops to follow from the scope, 0 to 5; the default is 0 for a namespace or units scope."
+          ),
           option(
             "direction",
             "out|in|both",
             "both",
-            "Which edges to follow from a unit or group scope."
+            "Which edges to follow from the scope."
           ),
           option(
             "edge-kinds",
@@ -214,6 +219,12 @@ defmodule Gamio.API do
             "Only units of this language; also chooses between units that share a name."
           ),
           option(
+            "level",
+            "unit|group",
+            "unit",
+            "group returns every group with its units and loc, and edges with the declared kinds and the number of code references; --scope, --direction, --depth and --edge-kinds do not apply."
+          ),
+          option(
             "limit",
             "N",
             "500",
@@ -226,7 +237,12 @@ defmodule Gamio.API do
             "Flag without a value: add the graph as Mermaid text under the mermaid key."
           ),
           run_option(),
-          option("scope", "all|unit:NAME|group:NAME", "all", "The part of the graph to return.")
+          option(
+            "scope",
+            "SCOPE",
+            "all",
+            "The part of the graph to return: all, unit:NAME, units:NAME,NAME, group:NAME or namespace:NAME."
+          )
         ]
       ),
       command(
@@ -306,7 +322,7 @@ defmodule Gamio.API do
             "scope",
             "NAME",
             nil,
-            "Keep units equal to NAME or under NAME followed by a dot."
+            "Keep units equal to NAME or under NAME followed by a dot, or the units of one group with group:NAME."
           )
         ]
       ),

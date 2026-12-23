@@ -66,19 +66,20 @@
       },
       {
         "name": "graph",
-        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
-        "usage": "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--mermaid] [--run ID] [--db PATH]",
+        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with Mermaid text.",
+        "usage": "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--mermaid] [--run ID] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
-          {"name": "depth", "value": "N", "default": "1", "description": "Hops from a unit or group scope, 1 to 5."},
-          {"name": "direction", "value": "out|in|both", "default": "both", "description": "Which edges to follow from a unit or group scope."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Hops to follow from the scope, 0 to 5; the default is 0 for a namespace or units scope."},
+          {"name": "direction", "value": "out|in|both", "default": "both", "description": "Which edges to follow from the scope."},
           {"name": "edge-kinds", "value": "LIST", "default": null, "description": "Comma-separated edge kinds; default: every kind the run declares."},
           {"name": "include-tests", "value": null, "default": null, "description": "Flag without a value: also use the test modules, which are left out by default."},
           {"name": "language", "value": "LANG", "default": null, "description": "Only units of this language; also chooses between units that share a name."},
+          {"name": "level", "value": "unit|group", "default": "unit", "description": "group returns every group with its units and loc, and edges with the declared kinds and the number of code references; --scope, --direction, --depth and --edge-kinds do not apply."},
           {"name": "limit", "value": "N", "default": "500", "description": "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."},
           {"name": "mermaid", "value": null, "default": null, "description": "Flag without a value: add the graph as Mermaid text under the mermaid key."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
-          {"name": "scope", "value": "all|unit:NAME|group:NAME", "default": "all", "description": "The part of the graph to return."}
+          {"name": "scope", "value": "SCOPE", "default": "all", "description": "The part of the graph to return: all, unit:NAME, units:NAME,NAME, group:NAME or namespace:NAME."}
         ]
       },
       {
@@ -129,7 +130,7 @@
           {"name": "include-tests", "value": null, "default": null, "description": "Flag without a value: also use the test modules, which are left out by default."},
           {"name": "profile", "value": "overview|boundaries|risk", "default": null, "description": "Required: the set of analyses to include."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
-          {"name": "scope", "value": "NAME", "default": null, "description": "Keep units equal to NAME or under NAME followed by a dot."}
+          {"name": "scope", "value": "NAME", "default": null, "description": "Keep units equal to NAME or under NAME followed by a dot, or the units of one group with group:NAME."}
         ]
       },
       {

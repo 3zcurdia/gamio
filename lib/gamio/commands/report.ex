@@ -52,7 +52,7 @@ defmodule Gamio.Commands.Report do
   capped at its default limit, and returns their sections. An analysis
   whose data the run lacks becomes a `missing` section.
   """
-  @spec sections(String.t(), String.t() | nil, map()) :: [map()]
+  @spec sections(String.t(), Selection.scope(), map()) :: [map()]
   def sections(profile, scope, snapshot) do
     params = if scope == nil, do: %{}, else: %{"scope" => scope}
     Enum.map(@profiles[profile], &section(&1, snapshot, params))
@@ -79,15 +79,12 @@ defmodule Gamio.Commands.Report do
       ctx = Read.context(opts, adapters)
 
       with {:ok, run} <- Read.resolve_run(opts, adapters, ctx),
-           {:ok, snapshot} <- adapters[:store].analysis_data(ctx, run["id"]) do
-        snapshot = Selection.tests(snapshot, Map.has_key?(opts, "include-tests"))
-
-        markdown =
-          Markdown.render(
-            Report.build(profile, scope, run, snapshot, sections(profile, scope, snapshot))
-          )
-
-        result(format, run, profile, markdown)
+           {:ok, snapshot} <- adapters[:store].analysis_data(ctx, run["id"]),
+           snapshot = Selection.tests(snapshot, Map.has_key?(opts, "include-tests")),
+           {:ok, names} <- Selection.resolve_scope(snapshot, scope) do
+        sections = sections(profile, names, snapshot)
+        document = Report.build(profile, names, run, snapshot, sections)
+        result(format, run, profile, Markdown.render(%{document | "scope" => scope}))
       end
     end
   end

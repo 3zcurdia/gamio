@@ -32,6 +32,23 @@ defmodule Gamio.Selection do
   end
 
   @doc """
+  Resolves a scope written by the caller: `group:NAME` becomes the names of
+  that group and of its units, and any other value is a namespace.
+  """
+  @spec resolve_scope(map(), String.t() | nil) :: {:ok, scope()} | {:error, String.t()}
+  def resolve_scope(snapshot, "group:" <> group) do
+    if Enum.any?(snapshot["groups"], &(&1["name"] == group)) do
+      units = for unit <- snapshot["units"], unit["group"] == group, do: unit["name"]
+      {:ok, MapSet.new([group | units])}
+    else
+      names = snapshot["groups"] |> Enum.map(& &1["name"]) |> Enum.uniq() |> Enum.join(", ")
+      {:error, ~s(Unknown group "#{group}" in the scope. The groups of the run: #{names}.)}
+    end
+  end
+
+  def resolve_scope(_snapshot, scope), do: {:ok, scope}
+
+  @doc """
   Returns whether `name` is inside `scope`: always for `nil`, a member of a
   set, or equal to a namespace or under it after a dot.
 

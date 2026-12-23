@@ -7,13 +7,15 @@ defmodule Gamio.Report do
   or process.
   """
 
+  alias Gamio.Selection
+
   @node_cap 100
 
   @doc """
   Builds the report document for `profile` and `scope` from the run
   snapshot and the already-computed analysis `sections`.
   """
-  @spec build(String.t(), String.t() | nil, map(), map(), [map()]) :: map()
+  @spec build(String.t(), Selection.scope(), map(), map(), [map()]) :: map()
   def build(profile, scope, run, snapshot, sections) do
     %{
       "profile" => profile,
@@ -34,15 +36,9 @@ defmodule Gamio.Report do
 
   defp graph_nodes(snapshot, scope) do
     snapshot["units"]
-    |> Enum.filter(fn unit -> in_scope?(unit["name"], scope) end)
+    |> Enum.filter(fn unit -> Selection.in_scope?(unit["name"], scope) end)
     |> Enum.map(fn unit -> %{"language" => unit["language"], "name" => unit["name"]} end)
     |> Enum.uniq()
-  end
-
-  defp in_scope?(_name, nil), do: true
-
-  defp in_scope?(name, scope) do
-    name == scope or String.starts_with?(name, scope <> ".")
   end
 
   defp dependency_kinds(snapshot) do

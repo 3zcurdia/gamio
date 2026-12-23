@@ -29,6 +29,7 @@ defmodule Gamio.Commands.Analyze do
          :ok <- check_languages(module, id, run),
          {:ok, data} <- adapters[:store].analysis_data(ctx, run["id"]),
          data = Selection.tests(data, Map.has_key?(opts, "include-tests")),
+         {:ok, params} <- Params.resolve_scope(params, data),
          {:ok, findings} <- module.run(data, params),
          {:ok, limit} <- Params.limit(params, id, default_limit(module)) do
       result(opts["format"], run, id, findings, limit)
