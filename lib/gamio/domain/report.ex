@@ -151,7 +151,7 @@ defmodule Gamio.Report do
       Enum.map(metrics["edges"], fn edge ->
         %{
           "language" => Map.get(languages, edge["from_unit"]),
-          "kind" => "association",
+          "kind" => Enum.join([edge["kind"] | List.wrap(edge["name"])], " "),
           "from_unit" => edge["from_unit"],
           "to_unit" => edge["to_unit"],
           "count" => 1,

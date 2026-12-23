@@ -74,7 +74,7 @@ With the optional importers:
     gamio collect --credo-json credo.json
 
 `phases` also accepts `coverage`, `credo` and `ecto` (the Ecto phase records
-schema associations). The Elixir-only options are refused for other languages.
+the schemas and each association with its kind and name). The Elixir-only options are refused for other languages.
 
 `ingest` stores a facts file written by any extractor, without running one.
 The root it names (or `--root`) must be a clean git repository, and no git

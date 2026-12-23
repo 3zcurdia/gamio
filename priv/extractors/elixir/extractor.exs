@@ -44,7 +44,7 @@ defmodule FactsExtractor.Main do
 
     {credo_phase, issues} = run_credo(args, requested)
 
-    {ecto_phase, ecto_kinds, ecto_edges, ecto_unresolved} =
+    {ecto_phase, ecto_kinds, ecto_edges, units, ecto_unresolved} =
       run_ecto(cwd, requested, internal, units)
 
     Facts.write(args["out"], Facts.header(args["root"], args["extractor-version"]), %{
@@ -254,13 +254,13 @@ defmodule FactsExtractor.Main do
 
   defp credo_phase({:error, message}), do: {Facts.phase("credo", "failed", message, %{}), []}
 
-  defp run_ecto(_cwd, _requested, nil, _units) do
-    {Facts.phase("ecto", "skipped", "groups phase failed", %{}), [], [], []}
+  defp run_ecto(_cwd, _requested, nil, units) do
+    {Facts.phase("ecto", "skipped", "groups phase failed", %{}), [], [], units, []}
   end
 
   defp run_ecto(cwd, requested, internal, units) do
     if "ecto" in requested do
-      {edge_kinds, edges, unresolved} = Ecto.collect(cwd, internal, units)
+      {edge_kinds, edges, units, unresolved} = Ecto.collect(cwd, internal, units)
 
       counts =
         Facts.counts([
@@ -269,12 +269,12 @@ defmodule FactsExtractor.Main do
           {"unresolved", length(unresolved)}
         ])
 
-      {Facts.phase("ecto", "ok", nil, counts), edge_kinds, edges, unresolved}
+      {Facts.phase("ecto", "ok", nil, counts), edge_kinds, edges, units, unresolved}
     else
-      {Facts.phase("ecto", "skipped", "not requested", %{}), [], [], []}
+      {Facts.phase("ecto", "skipped", "not requested", %{}), [], [], units, []}
     end
   rescue
-    error -> {Facts.phase("ecto", "failed", Exception.message(error), %{}), [], [], []}
+    error -> {Facts.phase("ecto", "failed", Exception.message(error), %{}), [], [], units, []}
   end
 end
 

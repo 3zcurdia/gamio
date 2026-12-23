@@ -313,8 +313,8 @@ Facts store (feature 001):
   language and name, symbols by unit, name, arity and kind.
 - Edge kinds are data, declared by each facts file. The Elixir extractor
   declares `remote_call`, `import`, `alias`, `require`, `struct`, `macro`,
-  `behaviour` and `reference`, and `ecto_assoc` when the ecto phase runs.
-  `alias` and `ecto_assoc` declare `dependency: false`: an alias only
+  `behaviour` and `reference`, and the four `ecto_*` association kinds when the ecto phase runs.
+  `alias` and the `ecto_*` kinds declare `dependency: false`: an alias only
   shortens a name, and an association is not a code reference. Analyses that
   read dependency kinds, report graphs and diff edge counts leave both out
   unless asked for by name. `reference` is a module named as a value, such as

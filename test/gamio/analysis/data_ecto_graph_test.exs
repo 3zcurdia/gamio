@@ -21,6 +21,8 @@ defmodule Gamio.Analysis.DataEctoGraphTest do
                  %{
                    "from_unit" => "Shop.Accounts",
                    "to_unit" => "Shop.Billing",
+                   "kind" => "association",
+                   "name" => nil,
                    "file" => "lib/shop/accounts.ex",
                    "line" => 8
                  }
@@ -29,7 +31,7 @@ defmodule Gamio.Analysis.DataEctoGraphTest do
              },
              "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 8}],
              "rationale" =>
-               "2 Ecto schema modules connected by 1 association edges of kind ecto_assoc."
+               "2 Ecto schema modules with 1 associations between them; 0 schemas have none."
            }
   end
 
@@ -65,12 +67,16 @@ defmodule Gamio.Analysis.DataEctoGraphTest do
              %{
                "from_unit" => "Shop.Accounts",
                "to_unit" => "Shop.Billing",
+               "kind" => "association",
+               "name" => nil,
                "file" => "lib/shop/accounts.ex",
                "line" => 8
              },
              %{
                "from_unit" => "Shop.Billing",
                "to_unit" => "Shop.Ledger",
+               "kind" => "association",
+               "name" => nil,
                "file" => "lib/shop/billing.ex",
                "line" => 3
              }
@@ -112,6 +118,34 @@ defmodule Gamio.Analysis.DataEctoGraphTest do
     }
 
     assert DataEctoGraph.run(filtered, %{}) == {:ok, []}
+  end
+
+  test "keeps the kind and name of each association and lists schemas without one" do
+    data = AnalysisData.sample_with_imports()
+    [assoc] = Enum.filter(data["edges"], &(&1["kind"] == "ecto_assoc"))
+
+    edges =
+      for {kind, name, line} <- [{"belongs_to", "author", 4}, {"belongs_to", "editor", 5}] do
+        symbol = %{"name" => name, "arity" => nil}
+        Map.merge(assoc, %{"kind" => "ecto_" <> kind, "from_symbol" => symbol, "line" => line})
+      end
+
+    units =
+      Enum.map(data["units"], fn unit ->
+        if unit["name"] == "Shop.Ledger", do: Map.put(unit, "flags", ["ecto_schema"]), else: unit
+      end)
+
+    data = Map.merge(data, %{"edges" => edges, "units" => units})
+    assert {:ok, [%{"metrics" => metrics}]} = DataEctoGraph.run(data, %{})
+
+    assert Enum.map(metrics["edges"], &{&1["kind"], &1["name"]}) ==
+             [{"belongs_to", "author"}, {"belongs_to", "editor"}]
+
+    assert metrics["nodes"] == ["Shop.Accounts", "Shop.Billing", "Shop.Ledger"]
+    assert metrics["nodes_total"] == 3
+
+    assert {:ok, [alone]} = DataEctoGraph.run(data, %{"scope" => "Shop.Ledger"})
+    assert {alone["metrics"]["nodes"], alone["metrics"]["edges"]} == {["Shop.Ledger"], []}
   end
 
   test "refuses runs without Ecto data with the missing-data message" do

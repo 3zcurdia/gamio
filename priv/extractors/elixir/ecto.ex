@@ -1,13 +1,14 @@
 defmodule FactsExtractor.Ecto do
   @moduledoc false
 
-  @assoc_kinds ["has_many", "has_one", "belongs_to", "many_to_many"]
+  @assoc_kinds ["belongs_to", "has_many", "has_one", "many_to_many"]
   @module_kinds %{"defmodule" => "module", "defprotocol" => "protocol", "defimpl" => "impl"}
 
   def collect(cwd, internal, units) do
     unit_names = MapSet.new(units, & &1["name"])
     {modules, parse_unresolved} = collect_modules(cwd, internal)
     by_name = Enum.group_by(modules, & &1.name)
+    schemas = schema_names(by_name)
     {edges, unresolved} = resolve_all(by_name, unit_names)
 
     unresolved =
@@ -15,19 +16,27 @@ defmodule FactsExtractor.Ecto do
       |> Enum.sort_by(&unresolved_key/1)
       |> Enum.uniq_by(&unresolved_dedupe_key/1)
 
-    {edge_kinds(), dedupe_edges(edges), unresolved}
+    {edge_kinds(), dedupe_edges(edges), Enum.map(units, &mark_schema(&1, schemas)), unresolved}
+  end
+
+  defp mark_schema(unit, schemas) do
+    if MapSet.member?(schemas, unit["name"]) do
+      Map.update(unit, "attributes", %{"ecto_schema" => true}, &Map.put(&1, "ecto_schema", true))
+    else
+      unit
+    end
   end
 
   defp edge_kinds do
-    [
+    for kind <- @assoc_kinds do
       %{
         "record" => "edge_kind",
-        "name" => "ecto_assoc",
+        "name" => "ecto_" <> kind,
         "compile_time" => false,
-        "meaning" => "an Ecto association between two schema modules",
+        "meaning" => "an Ecto #{kind} association; from_symbol names the association",
         "dependency" => false
       }
-    ]
+    end
   end
 
   defp unresolved_key(record) do
@@ -259,11 +268,12 @@ defmodule FactsExtractor.Ecto do
 
   defp association_node?(_other), do: false
 
-  defp association_records({_call, meta, args}, module, file) do
+  defp association_records({call, meta, args}, module, file) do
     [name | rest] = args
     line = if is_list(meta), do: meta[:line] || 1, else: 1
 
     base = %{
+      call: call,
       name: name,
       line: line,
       file: file,
@@ -491,9 +501,9 @@ defmodule FactsExtractor.Ecto do
   defp edge_record(assoc, target) do
     %{
       "record" => "edge",
-      "kind" => "ecto_assoc",
+      "kind" => "ecto_" <> assoc.call,
       "from_unit" => assoc.module,
-      "from_symbol" => nil,
+      "from_symbol" => %{"name" => assoc.name, "arity" => nil},
       "to_unit" => target,
       "to_symbol" => nil,
       "file" => assoc.file,
@@ -514,8 +524,8 @@ defmodule FactsExtractor.Ecto do
 
   defp dedupe_edges(edges) do
     edges
-    |> Enum.group_by(&{&1["from_unit"], &1["to_unit"], &1["file"]})
+    |> Enum.group_by(&{&1["kind"], &1["from_unit"], &1["from_symbol"], &1["to_unit"], &1["file"]})
     |> Enum.map(fn {_key, group} -> Enum.min_by(group, & &1["line"]) end)
-    |> Enum.sort_by(&{&1["from_unit"], &1["to_unit"], &1["file"], &1["line"]})
+    |> Enum.sort_by(&{&1["from_unit"], &1["to_unit"], &1["file"], &1["line"], &1["kind"]})
   end
 end

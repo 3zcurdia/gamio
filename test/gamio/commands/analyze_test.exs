@@ -336,6 +336,8 @@ defmodule Gamio.Commands.AnalyzeTest do
                    %{
                      "from_unit" => "Shop.Post",
                      "to_unit" => "Shop.Comment",
+                     "kind" => "association",
+                     "name" => nil,
                      "file" => "lib/shop/post.ex",
                      "line" => 6
                    }
@@ -344,7 +346,7 @@ defmodule Gamio.Commands.AnalyzeTest do
                },
                "evidence" => [%{"file" => "lib/shop/post.ex", "line" => 6}],
                "rationale" =>
-                 "2 Ecto schema modules connected by 1 association edges of kind ecto_assoc."
+                 "2 Ecto schema modules with 1 associations between them; 0 schemas have none."
              }
            ]
   end

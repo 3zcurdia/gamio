@@ -83,7 +83,7 @@ defmodule Gamio.Commands.CollectPhasesTest do
     root = generated(:ecto_project, false)
 
     assert {:ok, %{data: data}} = call(root, %{"phases" => "ecto"})
-    assert {data["counts"]["edge_kind"], data["counts"]["edge"]} == {1, 5}
+    assert {data["counts"]["edge_kind"], data["counts"]["edge"]} == {4, 5}
     assert data["counts"]["unresolved"] == 0
 
     [source] = data["sources"]
