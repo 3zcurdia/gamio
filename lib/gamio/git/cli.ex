@@ -224,12 +224,12 @@ defmodule Gamio.Git.CLI do
 
   defp run_data(args, root) do
     full = ["-c", "log.showSignature=false" | args]
-    task = Task.async(fn -> System.cmd("git", full, cd: root) end)
 
-    case Task.yield(task, @history_timeout * 1000) || Task.shutdown(task, :brutal_kill) do
+    case Gamio.Exec.run("git", full, root, @history_timeout * 1000) do
       {:ok, {output, 0}} -> {:ok, output}
       {:ok, {_output, status}} -> {:error, failed(h8(full, status))}
-      nil -> {:error, failed(h9())}
+      {:error, :timeout} -> {:error, failed(h9())}
+      {:error, :not_found} -> {:error, failed("git history failed: git is not installed.")}
     end
   end
 

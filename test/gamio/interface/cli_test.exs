@@ -68,6 +68,26 @@ defmodule Gamio.Interface.CLITest do
              }
   end
 
+  test "run/1 does not take the command as the value of a value-less flag before it" do
+    {json, status} = CLI.run(["--mermaid", "__no_such_command__"])
+
+    assert status == 1
+
+    assert Jason.decode!(json) ==
+             %{
+               "ok" => false,
+               "error" =>
+                 ~s(Unknown command: "__no_such_command__". Run gamio help to list the commands.)
+             }
+
+    assert {json, 1} = CLI.run(["--mermaid"])
+
+    assert Jason.decode!(json) == %{
+             "ok" => false,
+             "error" => "Missing command. Run gamio help to list the commands."
+           }
+  end
+
   test "run/1 reports a missing command when the last option has no value" do
     {json, 1} = CLI.run(["--limit"])
 

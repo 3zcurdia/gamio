@@ -86,7 +86,7 @@
       },
       {
         "name": "ingest",
-        "summary": "Validate one facts file and store it as a new run.",
+        "summary": "Validate one facts file and store it as a new run. The root must be a clean git repository; no git history is collected, so use collect for history analyses.",
         "usage": "gamio ingest FILE [--root PATH] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},

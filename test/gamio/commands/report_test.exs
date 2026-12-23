@@ -123,7 +123,7 @@ defmodule Gamio.Commands.ReportTest do
 
     - Severity: low
     - ID: data.ecto_graph
-    - Metrics: edges=[{file=lib/shop/post.ex, from_unit=Shop.Post, line=6, to_unit=Shop.Comment}], evidence_total=1, nodes=[Shop.Comment, Shop.Post]
+    - Metrics: edges=[{file=lib/shop/post.ex, from_unit=Shop.Post, line=6, to_unit=Shop.Comment}], edges_total=1, evidence_total=1, nodes=[Shop.Comment, Shop.Post], nodes_total=2
     - Evidence: lib/shop/post.ex:6
     - Rationale: 2 Ecto schema modules connected by 1 association edges of kind ecto_assoc.
     """

@@ -24,7 +24,7 @@ defmodule Gamio.Analysis.CouplingCompileTimeChains do
       "parameters" => [
         Params.scope_meta(),
         Params.edge_kinds_meta(
-          "Edge kinds to include; default: every kind the run declares. Only included kinds whose compile_time is true start a recompile; every included kind carries it on."
+          "Edge kinds to include; default: every kind the run declares as a dependency. Only included kinds whose compile_time is true start a recompile; every included kind carries it on."
         ),
         Params.limit_meta(10)
       ]
@@ -37,12 +37,10 @@ defmodule Gamio.Analysis.CouplingCompileTimeChains do
   def run(data, params) do
     with :ok <- Params.validate_keys(params, id(), ["scope", "edge_kinds", "limit"]),
          {:ok, scope} <- Params.scope(params, id()),
-         {:ok, kinds} <- Params.edge_kinds(params, id(), declared_names(data)) do
+         {:ok, kinds} <- Params.dependency_kinds(params, id(), data["edge_kinds"]) do
       {:ok, findings(data, scope, kinds)}
     end
   end
-
-  defp declared_names(data), do: Enum.map(data["edge_kinds"], & &1["name"])
 
   defp findings(data, scope, kinds) do
     vertices = Enum.map(data["units"], & &1["name"])

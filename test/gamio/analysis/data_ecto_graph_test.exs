@@ -15,6 +15,8 @@ defmodule Gamio.Analysis.DataEctoGraphTest do
              "subject" => "Ecto schema graph",
              "metrics" => %{
                "nodes" => ["Shop.Accounts", "Shop.Billing"],
+               "nodes_total" => 2,
+               "edges_total" => 1,
                "edges" => [
                  %{
                    "from_unit" => "Shop.Accounts",
@@ -73,6 +75,32 @@ defmodule Gamio.Analysis.DataEctoGraphTest do
                "line" => 3
              }
            ]
+  end
+
+  test "caps the metrics edge list at 100 with totals" do
+    data = AnalysisData.sample_with_imports()
+
+    edges =
+      Enum.map(0..100, fn n ->
+        %{
+          "language" => "elixir",
+          "kind" => "ecto_assoc",
+          "from_unit" => "M#{n}",
+          "from_symbol" => nil,
+          "to_unit" => "M#{n + 1}",
+          "to_symbol" => nil,
+          "file" => "lib/m.ex",
+          "line" => n
+        }
+      end)
+
+    assert {:ok, [finding]} = DataEctoGraph.run(%{data | "edges" => edges}, %{})
+
+    assert length(finding["metrics"]["edges"]) == 100
+    assert finding["metrics"]["edges_total"] == 101
+    assert finding["metrics"]["nodes_total"] == 102
+    assert finding["metrics"]["evidence_total"] == 101
+    assert length(finding["evidence"]) == 20
   end
 
   test "returns no findings when Ecto data exists but no edge matches" do

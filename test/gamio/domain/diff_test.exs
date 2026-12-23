@@ -35,7 +35,9 @@ defmodule Gamio.DiffTest do
     assert result == %{
              "modules" => %{
                "added" => [%{"language" => "elixir", "name" => "Shop.Inventory"}],
-               "removed" => [%{"language" => "elixir", "name" => "Shop.Post"}]
+               "added_total" => 1,
+               "removed" => [%{"language" => "elixir", "name" => "Shop.Post"}],
+               "removed_total" => 1
              },
              "cycles" => %{
                "appeared" => [
@@ -44,13 +46,16 @@ defmodule Gamio.DiffTest do
                    "layering" => ["Shop.Billing", "Shop.Inventory"]
                  }
                ],
+               "appeared_total" => 1,
                "disappeared" => [
                  %{
                    "members" => ["Shop.Accounts", "Shop.Billing"],
                    "layering" => ["Shop.Accounts", "Shop.Billing"]
                  }
-               ]
+               ],
+               "disappeared_total" => 1
              },
+             "truncated" => false,
              "metrics" => %{
                "units" => %{"from" => 4, "to" => 4, "delta" => 0},
                "symbols" => %{"from" => 3, "to" => 4, "delta" => 1},
@@ -91,8 +96,22 @@ defmodule Gamio.DiffTest do
     assert result["metrics"]["coverage"] == nil
 
     same = Diff.compare(exploration, exploration, cycles(exploration), cycles(exploration))
-    assert same["modules"] == %{"added" => [], "removed" => []}
-    assert same["cycles"] == %{"appeared" => [], "disappeared" => []}
+
+    assert same["modules"] == %{
+             "added" => [],
+             "added_total" => 0,
+             "removed" => [],
+             "removed_total" => 0
+           }
+
+    assert same["cycles"] == %{
+             "appeared" => [],
+             "appeared_total" => 0,
+             "disappeared" => [],
+             "disappeared_total" => 0
+           }
+
+    assert same["truncated"] == false
     assert same["metrics"]["coverage"] == nil
     assert same["metrics"]["issues"] == nil
 
@@ -101,6 +120,29 @@ defmodule Gamio.DiffTest do
       assert triple["from"] == triple["to"], "expected zero delta for #{key}"
       assert triple["delta"] == 0
     end
+  end
+
+  test "compare/4 caps the module lists at 100 with totals and truncated" do
+    empty = %{
+      "units" => [],
+      "symbols" => [],
+      "edges" => [],
+      "edge_kinds" => [],
+      "phases" => []
+    }
+
+    to_data = %{
+      empty
+      | "units" => Enum.map(0..100, fn n -> %{"language" => "elixir", "name" => "M#{n}"} end)
+    }
+
+    result = Diff.compare(empty, to_data, [], [])
+
+    assert length(result["modules"]["added"]) == 100
+    assert result["modules"]["added_total"] == 101
+    assert result["modules"]["removed"] == []
+    assert result["modules"]["removed_total"] == 0
+    assert result["truncated"] == true
   end
 
   test "compare/4 compares cycles by member set, not layering" do

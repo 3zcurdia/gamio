@@ -5,27 +5,53 @@ defmodule Gamio.Diff do
   set), and metric deltas. Pure data comparison over snapshots.
   """
 
+  @list_cap 100
+
   @doc """
   Compares `from_data` with `to_data`, using the cycle groups
   `from_cycles` and `to_cycles` (each a list of `%{"members" => _,
   "layering" => _}` maps).
+
+  The added, removed, appeared and disappeared lists are each capped at
+  100 entries; the matching `*_total` count gives the full size and the
+  top-level `truncated` flag says whether any list was cut.
   """
   @spec compare(map(), map(), [map()], [map()]) :: map()
   def compare(from_data, to_data, from_cycles, to_cycles) do
+    modules = modules(from_data, to_data)
+    cycles = cycles(from_cycles, to_cycles)
+
     %{
-      "modules" => modules(from_data, to_data),
-      "cycles" => cycles(from_cycles, to_cycles),
-      "metrics" => metrics(from_data, to_data)
+      "modules" => modules,
+      "cycles" => cycles,
+      "metrics" => metrics(from_data, to_data),
+      "truncated" => truncated?(modules, cycles)
     }
+  end
+
+  defp truncated?(modules, cycles) do
+    length(modules["added"]) < modules["added_total"] or
+      length(modules["removed"]) < modules["removed_total"] or
+      length(cycles["appeared"]) < cycles["appeared_total"] or
+      length(cycles["disappeared"]) < cycles["disappeared_total"]
+  end
+
+  defp capped(list) do
+    {Enum.take(list, @list_cap), length(list)}
   end
 
   defp modules(from_data, to_data) do
     from_set = MapSet.new(from_data["units"], &{&1["language"], &1["name"]})
     to_set = MapSet.new(to_data["units"], &{&1["language"], &1["name"]})
 
+    {added, added_total} = capped(unit_list(MapSet.difference(to_set, from_set)))
+    {removed, removed_total} = capped(unit_list(MapSet.difference(from_set, to_set)))
+
     %{
-      "added" => unit_list(MapSet.difference(to_set, from_set)),
-      "removed" => unit_list(MapSet.difference(from_set, to_set))
+      "added" => added,
+      "added_total" => added_total,
+      "removed" => removed,
+      "removed_total" => removed_total
     }
   end
 
@@ -39,9 +65,17 @@ defmodule Gamio.Diff do
     from_by_members = cycle_map(from_cycles)
     to_by_members = cycle_map(to_cycles)
 
+    {appeared, appeared_total} =
+      capped(cycle_list(to_by_members, from_by_members))
+
+    {disappeared, disappeared_total} =
+      capped(cycle_list(from_by_members, to_by_members))
+
     %{
-      "appeared" => cycle_list(to_by_members, from_by_members),
-      "disappeared" => cycle_list(from_by_members, to_by_members)
+      "appeared" => appeared,
+      "appeared_total" => appeared_total,
+      "disappeared" => disappeared,
+      "disappeared_total" => disappeared_total
     }
   end
 

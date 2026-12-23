@@ -1,8 +1,12 @@
 defmodule Gamio.Analysis.DataEctoGraph do
   @moduledoc """
   Returns the Ecto association graph of a run as one finding carrying
-  sorted nodes and edges whose endpoints are in scope.
+  sorted nodes and edges whose endpoints are in scope. The edge list in
+  the finding's metrics is capped at 100 entries, with `edges_total`
+  and `nodes_total` giving the full counts.
   """
+
+  @edge_cap 100
 
   @behaviour Gamio.Analysis
 
@@ -79,8 +83,16 @@ defmodule Gamio.Analysis.DataEctoGraph do
   end
 
   defp finding(edges) do
-    nodes =
+    all_nodes =
       edges
+      |> Enum.flat_map(&[&1["from_unit"], &1["to_unit"]])
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    kept_edges = Enum.take(edges, @edge_cap)
+
+    nodes =
+      kept_edges
       |> Enum.flat_map(&[&1["from_unit"], &1["to_unit"]])
       |> Enum.uniq()
       |> Enum.sort()
@@ -92,9 +104,14 @@ defmodule Gamio.Analysis.DataEctoGraph do
       "low",
       "Ecto association graph",
       "Ecto schema graph",
-      %{"nodes" => nodes, "edges" => edges},
+      %{
+        "nodes" => nodes,
+        "nodes_total" => length(all_nodes),
+        "edges" => kept_edges,
+        "edges_total" => length(edges)
+      },
       evidence,
-      "#{length(nodes)} Ecto schema modules connected by #{length(edges)} association edges of kind ecto_assoc."
+      "#{length(all_nodes)} Ecto schema modules connected by #{length(edges)} association edges of kind ecto_assoc."
     )
   end
 end

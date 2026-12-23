@@ -17,7 +17,8 @@ code wins and this file is fixed in the same change.
   (findings `F-…`, ideas `K-…`, criteria `AC-…`, sections) stay in the
   documents as historical labels; each citation must state the requirement
   itself, so nothing depends on reading `AUDIT.md`.
-- Last reconciled: 2026-12-23, after an audit of the code against this file.
+- Last reconciled: 2026-12-23, after closing the audit's timeout, compile-time-chain,
+  flag-order, output-bound and corrupt-store gaps (section 9 keeps the rest).
   Section 9 lists the known gaps between the two.
 
 ---
@@ -87,7 +88,8 @@ disagree, this file wins.
 ### 1.1 Monetization
 
 - **Model and price:** none. Gamio is free and open source under the MIT
-  license and is published on hex.pm.
+  license. The package version is 0.1.0 (`mix.exs`); it is not yet
+  published on hex.pm and is installed from source (see `README.md`).
 - **Conversion event:** none. No feature doc will add one.
 - **Payment provider:** none. No feature doc will add one.
 - **Free boundary:** there is no paid tier. Everything Gamio does is free.
@@ -126,7 +128,8 @@ disagree, this file wins.
   dependency, loaded through `requires` in `.credo.exs`. It enforces the
   purity rules of design rule 6 and the domain-layer ban on `Mix`,
   `Exqlite` and `File` (feature 005).
-- Deploy target: nothing hosted. The package is published on hex.pm and
+- Deploy target: nothing hosted. Version 0.1.0 is not yet published; when
+  released it will be published on hex.pm and
   installed as an escript with `mix escript.install hex gamio`, which builds
   it on the user's machine, so exqlite's native library matches that
   machine (decision D-12). From a clone: `mix escript.install` in the
@@ -411,7 +414,7 @@ Later (no v0.1 feature builds these):
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL, holds the static table and find-entity metadata, decodes option JSON and builds SQL with parameters from a structured query. No database access of its own |
 | Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs git with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git; reads HEAD, cleanliness, commits, touched files, tracked files and the shallow flag |
 | Temporary directories | `lib/gamio/temp_dir.ex` | `Gamio.TempDir.create/1`: the one way to make a temporary directory, exclusive across programs |
-| External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: how the external extractor runner and the git state checks start a program, and how every new call must (section 9 lists the two that do not yet). Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
+| External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: how every external program is started (the extractor runner, the built-in Elixir extractor launcher and the git adapter). Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
 | Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`, plus `Gamio.Analysis.Catalog` listing them. Returns data; never renders, never touches a database or a file |
 | Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
 | Credo check | `credo/checks/layer_rules.ex` | The one custom Credo check, loaded by `.credo.exs`; never compiled into the package; enforces purity and domain references |
@@ -651,7 +654,7 @@ command is the only interface:
 | Command | Purpose | Key parameters | Returns |
 | --- | --- | --- | --- |
 | `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups,xref`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only; `coverage` and `credo-json` (file paths) add the coverage and credo phases, and `phases` also accepts `coverage`, `credo` and `ecto` (feature 005) | A run summary, the result of each phase and the history phase status, message and counts |
-| `ingest` | Store a facts file written by any extractor as a new run | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
+| `ingest` | Store a facts file written by any extractor as a new run; the root must be a clean git repository and no git history is collected (use `collect` for history analyses) | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
 | `help` | List every command with its usage and options (also `--help` on any command) | none | Commands from `Gamio.API.commands/0` (feature 003) |
 | `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |
 | `describe` | The schema, the meaning of columns, the edge kinds declared by the run's facts files and the analyses for its languages | `topic` (optional) | A schema document |
@@ -659,9 +662,9 @@ command is the only interface:
 | `find` | A structured query without SQL | `entity`, `where`, `fields`, `order`, `limit` (default 100, at most 1000), `cursor`, `run` | Rows |
 | `module` | Everything known about one unit (an Elixir module, a Go package) | `name`, `depth` (default 1, at most 3), `language`, `run` | A dossier |
 | `graph` | Part of the dependency graph | `scope`, `direction`, `depth`, `edge-kinds`, `language`, `limit` (default 500, at most 5000), `mermaid` (flag), `run` | Nodes and collapsed edges with `total` and `truncated`; `--mermaid` adds a `mermaid` key |
-| `analyze` | Run one analysis from the catalog | `id`, `params` (JSON object; `limit` among them), `format` (json default; md or table on request), `run` | Findings with evidence (at most 20 per finding, with `metrics.evidence_total`), plus `total` and `truncated`; `md` and `table` print text |
+| `analyze` | Run one analysis from the catalog | `id`, `params` (JSON object; `limit` among them), `format` (json default; md or table on request), `run` | Findings with evidence (at most 20 per finding, with `metrics.evidence_total`), plus `total` and `truncated`; `md` and `table` print text; `data.ecto_graph` caps its metrics edge list at 100 with `edges_total` and `nodes_total` |
 | `report` | Compose analyses into a document | `profile` (overview, boundaries or risk), `scope`, `format` (json default; md on request) | JSON with the Markdown document in `data.markdown` |
-| `diff` | Compare two runs | `from`, `to`, `db` | Units added and removed, cycles that appeared or disappeared, and metric deltas |
+| `diff` | Compare two runs | `from`, `to`, `db` | Units added and removed and cycles that appeared or disappeared (each list capped at 100 with its `*_total` and a top-level `truncated`), and metric deltas |
 
 ---
 
@@ -725,7 +728,7 @@ hermetic `PATH` when an extractor must be missing.
   SQLite file chosen by `--db` or by the default path. Every other command
   opens that file read-only and rejects any other kind of statement with an
   error saying the statement is not read-only. The exploration commands' temporary views live only in the connection's temporary schema and never touch the file. Breaking this rule is the most
-  severe kind of defect. A version 1 or version 2 store is upgraded to version 3 only by collect's write transaction; read-only commands reject older versions until then.
+  severe kind of defect. A version 1 or version 2 store is upgraded to version 3 only by a write transaction (`collect` or `ingest`); read-only commands reject older versions until then.
 - **Running the target's build:** `collect` on an Elixir project runs
   `mix run --no-start` in it (decision D-14), which evaluates its `mix.exs`
   and config and compiles its code, macros included. That is the same trust
@@ -761,9 +764,6 @@ found by the audit of 2026-12-23. The change that closes a gap removes its row.
 
 | Gap | Where | Rule it breaks |
 | --- | --- | --- |
-| A timeout of the Elixir extractor, and probably of a git history read, leaves child processes running: both use `System.cmd/3` in a task instead of `Gamio.Exec` | `lib/gamio/extract/builtin_elixir.ex`, `run_data` in `lib/gamio/git/cli.ex` | Section 4, "External programs" |
-| `coupling.compile_time_chains` follows every declared edge kind by default, including those with `dependency: false` (`alias`, `ecto_assoc`) | `lib/gamio/analysis/coupling_compile_time_chains.ex` | Section 3, edge kinds |
-| A value-less flag before the command takes the command as its value: `gamio --mermaid graph` answers "Missing command" | `split_value` in `lib/gamio/interface/cli.ex` | Section 6 |
 | `module` returns symbols, issues, unresolved references and neighbours without a cap, and no `truncated` flag for its capped edges | `lib/gamio/store/sqlite/reader.ex` | Design rule 16 |
 | `collect` names Elixir and calls the extractor modules directly | `lib/gamio/commands/collect.ex` | Design rule 15 and section 4, "Command use cases" |
 | `hygiene.dead_candidates` lists behaviour callbacks, which are called through the behaviour | `lib/gamio/analysis/hygiene_dead_candidates.ex` | None; noisy results |

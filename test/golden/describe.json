@@ -291,7 +291,7 @@
         "languages": ["elixir"],
         "parameters": [
           {"name": "scope", "type": "string", "required": false, "default": null, "description": "Restrict the analysis to names equal to this value or starting with it followed by a dot."},
-          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares. Only included kinds whose compile_time is true start a recompile; every included kind carries it on."},
+          {"name": "edge_kinds", "type": "array of strings", "required": false, "default": null, "description": "Edge kinds to include; default: every kind the run declares as a dependency. Only included kinds whose compile_time is true start a recompile; every included kind carries it on."},
           {"name": "limit", "type": "integer", "required": false, "default": 10, "description": "Maximum number of findings to return (1 to 1000)."}
         ]
       },

@@ -234,7 +234,7 @@ defmodule Gamio.API do
       ),
       command(
         "ingest",
-        "Validate one facts file and store it as a new run.",
+        "Validate one facts file and store it as a new run. The root must be a clean git repository; no git history is collected, so use collect for history analyses.",
         "gamio ingest FILE [--root PATH] [--db PATH]",
         [
           db_option(),

@@ -137,7 +137,13 @@ defmodule Gamio.Interface.CLI do
   defp split_value(element, [], flags), do: {nil, Enum.reverse([element | flags])}
 
   defp split_value(element, [value | rest], flags) do
-    split(rest, [value, element | flags])
+    name = String.replace_prefix(element, "--", "")
+
+    if name in @flags do
+      split([value | rest], [element | flags])
+    else
+      split(rest, [value, element | flags])
+    end
   end
 
   defp walk([], args, opts), do: {:ok, Enum.reverse(args), opts}

@@ -327,6 +327,39 @@ defmodule Gamio.Store.SQLite.ReaderTest do
            }
   end
 
+  test "module_info errors instead of raising on a corrupt attribute value" do
+    {_dir, db_path} = fresh_db()
+    assert Exploration.seed(db_path) == :ok
+
+    execute(
+      db_path,
+      "UPDATE unit_attributes SET value = 'not json{' WHERE unit_name = 'Shop.Accounts'"
+    )
+
+    assert Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil}) ==
+             {:error,
+              "The store holds an invalid unit attribute value. Run gamio collect to rebuild the store."}
+
+    execute(
+      db_path,
+      "UPDATE unit_attributes SET value = 'abc', value_type = 'integer' WHERE unit_name = 'Shop.Accounts'"
+    )
+
+    assert {:error, message} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+
+    assert message ==
+             "The store holds an invalid unit attribute value. Run gamio collect to rebuild the store."
+
+    execute(
+      db_path,
+      "UPDATE unit_attributes SET value_type = 'bogus' WHERE unit_name = 'Shop.Accounts'"
+    )
+
+    assert {:error, ^message} =
+             Reader.module_info(db_path, 1, "Shop.Accounts", %{depth: 1, language: nil})
+  end
+
   test "module_info depth adds farther neighbours" do
     {_dir, db_path} = fresh_db()
     assert Exploration.seed(db_path) == :ok

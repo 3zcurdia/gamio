@@ -632,6 +632,10 @@ defmodule Gamio.Store.SQLite.Reader do
 
   defp ss3(expected, given), do: "The query expects #{expected} parameter(s), got #{given}."
   defp ss11, do: "The query returns an infinite number, which JSON cannot hold."
+
+  defp ss12,
+    do: "The store holds an invalid unit attribute value. Run gamio collect to rebuild the store."
+
   defp ss5(name), do: "The query returns duplicate column name \"#{name}\"."
 
   @edge_cap 100
@@ -785,7 +789,8 @@ defmodule Gamio.Store.SQLite.Reader do
     params = [run_id, language, name]
 
     with {:ok, [[kind, group, file, line, loc, documented]]} <- read_rows(conn, unit_sql, params),
-         {:ok, attributes} <- read_rows(conn, attribute_sql, params) do
+         {:ok, rows} <- read_rows(conn, attribute_sql, params),
+         {:ok, attributes} <- decode_attributes(rows) do
       {:ok,
        %{
          "language" => language,
@@ -796,7 +801,7 @@ defmodule Gamio.Store.SQLite.Reader do
          "line" => line,
          "loc" => loc,
          "documented" => documented == 1,
-         "attributes" => decode_attributes(attributes)
+         "attributes" => attributes
        }}
     end
   end
@@ -804,19 +809,50 @@ defmodule Gamio.Store.SQLite.Reader do
   defp decode_attributes(rows) do
     rows
     |> Enum.chunk_by(fn [key | _rest] -> key end)
-    |> Map.new(fn [[key | _rest] | _more] = group -> {key, attribute_value(group)} end)
+    |> Enum.reduce_while({:ok, %{}}, fn [[key | _rest] | _more] = group, {:ok, acc} ->
+      case attribute_value(group) do
+        {:ok, value} -> {:cont, {:ok, Map.put(acc, key, value)}}
+        {:error, message} -> {:halt, {:error, message}}
+      end
+    end)
   end
 
   defp attribute_value([[_key, _position, type, value]]), do: decode_value(type, value)
 
-  defp attribute_value(group),
-    do: Enum.map(group, fn [_key, _position, type, value] -> decode_value(type, value) end)
+  defp attribute_value(group) do
+    group
+    |> Enum.reduce_while({:ok, []}, fn [_key, _position, type, value], {:ok, acc} ->
+      case decode_value(type, value) do
+        {:ok, decoded} -> {:cont, {:ok, [decoded | acc]}}
+        {:error, _message} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, values} -> {:ok, Enum.reverse(values)}
+      {:error, _message} = error -> error
+    end
+  end
 
-  defp decode_value("string", value), do: value
-  defp decode_value("integer", value), do: String.to_integer(value)
-  defp decode_value("boolean", value), do: value == "true"
-  defp decode_value("null", _value), do: nil
-  defp decode_value("json", value), do: Jason.decode!(value)
+  defp decode_value("string", value), do: {:ok, value}
+
+  defp decode_value("integer", value) do
+    case Integer.parse(value) do
+      {integer, ""} -> {:ok, integer}
+      _other -> {:error, ss12()}
+    end
+  end
+
+  defp decode_value("boolean", value), do: {:ok, value == "true"}
+  defp decode_value("null", _value), do: {:ok, nil}
+
+  defp decode_value("json", value) do
+    case Jason.decode(value) do
+      {:ok, decoded} -> {:ok, decoded}
+      {:error, _reason} -> {:error, ss12()}
+    end
+  end
+
+  defp decode_value(_type, _value), do: {:error, ss12()}
 
   defp unit_symbols(conn, run_id, language, name) do
     sql =

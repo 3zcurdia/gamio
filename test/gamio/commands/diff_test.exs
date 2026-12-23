@@ -29,7 +29,9 @@ defmodule Gamio.Commands.DiffTest do
     assert data == %{
              "modules" => %{
                "added" => [%{"language" => "elixir", "name" => "Shop.Inventory"}],
-               "removed" => [%{"language" => "elixir", "name" => "Shop.Post"}]
+               "added_total" => 1,
+               "removed" => [%{"language" => "elixir", "name" => "Shop.Post"}],
+               "removed_total" => 1
              },
              "cycles" => %{
                "appeared" => [
@@ -38,13 +40,16 @@ defmodule Gamio.Commands.DiffTest do
                    "layering" => ["Shop.Billing", "Shop.Inventory"]
                  }
                ],
+               "appeared_total" => 1,
                "disappeared" => [
                  %{
                    "members" => ["Shop.Accounts", "Shop.Billing"],
                    "layering" => ["Shop.Accounts", "Shop.Billing"]
                  }
-               ]
+               ],
+               "disappeared_total" => 1
              },
+             "truncated" => false,
              "metrics" => %{
                "units" => %{"from" => 4, "to" => 4, "delta" => 0},
                "symbols" => %{"from" => 3, "to" => 4, "delta" => 1},
@@ -79,8 +84,22 @@ defmodule Gamio.Commands.DiffTest do
     assert {:ok, %{data: data, warnings: []}} = call(db, dir, %{"from" => "2", "to" => "2"})
     assert data["from"] == 2
     assert data["to"] == 2
-    assert data["modules"] == %{"added" => [], "removed" => []}
-    assert data["cycles"] == %{"appeared" => [], "disappeared" => []}
+
+    assert data["modules"] == %{
+             "added" => [],
+             "added_total" => 0,
+             "removed" => [],
+             "removed_total" => 0
+           }
+
+    assert data["cycles"] == %{
+             "appeared" => [],
+             "appeared_total" => 0,
+             "disappeared" => [],
+             "disappeared_total" => 0
+           }
+
+    assert data["truncated"] == false
     assert data["metrics"]["coverage"] != nil
     assert data["metrics"]["issues"] != nil
 

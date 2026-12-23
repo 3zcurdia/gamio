@@ -330,6 +330,8 @@ defmodule Gamio.Commands.AnalyzeTest do
                "subject" => "Ecto schema graph",
                "metrics" => %{
                  "nodes" => ["Shop.Comment", "Shop.Post"],
+                 "nodes_total" => 2,
+                 "edges_total" => 1,
                  "edges" => [
                    %{
                      "from_unit" => "Shop.Post",

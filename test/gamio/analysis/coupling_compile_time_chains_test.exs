@@ -58,6 +58,46 @@ defmodule Gamio.Analysis.CouplingCompileTimeChainsTest do
              {:ok, []}
   end
 
+  test "a non-dependency kind does not carry a chain unless asked for by name" do
+    data = %{
+      "units" => [
+        %{"name" => "A"},
+        %{"name" => "B"},
+        %{"name" => "C"}
+      ],
+      "edge_kinds" => [
+        %{"name" => "macro", "compile_time" => true, "dependency" => true},
+        %{"name" => "alias", "compile_time" => false, "dependency" => false}
+      ],
+      "edges" => [
+        %{
+          "kind" => "macro",
+          "from_unit" => "A",
+          "to_unit" => "B",
+          "file" => "lib/a.ex",
+          "line" => 1
+        },
+        %{
+          "kind" => "alias",
+          "from_unit" => "B",
+          "to_unit" => "C",
+          "file" => "lib/b.ex",
+          "line" => 2
+        }
+      ]
+    }
+
+    assert {:ok, findings} = CouplingCompileTimeChains.run(data, %{})
+    assert Enum.map(findings, & &1["subject"]) == ["B"]
+
+    assert {:ok, named} =
+             CouplingCompileTimeChains.run(data, %{"edge_kinds" => ["macro", "alias"]})
+
+    assert Enum.map(named, & &1["subject"]) == ["B", "C"]
+
+    assert Enum.find(named, &(&1["subject"] == "C"))["metrics"]["affected"] == 2
+  end
+
   test "catalog metadata declares the question, parameters and languages" do
     assert CouplingCompileTimeChains.id() == "coupling.compile_time_chains"
     assert CouplingCompileTimeChains.languages() == ["elixir"]

@@ -3,6 +3,8 @@ defmodule Gamio.Extract.BuiltinElixirTest do
 
   import Gamio.Test.ExtractHelpers
 
+  alias Gamio.Extract.BuiltinElixir
+
   defp hash_files(root, relatives) do
     Map.new(relatives, fn relative ->
       {relative, :crypto.hash(:sha256, File.read!(Path.join(root, relative))) |> Base.encode16()}
@@ -108,6 +110,18 @@ defmodule Gamio.Extract.BuiltinElixirTest do
     assert delete_created_at(first) == delete_created_at(second)
     golden = decode_records(Path.expand("test/golden/elixir_single.jsonl"))
     assert normalize(first) == golden
+  end
+
+  test "run/3 times out and kills the extractor process instead of waiting for it" do
+    root = project(:single_project, false)
+    File.write!(Path.join(root, "config/config.exs"), "Process.sleep(5_000)\n")
+    out = Path.join(root, "out.jsonl")
+    started = System.monotonic_time(:millisecond)
+
+    assert BuiltinElixir.run(root, out, phases: ["source"], timeout: 1) ==
+             {:error, "The extractor for \"elixir\" (mix) timed out after 1 seconds."}
+
+    assert System.monotonic_time(:millisecond) - started < 5_000
   end
 
   test "a run records the coverage, credo and ecto phases skipped when not requested" do

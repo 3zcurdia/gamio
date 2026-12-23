@@ -109,12 +109,11 @@ defmodule Gamio.Extract.BuiltinElixir do
       @version
     ]
 
-    task = Task.async(fn -> System.cmd(mix, args ++ extra, cd: root, stderr_to_stdout: true) end)
-
-    case Task.yield(task, timeout * 1000) || Task.shutdown(task, :brutal_kill) do
+    case Gamio.Exec.run(mix, args ++ extra, root, timeout * 1000) do
       {:ok, {_output, 0}} -> {:ok, out}
       {:ok, {output, status}} -> {:error, x7(status, output)}
-      nil -> {:error, x8(timeout)}
+      {:error, :timeout} -> {:error, x8(timeout)}
+      {:error, :not_found} -> {:error, x6()}
     end
   end
 
