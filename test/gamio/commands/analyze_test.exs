@@ -234,7 +234,7 @@ defmodule Gamio.Commands.AnalyzeTest do
 
     assert call(db, dir, ["size.largest_modules"], %{"bogus" => "1"}) ==
              {:error,
-              ~s{Unknown option --bogus for command "analyze". Valid options: db, format, params, run.}}
+              ~s{Unknown option --bogus for command "analyze". Valid options: db, format, include-tests, params, run.}}
   end
 
   test "a language-specific analysis fails on a run of another language naming its languages" do

@@ -77,6 +77,27 @@ defmodule Gamio.Test.Exploration do
   end
 
   @doc """
+  Writes one run of two applications with a test module, a cycle and Ecto
+  schemas (`test/fixtures/facts/apps_v1.jsonl`) to the store at `db_path`.
+  """
+  @spec seed_apps(String.t()) :: :ok
+  def seed_apps(db_path) do
+    {:ok, %{run_id: _run_id}} =
+      Writer.write_run(
+        db_path,
+        %{
+          root: "/tmp/gamio-apps-root",
+          git_sha: "abc123",
+          started_at: "2026-12-23T10:00:00Z",
+          finished_at: "2026-12-23T10:00:01Z"
+        },
+        [parse_file("test/fixtures/facts/apps_v1.jsonl")]
+      )
+
+    :ok
+  end
+
+  @doc """
   Writes one run from the exploration fixture to the store at `db_path`.
   """
   @spec seed(String.t()) :: :ok

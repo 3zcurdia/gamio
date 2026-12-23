@@ -232,6 +232,7 @@ defmodule Gamio.Commands.ReportTest do
                "profile",
                "scope",
                "format",
+               "include-tests",
                "run",
                "db"
              ])

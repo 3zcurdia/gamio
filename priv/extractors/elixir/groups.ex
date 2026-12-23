@@ -59,7 +59,8 @@ defmodule FactsExtractor.Groups do
       "dir" => dir,
       "external" => external,
       "dep_apps" => Enum.map(config[:deps] || [], &elem(&1, 0)),
-      "elixirc_paths" => config[:elixirc_paths]
+      "elixirc_paths" => config[:elixirc_paths],
+      "test_paths" => config[:test_paths] || ["test"]
     }
   end
 

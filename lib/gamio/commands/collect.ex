@@ -15,8 +15,8 @@ defmodule Gamio.Commands.Collect do
   alias Gamio.Extract.Runner
   alias Gamio.Facts.Reader
 
-  @phases ["source", "beam", "groups", "xref", "coverage", "credo", "ecto"]
-  @default_phases ["source", "beam", "groups", "xref"]
+  @phases ["source", "beam", "groups", "xref", "tests", "coverage", "credo", "ecto"]
+  @default_phases ["source", "beam", "groups", "xref", "tests"]
   @options ["root", "language", "db", "phases", "include-deps", "coverage", "credo-json"]
 
   @doc """
@@ -338,7 +338,7 @@ defmodule Gamio.Commands.Collect do
 
   defp o8(value) do
     "Option --phases needs a comma-separated subset of " <>
-      ~s(source, beam, groups, xref, coverage, credo, ecto, got "#{value}".)
+      ~s(source, beam, groups, xref, tests, coverage, credo, ecto, got "#{value}".)
   end
 
   defp o9(languages) do

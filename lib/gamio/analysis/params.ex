@@ -130,13 +130,10 @@ defmodule Gamio.Analysis.Params do
   end
 
   @doc """
-  Returns whether `name` is inside `scope`: always true for a `nil`
-  scope, otherwise equal to the scope or starting with it followed by
-  a dot.
+  Returns whether `name` is inside `scope`; see `Gamio.Selection.in_scope?/2`.
   """
-  @spec in_scope?(String.t(), String.t() | nil) :: boolean()
-  def in_scope?(_name, nil), do: true
-  def in_scope?(name, scope), do: name == scope or String.starts_with?(name, scope <> ".")
+  @spec in_scope?(String.t(), Gamio.Selection.scope()) :: boolean()
+  defdelegate in_scope?(name, scope), to: Gamio.Selection
 
   @doc """
   Returns the descriptor of the `scope` parameter.

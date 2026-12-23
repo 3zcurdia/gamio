@@ -10,7 +10,7 @@ defmodule Gamio.Extract.BuiltinElixir do
 
   @version Mix.Project.config()[:version]
   @timeout 600
-  @default_phases ["source", "beam", "groups", "xref"]
+  @default_phases ["source", "beam", "groups", "xref", "tests"]
   @files [
     "extractor.exs",
     "facts.ex",
@@ -35,7 +35,7 @@ defmodule Gamio.Extract.BuiltinElixir do
   Runs the built-in Elixir extractor in `root` and writes its facts file to
   `out`.
 
-  Options: `:phases` (list of phase names, default all four),
+  Options: `:phases` (list of phase names, default all five),
   `:include_deps` (default `false`), `:timeout` in seconds (default 600) and
   `:dir`, a directory for the extractor sources that the caller removes.
   Without `:dir` the sources go to a fresh temporary directory that is

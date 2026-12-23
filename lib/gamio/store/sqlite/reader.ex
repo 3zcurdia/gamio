@@ -184,7 +184,8 @@ defmodule Gamio.Store.SQLite.Reader do
   Returns the read-only snapshot of one run that the analyses read: its
   languages, units, symbols, edges, edge kinds, groups and group edges,
   each sorted as its query orders them, with the stored 0/1 flags
-  decoded to booleans (and a nil `specced` kept nil).
+  decoded to booleans (and a nil `specced` kept nil). The `flags` of a unit
+  name its attributes that are true, such as `test`.
   """
   @spec analysis_data(String.t(), pos_integer()) ::
           {:ok, %{String.t() => term()}} | {:error, String.t()}
@@ -265,11 +266,12 @@ defmodule Gamio.Store.SQLite.Reader do
              "SELECT language, phase, file, line, ref, reason FROM unresolved WHERE run_id = ? ORDER BY language, phase, ref, file, line",
              [run_id]
            ),
+         {:ok, flags} <- unit_flags(conn, run_id),
          {:ok, history} <- read_history(conn, run_id) do
       {:ok,
        %{
          "languages" => Enum.map(languages, fn [language] -> language end),
-         "units" => Enum.map(units, &analysis_unit/1),
+         "units" => Enum.map(units, &analysis_unit(&1, flags)),
          "symbols" => Enum.map(symbols, &analysis_symbol/1),
          "edges" => Enum.map(edges, &analysis_edge/1),
          "edge_kinds" => Enum.map(edge_kinds, &analysis_edge_kind/1),
@@ -284,7 +286,7 @@ defmodule Gamio.Store.SQLite.Reader do
     end
   end
 
-  defp analysis_unit([language, name, kind, group_name, file, line, loc, documented]) do
+  defp analysis_unit([language, name, kind, group_name, file, line, loc, documented], flags) do
     %{
       "language" => language,
       "name" => name,
@@ -293,7 +295,8 @@ defmodule Gamio.Store.SQLite.Reader do
       "file" => file,
       "line" => line,
       "loc" => loc,
-      "documented" => documented == 1
+      "documented" => documented == 1,
+      "flags" => Map.get(flags, {language, name}, [])
     }
   end
 
@@ -1037,7 +1040,8 @@ defmodule Gamio.Store.SQLite.Reader do
     with {:ok, kinds} <- allowed_kinds(conn, run_id, opts.edge_kinds),
          {:ok, units} <- unit_summaries(conn, run_id),
          {:ok, rows} <- kind_edges(conn, run_id, kinds),
-         {:ok, keys} <- node_keys(conn, run_id, opts, units, rows) do
+         {:ok, keys} <- node_keys(conn, run_id, opts, units, rows),
+         {:ok, keys} <- without_tests(conn, run_id, opts, keys) do
       edges = rows |> Enum.filter(&both_in?(&1, keys)) |> collapse_edges()
 
       {:ok,
@@ -1047,6 +1051,26 @@ defmodule Gamio.Store.SQLite.Reader do
          "total" => length(edges),
          "truncated" => length(edges) > opts.limit
        }}
+    end
+  end
+
+  # A unit that the caller named stays, whether it is a test or not.
+  defp without_tests(_conn, _run_id, %{include_tests: true}, keys), do: {:ok, keys}
+  defp without_tests(_conn, _run_id, %{scope: {:unit, _name}}, keys), do: {:ok, keys}
+
+  defp without_tests(conn, run_id, _opts, keys) do
+    with {:ok, flags} <- unit_flags(conn, run_id) do
+      {:ok, MapSet.reject(keys, &("test" in Map.get(flags, &1, [])))}
+    end
+  end
+
+  # The names of the attributes that are true, by unit.
+  defp unit_flags(conn, run_id) do
+    sql =
+      "SELECT language, unit_name, key FROM unit_attributes WHERE run_id = ? AND value_type = 'boolean' AND value = 'true' ORDER BY language, unit_name, key"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      {:ok, Enum.group_by(rows, fn [language, name, _key] -> {language, name} end, &List.last/1)}
     end
   end
 

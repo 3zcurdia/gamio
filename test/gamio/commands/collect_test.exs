@@ -26,7 +26,7 @@ defmodule Gamio.Commands.CollectTest do
     assert data["run_id"] == 1
 
     assert data["counts"] == %{
-             "phase" => 7,
+             "phase" => 8,
              "edge_kind" => 8,
              "group" => 1,
              "group_edge" => 0,
@@ -41,7 +41,7 @@ defmodule Gamio.Commands.CollectTest do
     [source] = data["sources"]
 
     assert Enum.map(source["phases"], & &1["status"]) ==
-             ["ok", "skipped", "skipped", "skipped", "ok", "ok", "ok"]
+             ["ok", "skipped", "skipped", "skipped", "ok", "ok", "ok", "ok"]
 
     assert File.exists?(Path.join(root, ".gamio/facts.db"))
   end
@@ -80,7 +80,7 @@ defmodule Gamio.Commands.CollectTest do
       assert call(root, %{"phases" => value}) ==
                {:error,
                 "Option --phases needs a comma-separated subset of " <>
-                  ~s(source, beam, groups, xref, coverage, credo, ecto, got "#{value}".)}
+                  ~s(source, beam, groups, xref, tests, coverage, credo, ecto, got "#{value}".)}
     end
 
     refute File.exists?(db_path(root))

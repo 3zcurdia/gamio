@@ -26,6 +26,7 @@ defmodule Gamio.Commands.Report do
   alias Gamio.Commands.{Options, Read}
   alias Gamio.Render.Markdown
   alias Gamio.Report
+  alias Gamio.Selection
 
   @profiles %{
     "overview" => [
@@ -63,7 +64,14 @@ defmodule Gamio.Commands.Report do
   @spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def run(args, opts, adapters) do
     with {:ok, opts} <-
-           Options.validate(opts, "report", ["profile", "scope", "format", "run", "db"]),
+           Options.validate(opts, "report", [
+             "profile",
+             "scope",
+             "format",
+             "include-tests",
+             "run",
+             "db"
+           ]),
          :ok <- Read.no_args(args, "report"),
          {:ok, profile} <- parse_profile(opts),
          {:ok, format} <- parse_format(opts),
@@ -72,6 +80,8 @@ defmodule Gamio.Commands.Report do
 
       with {:ok, run} <- Read.resolve_run(opts, adapters, ctx),
            {:ok, snapshot} <- adapters[:store].analysis_data(ctx, run["id"]) do
+        snapshot = Selection.tests(snapshot, Map.has_key?(opts, "include-tests"))
+
         markdown =
           Markdown.render(
             Report.build(profile, scope, run, snapshot, sections(profile, scope, snapshot))

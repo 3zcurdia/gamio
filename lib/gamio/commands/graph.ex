@@ -21,6 +21,7 @@ defmodule Gamio.Commands.Graph do
                "direction",
                "depth",
                "edge-kinds",
+               "include-tests",
                "language",
                "limit",
                "mermaid",
@@ -42,6 +43,7 @@ defmodule Gamio.Commands.Graph do
              direction: direction,
              depth: depth,
              edge_kinds: edge_kinds,
+             include_tests: Map.has_key?(opts, "include-tests"),
              language: opts["language"],
              limit: limit
            }) do

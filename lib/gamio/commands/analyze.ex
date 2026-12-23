@@ -11,6 +11,7 @@ defmodule Gamio.Commands.Analyze do
   alias Gamio.Analysis.{Catalog, Params}
   alias Gamio.Commands.{Options, Read}
   alias Gamio.Render.{Markdown, Table}
+  alias Gamio.Selection
 
   @doc """
   Runs the analysis named by the single argument over the selected run.
@@ -18,7 +19,7 @@ defmodule Gamio.Commands.Analyze do
   @spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def run(args, opts, adapters) do
     with {:ok, opts} <-
-           Options.validate(opts, "analyze", ["params", "format", "run", "db"]),
+           Options.validate(opts, "analyze", ["params", "format", "include-tests", "run", "db"]),
          {:ok, id} <- Read.one_arg(args, "analyze", "the analysis id"),
          :ok <- check_format(opts["format"]),
          {:ok, params} <- Params.decode(opts["params"]),
@@ -27,6 +28,7 @@ defmodule Gamio.Commands.Analyze do
          {:ok, module} <- fetch(id, run),
          :ok <- check_languages(module, id, run),
          {:ok, data} <- adapters[:store].analysis_data(ctx, run["id"]),
+         data = Selection.tests(data, Map.has_key?(opts, "include-tests")),
          {:ok, findings} <- module.run(data, params),
          {:ok, limit} <- Params.limit(params, id, default_limit(module)) do
       result(opts["format"], run, id, findings, limit)

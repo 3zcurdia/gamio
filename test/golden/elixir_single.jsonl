@@ -5,6 +5,7 @@
 {"counts":{},"message":"not requested","name":"ecto","record":"phase","status":"skipped"}
 {"counts":{"group":1},"message":null,"name":"groups","record":"phase","status":"ok"}
 {"counts":{"symbol":9,"unit":6},"message":null,"name":"source","record":"phase","status":"ok"}
+{"counts":{},"message":null,"name":"tests","record":"phase","status":"ok"}
 {"counts":{"edge_kind":8},"message":"recompiled the project","name":"xref","record":"phase","status":"ok"}
 {"compile_time":false,"dependency":false,"meaning":"an alias of another module; an alias alone creates no dependency","name":"alias","record":"edge_kind"}
 {"compile_time":true,"dependency":true,"meaning":"a behaviour implemented by a module","name":"behaviour","record":"edge_kind"}

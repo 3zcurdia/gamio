@@ -68,7 +68,7 @@ defmodule Gamio.API do
       command(
         "analyze",
         "Run one analysis from the catalog and return its findings with file and line evidence.",
-        "gamio analyze ID [--params JSON] [--format json|md|table] [--run ID] [--db PATH]",
+        "gamio analyze ID [--params JSON] [--format json|md|table] [--include-tests] [--run ID] [--db PATH]",
         [
           db_option(),
           option(
@@ -77,6 +77,7 @@ defmodule Gamio.API do
             "json",
             "json prints the JSON document; md and table print Markdown or a text table."
           ),
+          include_tests_option(),
           option(
             "params",
             "JSON",
@@ -119,8 +120,8 @@ defmodule Gamio.API do
           option(
             "phases",
             "LIST",
-            "source,beam,groups,xref",
-            "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."
+            "source,beam,groups,xref,tests",
+            "Comma-separated subset of source, beam, groups, xref, tests, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."
           ),
           option("root", "PATH", "<cwd>", "The project root to collect.")
         ]
@@ -143,10 +144,11 @@ defmodule Gamio.API do
       command(
         "diff",
         "Compare two runs: units added and removed, cycles that appeared or disappeared, and metric deltas.",
-        "gamio diff --from ID --to ID [--db PATH]",
+        "gamio diff --from ID --to ID [--include-tests] [--db PATH]",
         [
           db_option(),
           option("from", "ID", nil, "Required: the older run id; gamio runs lists them."),
+          include_tests_option(),
           option("to", "ID", nil, "Required: the newer run id.")
         ]
       ),
@@ -188,7 +190,7 @@ defmodule Gamio.API do
       command(
         "graph",
         "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
-        "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--mermaid] [--run ID] [--db PATH]",
         [
           db_option(),
           option("depth", "N", "1", "Hops from a unit or group scope, 1 to 5."),
@@ -204,6 +206,7 @@ defmodule Gamio.API do
             nil,
             "Comma-separated edge kinds; default: every kind the run declares."
           ),
+          include_tests_option(),
           option(
             "language",
             "LANG",
@@ -282,7 +285,7 @@ defmodule Gamio.API do
       command(
         "report",
         "Compose a profile of analyses and dependency diagrams into one Markdown document.",
-        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--run ID] [--db PATH]",
+        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--include-tests] [--run ID] [--db PATH]",
         [
           db_option(),
           option(
@@ -291,6 +294,7 @@ defmodule Gamio.API do
             "json",
             "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."
           ),
+          include_tests_option(),
           option(
             "profile",
             "overview|boundaries|risk",
@@ -321,6 +325,15 @@ defmodule Gamio.API do
 
   defp option(name, value, default, description) do
     %{"name" => name, "value" => value, "default" => default, "description" => description}
+  end
+
+  defp include_tests_option do
+    option(
+      "include-tests",
+      nil,
+      nil,
+      "Flag without a value: also use the test modules, which are left out by default."
+    )
   end
 
   defp db_option, do: option("db", "PATH", "<cwd>/.gamio/facts.db", "The store file.")

@@ -32,6 +32,10 @@ defmodule FactsExtractor.Main do
       run_xref(cwd, requested, internal, source_phase)
 
     {beam_phase, units, beam_unresolved} = run_beam(cwd, requested, internal, source_units)
+
+    {tests_phase, test_units, test_symbols, tests_unresolved} =
+      run_tests(cwd, requested, internal, units)
+
     {edges, unrecorded} = Xref.keep_recorded(traced, units)
     xref_unresolved = untraced ++ unrecorded
 
@@ -49,6 +53,7 @@ defmodule FactsExtractor.Main do
         source_phase,
         xref_counts(xref_phase, edge_kinds, edges, xref_unresolved),
         beam_phase,
+        tests_phase,
         coverage_phase,
         credo_phase,
         ecto_phase
@@ -56,12 +61,13 @@ defmodule FactsExtractor.Main do
       "edge_kinds" => edge_kinds ++ ecto_kinds,
       "groups" => groups,
       "group_edges" => group_edges,
-      "units" => units,
-      "symbols" => symbols,
+      "units" => units ++ test_units,
+      "symbols" => symbols ++ test_symbols,
       "edges" => edges ++ ecto_edges,
       "unresolved" =>
         groups_unresolved ++
           source_unresolved ++
+          tests_unresolved ++
           xref_unresolved ++ beam_unresolved ++ coverage_unresolved ++ ecto_unresolved,
       "coverage" => coverage,
       "issues" => issues
@@ -117,6 +123,29 @@ defmodule FactsExtractor.Main do
     end
   rescue
     error -> {Facts.phase("source", "failed", Exception.message(error), %{}), [], [], []}
+  end
+
+  defp run_tests(_cwd, _requested, nil, _units) do
+    {Facts.phase("tests", "skipped", "groups phase failed", %{}), [], [], []}
+  end
+
+  defp run_tests(cwd, requested, internal, units) do
+    if "tests" in requested do
+      {test_units, symbols, unresolved} = Source.collect_tests(cwd, internal, units)
+
+      counts =
+        Facts.counts([
+          {"unit", length(test_units)},
+          {"symbol", length(symbols)},
+          {"unresolved", length(unresolved)}
+        ])
+
+      {Facts.phase("tests", "ok", nil, counts), test_units, symbols, unresolved}
+    else
+      {Facts.phase("tests", "skipped", "not requested", %{}), [], [], []}
+    end
+  rescue
+    error -> {Facts.phase("tests", "failed", Exception.message(error), %{}), [], [], []}
   end
 
   defp run_xref(_cwd, _requested, nil, _source_phase) do

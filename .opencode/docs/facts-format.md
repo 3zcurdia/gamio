@@ -101,7 +101,7 @@ Key: `name`.
 | `line` | integer or null | where the definition starts |
 | `loc` | integer | lines of code, without blank and comment lines |
 | `documented` | boolean | whether it has documentation |
-| `attributes` | object | language-specific facts, e.g. `{"behaviours": ["GenServer"], "struct": true}` |
+| `attributes` | object | language-specific facts, e.g. `{"behaviours": ["GenServer"], "struct": true}`; `"test": true` marks a unit of test code in any language |
 
 ### `symbol`
 
@@ -243,6 +243,10 @@ How `gamio collect` finds and runs an extractor.
 - Records definitions wherever the module body holds them, also below `if` and
   `for`. It skips `quote`, whose code belongs to another module. A definition
   or module whose name is computed (`def unquote(name)(…)`) is `unresolved`.
+- The `tests` phase reads every `.ex` and `.exs` file below the `test_paths` of
+  the project and its umbrella children, and marks their modules with the
+  attribute `test`. It reads source only: the references from tests into the
+  project are not recorded.
 - Marks a callback, which is a function with `@impl` or a public function of a
   `defimpl`, as `documented` and `specced`: its behaviour or protocol documents
   and types it.
@@ -273,6 +277,10 @@ links the two modules. Both are described as of 2026-12-23.
 
 Elixir edge kind `ecto_assoc`: compile_time false, dependency false, meaning
 "an Ecto association between two schema modules".
+
+The attribute `test` is the one attribute the core reads: analyses, `graph`,
+`report` and `diff` leave out the units that carry `"test": true` unless the
+caller passes `--include-tests`.
 
 Facts of the language that are not here go into `unit.attributes`, so the
 store schema never grows one language's columns.
