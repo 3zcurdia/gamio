@@ -238,4 +238,18 @@ defmodule Gamio.Commands.IngestTest do
     db = Path.join(cwd, ".gamio/facts.db")
     assert rows(db, "SELECT root FROM runs", []) == [[root]]
   end
+
+  test "an integer that does not fit in 64 bits fails and stores nothing", %{root: root, cwd: cwd} do
+    file = Path.join(cwd, "big.jsonl")
+    fixture = File.read!(Sandbox.fixture("valid_v1.jsonl"))
+    big = Regex.replace(~r/"loc": ?\d+/, fixture, ~s("loc":9223372036854775808))
+    assert big != fixture
+    File.write!(file, big)
+
+    assert Gamio.API.run("ingest", [file], %{"cwd" => cwd, "root" => root}) ==
+             {:error,
+              "Cannot store the run: the integer 9223372036854775808 does not fit in 64 bits."}
+
+    assert rows(Path.join(cwd, ".gamio/facts.db"), "SELECT id FROM runs", []) == []
+  end
 end

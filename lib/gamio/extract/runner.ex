@@ -20,11 +20,9 @@ defmodule Gamio.Extract.Runner do
           {:ok, %{paths: %{String.t() => String.t()}, dir: String.t()}} | {:error, String.t()}
   def start(executables, root, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @timeout)
-    dir = Keyword.get(opts, :dir) || temporary_dir()
 
-    case File.mkdir_p(dir) do
-      :ok -> run_all(executables, root, dir, timeout, %{})
-      {:error, reason} -> {:error, x6(dir, reason)}
+    with {:ok, dir} <- facts_dir(opts[:dir]) do
+      run_all(executables, root, dir, timeout, %{})
     end
   end
 
@@ -37,8 +35,20 @@ defmodule Gamio.Extract.Runner do
     :ok
   end
 
-  defp temporary_dir do
-    Path.join(System.tmp_dir!(), "gamio-#{System.unique_integer([:positive, :monotonic])}")
+  defp facts_dir(nil) do
+    prefix = Path.join(System.tmp_dir!(), "gamio-")
+
+    case Gamio.TempDir.create(prefix) do
+      {:ok, dir} -> {:ok, dir}
+      {:error, reason} -> {:error, x6(prefix, reason)}
+    end
+  end
+
+  defp facts_dir(dir) do
+    case File.mkdir_p(dir) do
+      :ok -> {:ok, dir}
+      {:error, reason} -> {:error, x6(dir, reason)}
+    end
   end
 
   defp run_all([], _root, dir, _timeout, paths) do

@@ -53,7 +53,7 @@ defmodule Gamio.Commands.CollectPhasesTest do
 
     assert data["counts"] == %{
              "phase" => 7,
-             "edge_kind" => 7,
+             "edge_kind" => 8,
              "group" => 2,
              "group_edge" => 1,
              "unit" => 2,

@@ -148,4 +148,41 @@ defmodule Gamio.Commands.QueryTest do
     assert {:ok, _result} = call(db, dir, "SELECT name FROM units", %{"run" => "1"})
     assert snapshot(db, dir) == before
   end
+
+  test "a number SQLite or JSON cannot hold is an error document on every command" do
+    {_dir, db} = seed()
+    big = "9223372036854775808"
+    too_big = "the integer #{big} does not fit in 64 bits."
+
+    lines = [
+      {["query", "SELECT 1 AS a", "--run", big], "The query failed: " <> too_big},
+      {["query", "SELECT 1 AS a", "--cursor", big], "The query failed: " <> too_big},
+      {["query", "SELECT ? AS a", "--params", "[#{big}]"], "The query failed: " <> too_big},
+      {["find", "--entity", "units", "--where", ~s({"loc": #{big}})],
+       "The query failed: " <> too_big},
+      {["runs", "--limit", big], "The query failed: " <> too_big},
+      {["diff", "--from", big, "--to", "1"], "The query failed: " <> too_big},
+      {["query", "SELECT 1 AS a, -1e999 AS b"],
+       "The query returns an infinite number, which JSON cannot hold."}
+    ]
+
+    for {argv, message} <- lines do
+      assert {json, 1} = CLI.run(argv ++ ["--db", db])
+      assert Jason.decode!(json) == %{"ok" => false, "error" => message}
+    end
+  end
+
+  test "the largest 64-bit integers and a text Inf are returned" do
+    {dir, db} = seed()
+    params = "[9223372036854775807, -9223372036854775808]"
+
+    assert {:ok, %{data: %{"rows" => [row]}}} =
+             call(db, dir, "SELECT ? AS a, ? AS b, 'Inf' AS c", %{"params" => params})
+
+    assert row == %{
+             "a" => 9_223_372_036_854_775_807,
+             "b" => -9_223_372_036_854_775_808,
+             "c" => "Inf"
+           }
+  end
 end

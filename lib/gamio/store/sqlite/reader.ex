@@ -38,8 +38,8 @@ defmodule Gamio.Store.SQLite.Reader do
   end
 
   defp stored_runs(conn, limit) do
-    with {:ok, [[total]]} <- query(conn, @count_sql, []),
-         {:ok, rows} <- query(conn, @runs_sql, [limit]),
+    with {:ok, [[total]]} <- read_rows(conn, @count_sql, []),
+         {:ok, rows} <- read_rows(conn, @runs_sql, [limit]),
          {:ok, languages} <- languages_for(conn, rows) do
       {:ok, %{runs: build_runs(rows, languages), total: total}}
     end
@@ -62,7 +62,7 @@ defmodule Gamio.Store.SQLite.Reader do
     placeholders = Enum.map_join(ids, ", ", fn _ -> "?" end)
     sql = "SELECT run_id, language FROM run_sources WHERE run_id IN (#{placeholders})"
 
-    with {:ok, language_rows} <- query(conn, sql <> " ORDER BY run_id, language", ids) do
+    with {:ok, language_rows} <- read_rows(conn, sql <> " ORDER BY run_id, language", ids) do
       {:ok, group_languages(language_rows)}
     end
   end
@@ -501,7 +501,7 @@ defmodule Gamio.Store.SQLite.Reader do
 
   defp query(conn, sql, params) do
     with {:ok, stmt} <- Exqlite.Sqlite3.prepare(conn, sql),
-         :ok <- Exqlite.Sqlite3.bind(stmt, params),
+         :ok <- SQLite.bind(stmt, params),
          {:ok, rows} <- Exqlite.Sqlite3.fetch_all(conn, stmt) do
       Exqlite.Sqlite3.release(conn, stmt)
       {:ok, Enum.map(rows, fn row -> Enum.map(row, &clean/1) end)}
@@ -543,6 +543,7 @@ defmodule Gamio.Store.SQLite.Reader do
     with :ok <- scope_views(conn, run_id),
          {:ok, columns} <- inspect_statement(conn, sql, length(params)),
          {:ok, [[total]]} <- read_rows(conn, count_sql, params),
+         :ok <- reject_infinite(conn, page_sql, columns, params ++ [limit, offset]),
          {:ok, rows} <- read_rows(conn, page_sql, params ++ [limit, offset]) do
       {:ok,
        %{
@@ -551,6 +552,25 @@ defmodule Gamio.Store.SQLite.Reader do
          total: total,
          truncated: offset + length(rows) < total
        }}
+    end
+  end
+
+  # exqlite raises when it reads an infinite float, and JSON has no way to write
+  # one, so SQLite looks for them in the page before the page is read.
+  defp reject_infinite(conn, page_sql, columns, params) do
+    names = Enum.map(1..length(columns)//1, &"c#{&1}")
+
+    checks =
+      Enum.map_join(names, ", ", &"(typeof(#{&1}) = 'real' AND #{&1} IN (9e999, -9e999))")
+
+    sql =
+      "WITH page(#{Enum.join(names, ", ")}) AS (#{page_sql}) " <>
+        "SELECT 1 FROM page WHERE 1 IN (#{checks}) LIMIT 1"
+
+    case read_rows(conn, sql, params) do
+      {:ok, []} -> :ok
+      {:ok, _found} -> {:error, ss11()}
+      {:error, _message} = error -> error
     end
   end
 
@@ -611,6 +631,7 @@ defmodule Gamio.Store.SQLite.Reader do
   end
 
   defp ss3(expected, given), do: "The query expects #{expected} parameter(s), got #{given}."
+  defp ss11, do: "The query returns an infinite number, which JSON cannot hold."
   defp ss5(name), do: "The query returns duplicate column name \"#{name}\"."
 
   @edge_cap 100

@@ -64,7 +64,7 @@ Declares every edge kind the file uses, so `describe` can explain it. Key:
 | `name` | string | e.g. `remote_call`, `import` |
 | `compile_time` | boolean | whether a change to the target forces the source to recompile |
 | `meaning` | string | one sentence for people and agents |
-| `dependency` | boolean, optional | `false` for a kind that is not a code dependency (for example an Ecto association); absent means `true`. Coupling analyses, report graphs and diff edge counts use only dependency kinds unless a kind is asked for by name. Added 2026-12-22 for feature 005; optional, so `schema_version` stays 1. |
+| `dependency` | boolean, optional | `false` for a kind that is not a code dependency (for example an alias or an Ecto association); absent means `true`. Coupling analyses, report graphs and diff edge counts use only dependency kinds unless a kind is asked for by name. Added 2026-12-22 for feature 005; optional, so `schema_version` stays 1. |
 
 ### `group`
 
@@ -252,10 +252,15 @@ How `gamio collect` finds and runs an extractor.
 | group_edge | `deps` in `mix.exs`, `in_umbrella` | `require` in `go.mod` |
 | unit | module, protocol, impl | package |
 | symbol | `def`, `defp`, `defmacro`, `defmacrop` with arity | `func`, `method`, `type`; arity `null` |
-| edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour`, `ecto_assoc` | `import`, `call`, `implements`, `embeds` |
+| edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour`, `reference`, `ecto_assoc` | `import`, `call`, `implements`, `embeds` |
 | compile-time edges | `require`, `macro`, `struct`, `behaviour`, `import` of macros (`alias` alone is not) | none (only `import`, at build time) |
 | natural sources | source AST, `.beam` chunks, compiler tracer | `golang.org/x/tools/go/packages` with types, `go/callgraph` |
 | attributes example | `behaviours`, `struct`, `exceptions` | `interfaces_implemented` |
+
+Elixir edge kind `alias`: compile_time false, dependency false; an alias only
+shortens a name. Elixir edge kind `reference`: compile_time false, dependency
+true; a module named as a value, written only when no other dependency kind
+links the two modules. Both are described as of 2026-12-23.
 
 Elixir edge kind `ecto_assoc`: compile_time false, dependency false, meaning
 "an Ecto association between two schema modules".

@@ -8,6 +8,9 @@ defmodule Gamio.Store.SQLite do
 
   alias Gamio.Store.SQLite.{Reader, Schema, Writer}
 
+  @min_integer -0x8000000000000000
+  @max_integer 0x7FFFFFFFFFFFFFFF
+
   @impl true
   @spec write_run(Gamio.Context.t(), Gamio.Ports.FactStore.run_attrs(), [Gamio.Facts.file()]) ::
           {:ok, %{run_id: pos_integer()}} | {:error, String.t()}
@@ -105,6 +108,22 @@ defmodule Gamio.Store.SQLite do
       end
     end
   end
+
+  @doc """
+  Binds `values` to a prepared statement.
+
+  SQLite holds signed 64-bit integers and exqlite raises on a larger one, so
+  such a value is returned as an error before anything is bound.
+  """
+  @spec bind(Exqlite.Sqlite3.statement(), [term()]) :: :ok | {:error, term()}
+  def bind(stmt, values) do
+    case Enum.find(values, &oversized?/1) do
+      nil -> Exqlite.Sqlite3.bind(stmt, values)
+      value -> {:error, "the integer #{value} does not fit in 64 bits"}
+    end
+  end
+
+  defp oversized?(value), do: is_integer(value) and value not in @min_integer..@max_integer
 
   @doc """
   Closes a store connection.

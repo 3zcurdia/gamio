@@ -62,16 +62,18 @@ defmodule Gamio.Extract.BuiltinElixir do
   end
 
   defp with_sources(nil, fun) do
-    dir =
-      Path.join(
-        System.tmp_dir!(),
-        "gamio-extract-elixir-#{System.unique_integer([:positive, :monotonic])}"
-      )
+    prefix = Path.join(System.tmp_dir!(), "gamio-extract-elixir-")
 
-    write_sources(dir)
-    result = fun.(dir)
-    File.rm_rf!(dir)
-    result
+    case Gamio.TempDir.create(prefix) do
+      {:ok, dir} ->
+        write_sources(dir)
+        result = fun.(dir)
+        File.rm_rf!(dir)
+        result
+
+      {:error, reason} ->
+        {:error, x9(prefix, reason)}
+    end
   end
 
   defp with_sources(dir, fun) do
@@ -130,4 +132,7 @@ defmodule Gamio.Extract.BuiltinElixir do
   end
 
   defp x8(timeout), do: "The extractor for \"elixir\" (mix) timed out after #{timeout} seconds."
+
+  defp x9(prefix, reason),
+    do: "Cannot create the extractor directory #{prefix}: #{:file.format_error(reason)}."
 end

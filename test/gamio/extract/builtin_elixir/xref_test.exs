@@ -49,7 +49,7 @@ defmodule Gamio.Extract.BuiltinElixir.XrefTest do
              "xref" => %{
                "status" => "ok",
                "message" => "recompiled the project",
-               "counts" => %{"edge" => 7, "edge_kind" => 7}
+               "counts" => %{"edge" => 7, "edge_kind" => 8}
              },
              "beam" => %{"status" => "skipped", "message" => "not requested", "counts" => %{}}
            }
@@ -59,6 +59,7 @@ defmodule Gamio.Extract.BuiltinElixir.XrefTest do
              "behaviour" => true,
              "import" => true,
              "macro" => true,
+             "reference" => false,
              "remote_call" => false,
              "require" => true,
              "struct" => true
@@ -91,6 +92,36 @@ defmodule Gamio.Extract.BuiltinElixir.XrefTest do
            ]
 
     assert records_named(records, "unresolved") == []
+  end
+
+  test "a module used only as a value is a reference and an unused alias is no dependency" do
+    root = project(:single_project, false)
+
+    write_extra(root, "lib/sample_app/registry.ex", """
+    defmodule SampleApp.Registry do
+      alias SampleApp.{Accounts, Repo}, warn: false
+
+      def workers, do: [Repo]
+    end
+    """)
+
+    records = extract(root, "out.jsonl", phases: ["xref"])
+
+    dependencies =
+      Map.new(records_named(records, "edge_kind"), &{&1["name"], &1["dependency"]})
+
+    assert dependencies["alias"] == false
+    assert dependencies |> Map.delete("alias") |> Map.values() |> Enum.uniq() == [true]
+
+    assert for(
+             edge <- records_named(records, "edge"),
+             edge["from_unit"] == "SampleApp.Registry",
+             do: {edge["kind"], edge["to_unit"], edge["line"]}
+           ) == [
+             {"alias", "SampleApp.Accounts", 2},
+             {"alias", "SampleApp.Repo", 2},
+             {"reference", "SampleApp.Repo", 4}
+           ]
   end
 
   test "a source-only run records no cross-reference records" do

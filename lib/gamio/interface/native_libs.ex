@@ -109,10 +109,8 @@ defmodule Gamio.Interface.NativeLibs do
   end
 
   defp unpack(archive, names, target) do
-    tmp = target <> ".tmp-" <> Integer.to_string(System.unique_integer([:positive, :monotonic]))
-
-    case File.mkdir_p(tmp) do
-      :ok -> unpack_into(archive, names, tmp, target)
+    case Gamio.TempDir.create(target <> ".tmp-") do
+      {:ok, tmp} -> unpack_into(archive, names, tmp, target)
       {:error, reason} -> {:error, n4(reason)}
     end
   end

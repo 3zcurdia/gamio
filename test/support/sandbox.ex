@@ -8,10 +8,7 @@ defmodule Gamio.Test.Sandbox do
 
   @spec tmp_dir() :: String.t()
   def tmp_dir do
-    path =
-      Path.join(System.tmp_dir!(), "gamio-test-#{System.unique_integer([:positive, :monotonic])}")
-
-    File.mkdir_p!(path)
+    {:ok, path} = Gamio.TempDir.create(Path.join(System.tmp_dir!(), "gamio-test-"))
     path
   end
 

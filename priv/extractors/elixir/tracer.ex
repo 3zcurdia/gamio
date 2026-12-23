@@ -40,6 +40,7 @@ defmodule FactsExtractor.Xref.Tracer do
 
   defp classify({:import, meta, module, _opts}, _env), do: {"import", meta, module, nil}
   defp classify({:alias, meta, module, _as, _opts}, _env), do: {"alias", meta, module, nil}
+  defp classify({:alias_reference, meta, module}, _env), do: {"reference", meta, module, nil}
   defp classify({:require, meta, module, _opts}, _env), do: {"require", meta, module, nil}
   defp classify({:struct_expansion, meta, module, _keys}, _env), do: {"struct", meta, module, nil}
   defp classify(_event, _env), do: :ignore

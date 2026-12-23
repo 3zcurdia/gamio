@@ -7,15 +7,16 @@ archaeology tool built for Elixir projects first and open to other languages. It
 standalone CLI, outside the analysed project, which never depends on it (decision D-12).
 Facts enter its store only through a facts file written by a language extractor
 (`.opencode/docs/facts-format.md`, decision D-13); the Elixir extractor is built in and runs
-inside the target with `mix run --no-start` (decision D-14). Today it has the output contract
-(`Gamio.API`), the escript entry (`Gamio.Interface.CLI`), the facts reader, the SQLite store
-and the `collect`, `ingest` and `runs` commands (feature 001); features 002–006 are drafted.
+inside the target with `mix run --no-start` (decision D-14). Features 000–006 are built: the
+output contract (`Gamio.API`), the escript entry (`Gamio.Interface.CLI`), the facts reader, the
+SQLite store, git history, sixteen analyses and the commands `collect`, `ingest`, `runs`,
+`describe`, `query`, `find`, `module`, `graph`, `analyze`, `report`, `diff` and `help`.
 Dependencies: `exqlite`, `jason`, `credo` (dev/test) and `ex_doc` (dev). There is no `config/` and no Dialyzer or Sobelow — do not reference tooling
 that isn't wired up.
 
 The full contract (layers, design rules, testing contract, decisions D-1…D-16) is in
 `.opencode/docs/architecture.md`. Read it before planning a change; this file is the short
-version.
+version. Its section 9 lists where the code does not meet the contract yet.
 
 Toolchain: `elixir: "~> 1.18"` in `mix.exs` (locally 1.20.3 on OTP 29). CI
 (`.github/workflows/ci.yml`) runs Elixir 1.18.6, 1.19.7 and 1.20.5, so no function
@@ -28,7 +29,7 @@ mix deps.get
 mix compile --warnings-as-errors          # add --force to recompile everything
 mix format --check-formatted
 mix credo --strict
-mix test                                  # 104 tests in test/gamio/ and test/support/
+mix test                                  # everything in test/
 mix test test/gamio/api_test.exs:6        # single test by line
 mix test --cover                          # read the "Total" line; it exits 1 below the default 90% threshold
 mix escript.build                         # writes ./gamio
@@ -67,7 +68,7 @@ mix docs
 - `mix test`: passes. Run the tests of the files you changed while working, the full
   suite before you finish.
 - Every new public function or module has tests. Test coverage (the `Total` line of
-  `mix test --cover`, 87.82% on 2026-12-22) does not go down, except in a change that only
+  `mix test --cover`, 93.64% on 2026-12-23) does not go down, except in a change that only
   removes code.
 
 ## Git and pull requests
@@ -94,8 +95,13 @@ When the user asks for a style or standard change, decide its scope first:
 
 ## Gotchas
 
-- No test module calls `doctest` today, so `iex>` examples in `@doc` are not run. A module
-  that adds them also adds the `doctest` line to its test.
+- `iex>` examples in `@doc` run only when the module's test calls `doctest`, as the tests of
+  `Gamio.DSM` and `Gamio.Centrality` do. A module that adds examples adds that line too.
+- Create temporary directories with `Gamio.TempDir.create/1` (tests: `Sandbox.tmp_dir/0`).
+  `System.unique_integer/1` is unique only inside one VM: two `gamio` programs once shared a
+  directory and stored each other's facts.
+- Bind SQLite values with `Gamio.Store.SQLite.bind/2`; exqlite raises on an integer beyond
+  64 bits, which would print a stack trace instead of the JSON document.
 - `mix.exs` declares `mod: {Gamio.Application, []}` with `extra_applications: [:logger]`.
   `Gamio.Application` starts `Gamio.Supervisor` (`:one_for_one`) with an empty child list —
   add processes there rather than starting a second supervision tree.

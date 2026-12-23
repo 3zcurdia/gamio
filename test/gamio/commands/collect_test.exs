@@ -27,7 +27,7 @@ defmodule Gamio.Commands.CollectTest do
 
     assert data["counts"] == %{
              "phase" => 7,
-             "edge_kind" => 7,
+             "edge_kind" => 8,
              "group" => 1,
              "group_edge" => 0,
              "unit" => 6,

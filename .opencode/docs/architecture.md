@@ -1,7 +1,7 @@
 # Gamio — Architecture
 
 Shared context for every agent working on this project. It describes the system
-as it exists today, the target domain it is growing toward, and the rules every
+as it exists today, the few parts not built yet, and the rules every
 plan and every change must follow. When this file and the code disagree, the
 code wins and this file is fixed in the same change.
 
@@ -17,7 +17,8 @@ code wins and this file is fixed in the same change.
   (findings `F-…`, ideas `K-…`, criteria `AC-…`, sections) stay in the
   documents as historical labels; each citation must state the requirement
   itself, so nothing depends on reading `AUDIT.md`.
-- Last reconciled: 2026-12-22, after feature 006 (git history).
+- Last reconciled: 2026-12-23, after an audit of the code against this file.
+  Section 9 lists the known gaps between the two.
 
 ---
 
@@ -105,7 +106,7 @@ disagree, this file wins.
 - Languages: Elixir is built in (decision D-14); other languages plug in as
   external extractors that write the facts file (decision D-13). Running the
   Elixir extractor needs the target's own `mix` on `PATH`.
-- Database: none today. The target is one SQLite file holding facts about the
+- Database: one SQLite file holding facts about the
   analysed project, reached only through the `exqlite` package inside
   `lib/gamio/store/sqlite/` (feature 001). Gamio keeps no data of its own,
   apart from the extracted exqlite library in the user cache directory
@@ -115,9 +116,9 @@ disagree, this file wins.
 - JSON: the `jason` package, installed (decision D-5).
 - Authentication, background work, caching and file storage: none. No
   accounts, no jobs, no hosted storage, no network calls.
-- Testing: ExUnit through `mix test`. Today the suite has 456 tests in
-  `test/gamio/` and `test/support/`, mirroring `lib/`, plus the golden file
-  `test/golden/cli_unknown_command.json`.
+- Testing: ExUnit through `mix test`. Tests live in `test/gamio/`,
+  `test/support/` and `test/credo/`; section 7 has the contract. This file
+  gives no test count, because every change makes one stale.
 - Lint and formatting: `mix format` with `.formatter.exs`, working today.
   `mix credo --strict` is wired up by feature 000 with Credo's default
   configuration plus one custom check: `Gamio.Credo.LayerRules` in
@@ -156,7 +157,7 @@ Which commands work today, and which feature wires up the rest:
 | `mix compile --warnings-as-errors` | Yes | Already present |
 | `mix format --check-formatted` | Yes, and the project is formatted | Already present |
 | `mix credo --strict` | Yes | Feature 000 |
-| `mix test` | Yes: 104 tests (2026-12-22) | Already present |
+| `mix test` | Yes | Already present |
 | `mix escript.build` | Yes: writes the `gamio` escript | Feature 000 |
 | `mix docs` | Yes | Feature 000 |
 
@@ -200,11 +201,10 @@ The printed document itself has no module: the command line builds the
 result map (`ok` plus `data` or `error`, decision D-9) and encodes it with
 `Jason.encode!/1` directly.
 
-### Target domain (to be built, name things this way)
+### Domain (built by features 001 to 006)
 
-Names come from `AUDIT.md` section 6 with the `Gamio` prefix. A concept whose
-file is not yet named gets it from the plan of the feature that first needs
-it, and that plan updates this list.
+Names come from `AUDIT.md` section 6 with the `Gamio` prefix. A plan that adds
+a concept updates this list.
 
 Domain (pure functions over data, no input or output):
 
@@ -287,7 +287,7 @@ extractors is a file format, not a behaviour (decision D-13):
   parameters and languages) and fetches one analysis module by id. File:
   `lib/gamio/analysis/catalog.ex` (feature 004).
 
-Facts file (target; feature 001 reads it, feature 002 writes it):
+Facts file (feature 001 reads it, feature 002 writes it):
 
 - `Gamio.Facts` — decodes and validates the lines of a facts file into
   records, following `facts-format.md`. Pure: it takes lines and returns
@@ -295,7 +295,7 @@ Facts file (target; feature 001 reads it, feature 002 writes it):
   `lib/gamio/facts.ex`; `Gamio.Facts.Reader` (`lib/gamio/facts/reader.ex`)
   reads the file from disk.
 
-Facts store (target; feature 001):
+Facts store (feature 001):
 
 - One SQLite file with a versioned schema. hex.pm's exqlite package is
   reached only inside `lib/gamio/store/sqlite/`, which holds
@@ -309,25 +309,36 @@ Facts store (target; feature 001):
   Every fact row carries `run_id` and its `language`. Units are identified by
   language and name, symbols by unit, name, arity and kind.
 - Edge kinds are data, declared by each facts file. The Elixir extractor
-  declares `remote_call`, `import`, `alias`, `require`, `struct`, `macro`
-  and `behaviour`; `ecto_assoc` comes with feature 005 and declares
-  `dependency: false`, so coupling analyses, report graphs and diff edge
-  counts leave it out unless asked for by name.
+  declares `remote_call`, `import`, `alias`, `require`, `struct`, `macro`,
+  `behaviour` and `reference`, and `ecto_assoc` when the ecto phase runs.
+  `alias` and `ecto_assoc` declare `dependency: false`: an alias only
+  shortens a name, and an association is not a code reference. Analyses that
+  read dependency kinds, report graphs and diff edge counts leave both out
+  unless asked for by name. `reference` is a module named as a value, such as
+  a child in a supervisor's list; it is recorded only when no other
+  dependency kind links the two modules. Runs collected before 2026-12-23
+  store `alias` as a dependency and have no `reference` edges.
 - History tables are built by feature 006: `history_runs`, `history_commits`, `history_commit_files` and `history_files`. Git history is language-neutral, so the core collects it itself, not an extractor.
 
-Extractors (target; contract in `facts-format.md`):
+Extractors (contract in `facts-format.md`):
 
 - `Gamio.Extract` — detects the project's languages from marker files
   (`mix.exs`, `go.mod`) and picks the built-in Elixir extractor or an
   external `gamio-extract-<language>` on `PATH`. File:
   `lib/gamio/extract.ex` (feature 001).
+- `Gamio.TempDir` — creates every temporary directory, in the extractor
+  runner, the Elixir launcher, the native library loader and the test
+  sandbox. `File.mkdir/1` refuses an existing directory, so two `gamio`
+  programs never share one. A name from `System.unique_integer/1` alone is
+  unique only inside one VM. File: `lib/gamio/temp_dir.ex`.
 - `Gamio.Extract.Runner` — runs an extractor as an external program with an
   argument list, a working directory and a timeout, and returns the path of
   the facts file or a message with the captured output. File:
   `lib/gamio/extract/runner.ex` (feature 001).
 - `Gamio.Extract.BuiltinElixir` — the built-in Elixir extractor's launcher: writes
   the embedded sources to a temporary directory and runs them with
-  `mix run --no-start` in the target (decision D-14). File:
+  `mix run --no-start --no-compile` in the target; only the xref phase
+  compiles the target (decision D-14). File:
   `lib/gamio/extract/builtin_elixir.ex` (feature 002; not named `Elixir`, because an alias `Elixir` would shadow the root namespace).
 - `priv/extractors/elixir/` — the Elixir extractor itself, run inside the
   target, not inside Gamio: its source, BEAM and group phases (feature 002),
@@ -338,7 +349,7 @@ Extractors (target; contract in `facts-format.md`):
   first opened (decision D-12). File: `lib/gamio/interface/native_libs.ex`
   (feature 001).
 
-Analysis catalog (target; `AUDIT.md` section 6.5 plus decision D-3). Each
+Analysis catalog (`AUDIT.md` section 6.5 plus decision D-3). Each
 analysis is a module under `lib/gamio/analysis/` implementing
 `Gamio.Analysis`, and is run by name with `gamio analyze <id>`. "Module" in
 an id means a unit of any language; `describe` lists only the analyses whose
@@ -363,20 +374,20 @@ languages match the run:
 | `history.momentum` | How has commit activity changed over time? | any | 006 |
 | `history.firefighting` | How many emergency or revert commits appear in the window? | any | 006 |
 
-Renderers (target; `AUDIT.md` section 6.1):
+Renderers (`AUDIT.md` section 6.1):
 
 - `Gamio.Render.Mermaid` (`lib/gamio/render/mermaid.ex`, feature 003),
   `Gamio.Render.Markdown` (`lib/gamio/render/markdown.ex`) and
   `Gamio.Render.Table` (`lib/gamio/render/table.ex`) (feature 005) — text
   encoders only: `Mermaid.graph/1` and `render/1`, `Markdown.render/1`
   and `findings/1`, `Table.render/1`.
-- `lib/gamio/render/dot.ex` — DOT text. No Graphviz binary is ever run.
-  JSON needs no renderer: the command line encodes with `Jason` directly
+- JSON needs no renderer: the command line encodes with `Jason` directly
   (decision D-9).
 
 Later (no v0.1 feature builds these):
 
-- Treemap SVG renderer (`lib/gamio/render/treemap_svg.ex`).
+- Treemap SVG renderer (`lib/gamio/render/treemap_svg.ex`) and DOT text
+  (`lib/gamio/render/dot.ex`). No Graphviz binary is ever run.
 - Extractors for languages other than Elixir (Go first), as external
   `gamio-extract-<language>` programs (decision D-13).
 - HTML and Livebook reports, PNG and SVG image rendering, and a query DSL
@@ -399,7 +410,8 @@ Later (no v0.1 feature builds these):
 | SQLite store | `lib/gamio/store/sqlite/` | The only place that references `Exqlite`. The adapter, the migrations, the batch writer and the read-only reader live here |
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL, holds the static table and find-entity metadata, decodes option JSON and builds SQL with parameters from a structured query. No database access of its own |
 | Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs git with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git; reads HEAD, cleanliness, commits, touched files, tracked files and the shallow flag |
-| External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: the one way the extractor runner and the git adapter start a program. Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
+| Temporary directories | `lib/gamio/temp_dir.ex` | `Gamio.TempDir.create/1`: the one way to make a temporary directory, exclusive across programs |
+| External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: how the external extractor runner and the git state checks start a program, and how every new call must (section 9 lists the two that do not yet). Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
 | Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`, plus `Gamio.Analysis.Catalog` listing them. Returns data; never renders, never touches a database or a file |
 | Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
 | Credo check | `credo/checks/layer_rules.ex` | The one custom Credo check, loaded by `.credo.exs`; never compiled into the package; enforces purity and domain references |
@@ -443,7 +455,7 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
    keys (a run id, a page bound, a warning) adds them to the map in the same
    change. Source: `AUDIT.md` section 5 principle 2 and finding F-501,
    narrowed by decision D-9.
-5. **Read-only by default.** Only `collect` writes, and only a new run. Every
+5. **Read-only by default.** Only `collect` and `ingest` write, and only a new run. Every
    other command opens the store read-only, rejects any statement other than
    `SELECT` or `WITH` with an error message saying the statement is not
    read-only, and passes values as
@@ -534,7 +546,7 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
   (acceptance criterion AC-6). The places that may reference them are
   `lib/gamio/extract/` (`File`, `System.cmd`), `lib/gamio/store/sqlite/`
   (`Exqlite`, `File`), `lib/gamio/git/` (`System.cmd`, `File`),
-  `lib/gamio/exec.ex` (`Port`, `System.cmd`), `lib/gamio/facts/reader.ex`
+  `lib/gamio/exec.ex` (`Port`, `System.cmd`), `lib/gamio/temp_dir.ex` (`File`), `lib/gamio/facts/reader.ex`
   (`File`) and `lib/gamio/interface/`.
   `Gamio.API` looks the command up in its `@commands` map and passes the port
   adapters; each command resolves its store path and builds `Gamio.Context`
@@ -580,8 +592,13 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
 - `mix format` with `.formatter.exs` is the only formatter. Its inputs cover
   `config/` although that directory does not exist yet; that is intentional.
 - An `iex>` example in a `@doc` runs as a test when a test module calls
-  `doctest`. Today no `@doc` contains an `iex>` example, so no test module
-  calls `doctest`.
+  `doctest`. `Gamio.DSM` and `Gamio.Centrality` have examples, and their tests
+  call it. A module that adds an example adds the `doctest` line too.
+- Values reach SQLite only through `Gamio.Store.SQLite.bind/2`. exqlite raises
+  on an integer beyond 64 bits, so the function returns an error first; the
+  reader likewise refuses a page with an infinite number. Example:
+  `--run 9223372036854775808` answers an `ok: false` document, not a stack
+  trace.
 - Each run is ingested in one transaction, and foreign keys are enforced
   (`PRAGMA foreign_keys=ON`) — `AUDIT.md` findings F-202 and F-203. Booleans
   are stored as 1/0.
@@ -662,7 +679,7 @@ command is the only interface:
 - **Coverage of new code:** every new public function or module has tests,
   and the tests of modified code pass. Tests for one function are grouped
   in `describe "name/arity"`. Coverage (the `Total` line of
-  `mix test --cover`, 93.40% on 2026-12-22: `main/1` halts the VM and is
+  `mix test --cover`, 93.64% on 2026-12-23: `main/1` halts the VM and is
   covered by CI's escript step instead) does not go down, except
   in a change that only removes code. Read the `Total` line, not the exit
   status: the command exits 1 below ExUnit's default 90% threshold.
@@ -689,8 +706,7 @@ command is the only interface:
 - **Done means:** the seven commands in section 2 all exit with status 0
   locally, and CI is green on its three rows.
 
-Today's suite: 456 tests under `test/gamio/`, `test/support/` and `test/credo/`, plus the
-golden files `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json`, `test/golden/query.json`, `test/golden/elixir_single.jsonl`, `test/golden/analyze_coupling_cycles.json` and `test/golden/report_boundaries.md`, compared after decoding (the Markdown golden byte for byte);
+Golden files: `test/golden/cli_unknown_command.json`, `test/golden/help.json`, `test/golden/describe.json`, `test/golden/find.json`, `test/golden/graph.json`, `test/golden/module.json`, `test/golden/query.json`, `test/golden/elixir_single.jsonl`, `test/golden/analyze_coupling_cycles.json` and `test/golden/report_boundaries.md`, compared after decoding (the Markdown golden byte for byte);
 the command, store and git tests build temporary repositories and set a
 hermetic `PATH` when an extractor must be missing.
 
@@ -698,15 +714,14 @@ hermetic `PATH` when an extractor must be missing.
 
 ## 8. Security and data
 
-- **What must never be returned:** nothing is secret today, because the tool
-  only prints an error document. In the target, the facts about an analysed
+- **What must never be returned:** nothing is secret. The facts about an analysed
   project (file paths, module and function names) and the author names
   recorded in its git history are stored and returned. They are the user's
   own data and never leave the machine.
 - **Authors are reported as risk, never as blame.** History analyses keep author names resolved through git's mailmap, count every non-merge commit including automated authors, and describe concentration risk to the project. No output ranks a person. Decision of
   2026-12-09, taken from the `git-autopsy` skill.
 - **Ownership and the write boundary:** Gamio is a single-user local tool
-  with no accounts. The only write is `collect`, which adds one run to the
+  with no accounts. The only writes are `collect` and `ingest`, which add one run to the
   SQLite file chosen by `--db` or by the default path. Every other command
   opens that file read-only and rejects any other kind of statement with an
   error saying the statement is not read-only. The exploration commands' temporary views live only in the connection's temporary schema and never touch the file. Breaking this rule is the most
@@ -730,9 +745,25 @@ hermetic `PATH` when an extractor must be missing.
   The repository contains no secret.
 - **Rate limiting and network:** none. Gamio opens no network port and makes
   no network call; `mix deps.get` is the only network use, made by Mix.
-- **External programs:** none today. The targets are git (feature 001 reads
+- **External programs:** git (feature 001 reads
   HEAD and checks cleanliness, feature 006 reads history), the target's `mix`
   (the Elixir extractor, feature 002) and external
   `gamio-extract-<language>` programs (decision D-13). Every call passes
   arguments as a list, never through a shell string, sets the working
   directory explicitly and has a timeout.
+
+---
+
+## 9. Known gaps
+
+The rules above are the contract. The code does not meet it in these places,
+found by the audit of 2026-12-23. The change that closes a gap removes its row.
+
+| Gap | Where | Rule it breaks |
+| --- | --- | --- |
+| A timeout of the Elixir extractor, and probably of a git history read, leaves child processes running: both use `System.cmd/3` in a task instead of `Gamio.Exec` | `lib/gamio/extract/builtin_elixir.ex`, `run_data` in `lib/gamio/git/cli.ex` | Section 4, "External programs" |
+| `coupling.compile_time_chains` follows every declared edge kind by default, including those with `dependency: false` (`alias`, `ecto_assoc`) | `lib/gamio/analysis/coupling_compile_time_chains.ex` | Section 3, edge kinds |
+| A value-less flag before the command takes the command as its value: `gamio --mermaid graph` answers "Missing command" | `split_value` in `lib/gamio/interface/cli.ex` | Section 6 |
+| `module` returns symbols, issues, unresolved references and neighbours without a cap, and no `truncated` flag for its capped edges | `lib/gamio/store/sqlite/reader.ex` | Design rule 16 |
+| `collect` names Elixir and calls the extractor modules directly | `lib/gamio/commands/collect.ex` | Design rule 15 and section 4, "Command use cases" |
+| `hygiene.dead_candidates` lists behaviour callbacks, which are called through the behaviour | `lib/gamio/analysis/hygiene_dead_candidates.ex` | None; noisy results |

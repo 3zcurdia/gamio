@@ -35,7 +35,7 @@ defmodule Gamio.Extract.BuiltinElixirTest do
       "xref" => %{
         "status" => "ok",
         "message" => "recompiled the project",
-        "counts" => %{"edge_kind" => 7}
+        "counts" => %{"edge_kind" => 8}
       },
       "beam" => %{"status" => "ok", "message" => nil, "counts" => %{"unit" => 6}}
     }
@@ -55,6 +55,15 @@ defmodule Gamio.Extract.BuiltinElixirTest do
     assert header["toolchain"] == %{"elixir" => System.version(), "otp" => otp}
     assert core_phase_view(records) == expected_default_phases()
     assert_removed(extract_dirs() -- before)
+  end
+
+  test "run/3 leaves the sources in the caller's :dir" do
+    root = project(:single_project, false)
+    dir = Path.join(root, "extractor-sources")
+    records = extract(root, "out.jsonl", phases: ["source"], dir: dir)
+
+    assert length(records_named(records, "unit")) == 6
+    assert File.exists?(Path.join(dir, "extractor.exs"))
   end
 
   test "the target's mix.exs, sources and mix.lock are unchanged by a run" do

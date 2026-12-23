@@ -8,10 +8,15 @@ defmodule FactsExtractor.Xref do
     {"behaviour", true, "a behaviour implemented by a module"},
     {"import", true, "an imported module"},
     {"macro", true, "a macro call from another module"},
+    {"reference", false,
+     "a module named as a value, when no other kind records the dependency between the two modules"},
     {"remote_call", false, "a call to a function in another module"},
     {"require", true, "a required module"},
     {"struct", true, "a struct expansion of another module"}
   ]
+
+  # An alias only shortens a name; using the module adds an edge of another kind.
+  @not_dependencies ["alias"]
 
   @collector {__MODULE__, :collector}
   @compile_args ["--force", "--return-errors", "--tracer", "FactsExtractor.Xref.Tracer"]
@@ -22,7 +27,8 @@ defmodule FactsExtractor.Xref do
         "record" => "edge_kind",
         "name" => name,
         "compile_time" => compile_time,
-        "meaning" => meaning
+        "meaning" => meaning,
+        "dependency" => name not in @not_dependencies
       }
     end
   end
@@ -35,7 +41,8 @@ defmodule FactsExtractor.Xref do
 
     if compiled?(result) do
       project = project_modules(internal)
-      {:ok, events |> Enum.flat_map(&edge(&1, cwd, project)) |> Facts.references()}
+      edges = Enum.flat_map(events, &edge(&1, cwd, project))
+      {:ok, edges |> drop_covered_references() |> Facts.references()}
     else
       {:error, failure(result)}
     end
@@ -50,6 +57,21 @@ defmodule FactsExtractor.Xref do
       end)
 
     {kept, Enum.map(dropped, &unresolved(&1, names))}
+  end
+
+  # The compiler reports a reference for every use of a module's name, also in
+  # calls and structs, so only the references that add a dependency are kept.
+  defp drop_covered_references(edges) do
+    covered =
+      for edge <- edges,
+          edge["kind"] not in ["reference" | @not_dependencies],
+          into: MapSet.new(),
+          do: {edge["from_unit"], edge["to_unit"]}
+
+    Enum.reject(edges, fn edge ->
+      edge["kind"] == "reference" and
+        MapSet.member?(covered, {edge["from_unit"], edge["to_unit"]})
+    end)
   end
 
   defp drain(events) do

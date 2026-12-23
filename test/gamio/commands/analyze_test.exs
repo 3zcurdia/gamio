@@ -3,7 +3,7 @@ defmodule Gamio.Commands.AnalyzeTest do
 
   alias Gamio.Interface.CLI
   alias Gamio.Store.SQLite.Writer
-  alias Gamio.Test.{ElixirProject, Exploration, HistoryData, Sandbox}
+  alias Gamio.Test.{CollectHelpers, ElixirProject, Exploration, HistoryData, Sandbox}
 
   defp seed do
     dir = Sandbox.tmp_dir()
@@ -72,6 +72,35 @@ defmodule Gamio.Commands.AnalyzeTest do
 
       assert is_list(findings)
     end
+  end
+
+  test "modules that only alias each other are no cycle, and real references are one" do
+    root = CollectHelpers.generated(:single_project, false)
+
+    write = fn name, other, body ->
+      File.write!(Path.join(root, "lib/sample_app/#{String.downcase(name)}.ex"), """
+      defmodule SampleApp.#{name} do
+        alias SampleApp.#{other}, warn: false
+        def other, do: #{body}
+      end
+      """)
+    end
+
+    subjects = fn ->
+      :ok = CollectHelpers.track(root)
+      assert {:ok, _collected} = CollectHelpers.call(root)
+      opts = %{"cwd" => root}
+      assert {:ok, %{data: data}} = Gamio.API.run("analyze", ["coupling.cycles"], opts)
+      Enum.map(data["findings"], & &1["subject"])
+    end
+
+    write.("Left", "Right", ":none")
+    write.("Right", "Left", ":none")
+    assert subjects.() == []
+
+    write.("Left", "Right", "[Right]")
+    write.("Right", "Left", "[Left]")
+    assert subjects.() == ["SampleApp.Left, SampleApp.Right"]
   end
 
   test "umbrella fixture coupling.cycles matches the golden file" do

@@ -482,7 +482,7 @@ defmodule Gamio.Store.SQLite.Writer do
   defp bind_and_step(_conn, _stmt, []), do: :ok
 
   defp bind_and_step(conn, stmt, [values | rest]) do
-    with :ok <- Exqlite.Sqlite3.bind(stmt, values),
+    with :ok <- SQLite.bind(stmt, values),
          :ok <- step(conn, stmt) do
       bind_and_step(conn, stmt, rest)
     end

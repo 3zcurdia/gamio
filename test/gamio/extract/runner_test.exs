@@ -93,6 +93,17 @@ defmodule Gamio.Extract.RunnerTest do
              {:error, "Cannot create the extractor directory #{out_dir}: not a directory."}
   end
 
+  test "start/2 names an executable that cannot be found and removes its directory" do
+    dir = Sandbox.tmp_dir()
+    on_exit(fn -> File.rm_rf!(dir) end)
+    out_dir = Path.join(dir, "facts")
+
+    assert Runner.start([{"go", "gamio-no-such-program"}], dir, dir: out_dir) ==
+             {:error, "The extractor for \"go\" (gamio-no-such-program) cannot be run."}
+
+    refute File.exists?(out_dir)
+  end
+
   test "cleanup/1 removes the temporary directory" do
     dir = Sandbox.tmp_dir()
     File.write!(Path.join(dir, "x.jsonl"), "x")
