@@ -148,7 +148,7 @@ defmodule Gamio.Commands.GraphTest do
 
     assert call(db, dir, Map.put(base, "format", "mermaid")) ==
              {:error,
-              ~s{Unknown option --format for command "graph". Valid options: db, depth, direction, edge-kinds, include-tests, language, level, limit, matrix, mermaid, run, scope.}}
+              ~s{Unknown option --format for command "graph". Valid options: db, depth, direction, edge-kinds, image, include-tests, language, level, limit, matrix, mermaid, run, scope.}}
 
     assert call(db, dir, Map.put(base, "scope", "unit:Nope")) ==
              {:error, ~s{Run 1 has no unit named "Nope".}}

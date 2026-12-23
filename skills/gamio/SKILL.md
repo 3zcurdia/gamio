@@ -25,6 +25,9 @@ Run from the target project's root. Every command prints one JSON document:
 | Overview | `gamio report --profile overview --format md` |
 | One module and its neighbours | `gamio module MyApp.Accounts --depth 2` |
 | What depends on X | `gamio graph --scope unit:X --direction in --depth 2` |
+| Which app depends on which | `gamio graph --level group` |
+| Layering of a namespace | `gamio graph --scope namespace:MyApp.Billing --matrix` |
+| A picture for a document | `gamio graph --scope namespace:MyApp --image graph.svg` |
 | Cycles, hubs | `gamio analyze coupling.cycles`, `coupling.hubs` |
 | Complex functions | `gamio analyze complexity.hotspots` |
 | Unused functions | `gamio analyze hygiene.dead_candidates` |
@@ -37,6 +40,10 @@ For all options run `gamio help`. For all analyses run
 
 ## Rules
 
+- Test modules are left out. Add `--include-tests` when the question is about
+  them.
+- Pictures inside the project make its git tree dirty. Write them elsewhere
+  unless the user names a place.
 - Check `total` and `truncated` before you say a list is complete.
 - Dead-code results are candidates. Check for dynamic calls (`apply`,
   callbacks, config) before you suggest a deletion.

@@ -22,7 +22,7 @@ defmodule Gamio.API do
 
   alias Gamio.Commands.Module, as: ModuleCommand
 
-  @adapters [store: Gamio.Store.SQLite, git: Gamio.Git.CLI]
+  @adapters [store: Gamio.Store.SQLite, git: Gamio.Git.CLI, image: Gamio.Image.Graphviz]
 
   @commands %{
     "analyze" => Analyze,
@@ -189,8 +189,8 @@ defmodule Gamio.API do
       ),
       command(
         "graph",
-        "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with a dependency matrix or Mermaid text.",
-        "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--matrix] [--mermaid] [--run ID] [--db PATH]",
+        "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with a dependency matrix, Mermaid text or a picture file.",
+        "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--matrix] [--image FILE] [--mermaid] [--run ID] [--db PATH]",
         [
           db_option(),
           option(
@@ -210,6 +210,12 @@ defmodule Gamio.API do
             "LIST",
             nil,
             "Comma-separated edge kinds; default: every kind the run declares."
+          ),
+          option(
+            "image",
+            "FILE",
+            nil,
+            "Write the graph, or the matrix when --matrix is given, to a .svg, .png or .dot file. svg and png need Graphviz."
           ),
           include_tests_option(),
           option(
@@ -307,7 +313,7 @@ defmodule Gamio.API do
       command(
         "report",
         "Compose a profile of analyses and dependency diagrams into one Markdown document.",
-        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--include-tests] [--run ID] [--db PATH]",
+        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--images DIR] [--image-format svg|png|dot] [--include-tests] [--run ID] [--db PATH]",
         [
           db_option(),
           option(
@@ -315,6 +321,18 @@ defmodule Gamio.API do
             "json|md",
             "json",
             "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."
+          ),
+          option(
+            "image-format",
+            "svg|png|dot",
+            "svg",
+            "Format of the files that --images writes; svg and png need Graphviz."
+          ),
+          option(
+            "images",
+            "DIR",
+            nil,
+            "Write the graphs and the dependency matrix as picture files to DIR and link them in the Markdown instead of the Mermaid text and the text matrix."
           ),
           include_tests_option(),
           option(

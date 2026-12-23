@@ -6,7 +6,9 @@ defmodule Gamio.Commands.Report do
 
   JSON is the default answer, carrying the Markdown under
   `data.markdown`; `--format md` prints the raw Markdown. Errors stay
-  the standard JSON error document.
+  the standard JSON error document. `--images` writes the drawings as
+  picture files, whose links in the Markdown keep the directory as the
+  caller wrote it.
   """
 
   alias Gamio.Analysis.{
@@ -23,7 +25,7 @@ defmodule Gamio.Commands.Report do
     SizeLargestModules
   }
 
-  alias Gamio.Commands.{Options, Read}
+  alias Gamio.Commands.{Images, Options, Read}
   alias Gamio.Render.Markdown
   alias Gamio.Report
   alias Gamio.Selection
@@ -68,6 +70,8 @@ defmodule Gamio.Commands.Report do
              "profile",
              "scope",
              "format",
+             "image-format",
+             "images",
              "include-tests",
              "run",
              "db"
@@ -75,18 +79,37 @@ defmodule Gamio.Commands.Report do
          :ok <- Read.no_args(args, "report"),
          {:ok, profile} <- parse_profile(opts),
          {:ok, format} <- parse_format(opts),
-         {:ok, scope} <- parse_scope(opts) do
+         {:ok, scope} <- parse_scope(opts),
+         {:ok, image_format} <- parse_images(opts) do
       ctx = Read.context(opts, adapters)
 
       with {:ok, run} <- Read.resolve_run(opts, adapters, ctx),
            {:ok, snapshot} <- adapters[:store].analysis_data(ctx, run["id"]),
            snapshot = Selection.tests(snapshot, Map.has_key?(opts, "include-tests")),
-           {:ok, names} <- Selection.resolve_scope(snapshot, scope) do
-        sections = sections(profile, names, snapshot)
-        document = Report.build(profile, names, run, snapshot, sections)
-        result(format, run, profile, Markdown.render(%{document | "scope" => scope}))
+           {:ok, names} <- Selection.resolve_scope(snapshot, scope),
+           sections = sections(profile, names, snapshot),
+           document = Report.build(profile, names, run, snapshot, sections),
+           {:ok, images} <- write_images(document, image_format, opts, adapters) do
+        document = Map.merge(document, %{"scope" => scope, "images" => images})
+        result(format, run, profile, Markdown.render(document))
       end
     end
+  end
+
+  defp write_images(_document, _format, opts, _adapters) when not is_map_key(opts, "images"),
+    do: {:ok, %{}}
+
+  defp write_images(document, format, opts, adapters) do
+    document
+    |> Markdown.pictures()
+    |> Enum.reduce_while({:ok, %{}}, fn {key, name, source}, {:ok, images} ->
+      file = Path.join(opts["images"], "#{document["profile"]}-#{name}.#{format}")
+
+      case Images.write(adapters, opts, file, format, source) do
+        {:ok, _path} -> {:cont, {:ok, Map.put(images, key, file)}}
+        {:error, _message} = error -> {:halt, error}
+      end
+    end)
   end
 
   defp result("md", _run, _profile, markdown), do: {:ok, %{text: markdown, warnings: []}}
@@ -155,6 +178,14 @@ defmodule Gamio.Commands.Report do
       {:ok, _value} -> {:error, "Option --format expects json or md."}
     end
   end
+
+  defp parse_images(%{"images" => ""}),
+    do: {:error, "Option --images needs the name of a directory."}
+
+  defp parse_images(%{"image-format" => _format} = opts) when not is_map_key(opts, "images"),
+    do: {:error, "Option --image-format needs --images DIR."}
+
+  defp parse_images(opts), do: Images.format(opts["image-format"])
 
   defp parse_scope(opts) do
     case Map.fetch(opts, "scope") do

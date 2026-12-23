@@ -58,7 +58,7 @@ still collected, with the history recorded as skipped.
 
     gamio collect                                   # everything detected, default phases
     gamio collect --root path/to/project            # explicit root
-    gamio collect --phases source,beam,groups,xref  # choose extraction phases
+    gamio collect --phases source,beam,groups,xref  # choose extraction phases (no test modules)
     gamio collect --include-deps true               # also record dependency facts
     gamio collect --db path/to/store.db             # explicit store file
 
@@ -74,7 +74,12 @@ With the optional importers:
     gamio collect --credo-json credo.json
 
 `phases` also accepts `coverage`, `credo` and `ecto` (the Ecto phase records
-the schemas and each association with its kind and name). The Elixir-only options are refused for other languages.
+the schemas and each association with its kind and name). The Elixir-only
+options are refused for other languages.
+
+The modules in test files are recorded too, by the `tests` phase. `analyze`,
+`graph`, `report` and `diff` leave them out unless you pass `--include-tests`.
+References from tests into your code are not recorded yet.
 
 `ingest` stores a facts file written by any extractor, without running one.
 The root it names (or `--root`) must be a clean git repository, and no git
@@ -92,14 +97,26 @@ Read commands take `--run ID` to choose a snapshot (default: the newest) and
 
     gamio module MyApp.Accounts --depth 2
 
-    gamio graph --scope unit:MyApp.Accounts --depth 2         # collapsed edges + mermaid text
+    gamio graph --scope unit:MyApp.Accounts --depth 2         # collapsed edges
     gamio graph --scope group:my_app --edge-kinds remote_call,macro
+    gamio graph --scope namespace:MyApp.Billing --mermaid     # one namespace, with Mermaid text
+    gamio graph --scope units:MyApp.A,MyApp.B,MyApp.C         # chosen modules
+    gamio graph --level group                                 # which application depends on which
+    gamio graph --scope namespace:MyApp --matrix              # dependency matrix
+    gamio graph --level group --image docs/apps.svg           # a picture: .svg, .png or .dot
 
     gamio find --entity units --where '{"language":"elixir"}' --limit 20
     gamio find --entity edges --where '{"kind":"remote_call"}' --fields '["from_unit","to_unit"]'
 
     gamio query "SELECT name, loc FROM units ORDER BY loc DESC" --limit 10
     gamio query "SELECT name FROM units WHERE loc > ?" --params '[100]'
+
+In the matrix a row depends on the column and dependencies come first, so a
+number above the diagonal closes a cycle. `--image` draws the matrix when
+`--matrix` is given and the graph otherwise. `.svg` and `.png` need
+[Graphviz](https://graphviz.org); `.dot` does not. Pictures inside the
+analysed repository make it dirty: commit or ignore them before the next
+`collect`.
 
 `runs` lists snapshots newest first and marks each one `stale` when the
 current git `HEAD` differs from the run's commit. `describe` documents the
@@ -114,6 +131,7 @@ and is scoped to the chosen run. Both page with `--limit` and `--cursor`.
     gamio analyze coupling.hubs --params '{"limit": 5}'
     gamio analyze hygiene.dead_candidates --format md
     gamio analyze complexity.hotspots --format table
+    gamio analyze size.largest_modules --params '{"scope": "group:my_app"}'   # one application
 
 Each finding carries file and line evidence you can open and check. The
 catalog (also listed by `gamio describe --topic analyses`):
@@ -142,11 +160,16 @@ catalog (also listed by `gamio describe --topic analyses`):
     gamio report --profile overview              # JSON document, Markdown under data.markdown
     gamio report --profile boundaries --format md
     gamio report --profile risk --format md --scope MyApp
+    gamio report --profile overview --format md --images img > overview.md
 
     gamio diff --from 1 --to 2
 
 `report` composes a fixed profile of analyses plus dependency diagrams into
-one Markdown document (`overview`, `boundaries` or `risk`). `diff` compares
+one Markdown document (`overview`, `boundaries` or `risk`). `--scope` takes a
+namespace or `group:NAME`. `--images DIR` writes the diagrams and the
+dependency matrix as SVG files (or `--image-format png|dot`) and links them in
+the Markdown. The links hold DIR as you wrote it, so save the Markdown in the
+directory you run the command from. `diff` compares
 two runs: units added and removed, cycles that appeared or disappeared, and
 metric deltas between the snapshots.
 

@@ -7,7 +7,7 @@ defmodule Gamio.Render.Markdown do
 
   @behaviour Gamio.Renderer
 
-  alias Gamio.Render.{MatrixText, Mermaid}
+  alias Gamio.Render.{Dot, MatrixText, Mermaid}
 
   @drawings [
     {"group_graph", "Application graph"},
@@ -20,17 +20,32 @@ defmodule Gamio.Render.Markdown do
   @doc """
   Renders a report document: header, optional application graph,
   dependency graph, optional dependency matrix, optional Ecto association
-  graph and one section per analysis, in order.
+  graph and one section per analysis, in order. A drawing whose picture is
+  in `images` (`pictures/1` names them) is linked instead of written as text.
   """
   @spec render(map()) :: String.t()
   def render(document) do
+    images = Map.get(document, "images", %{})
+
     drawings =
       for {key, title} <- @drawings, data = document[key] do
-        "## #{title}\n\n#{drawing(key, data)}#{truncation(data)}"
+        "## #{title}\n\n#{drawing(key, title, data, images[key])}#{truncation(data)}"
       end
 
     section_blocks = Enum.map(document["sections"], &section_block/1)
     Enum.join([header(document) | drawings] ++ section_blocks, "\n\n")
+  end
+
+  @doc """
+  Returns the drawings of a report document as `{key, name, dot}`: the key in
+  `images`, a file name without extension and the Graphviz source.
+  """
+  @spec pictures(map()) :: [{String.t(), String.t(), String.t()}]
+  def pictures(document) do
+    for {key, title} <- @drawings, data = document[key] do
+      name = title |> String.downcase() |> String.replace(" ", "-")
+      {key, name, if(key == "matrix", do: Dot.matrix(data), else: Dot.graph(data))}
+    end
   end
 
   @doc """
@@ -67,12 +82,13 @@ defmodule Gamio.Render.Markdown do
     )
   end
 
-  defp drawing("matrix", matrix) do
+  defp drawing("matrix", _title, matrix, nil) do
     "A row depends on the column. A number above the diagonal closes a cycle.\n\n" <>
       "```text\n#{MatrixText.render(matrix)}\n```"
   end
 
-  defp drawing(_key, graph), do: "```mermaid\n#{Mermaid.graph(graph)}\n```"
+  defp drawing(_key, _title, graph, nil), do: "```mermaid\n#{Mermaid.graph(graph)}\n```"
+  defp drawing(_key, title, _data, path), do: "![#{title}](<#{path}>)"
 
   defp truncation(%{"units" => units, "total" => total}) when length(units) < total,
     do: "\n\nMatrix truncated: showing #{length(units)} of #{total} units."

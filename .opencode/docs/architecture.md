@@ -84,6 +84,8 @@ disagree, this file wins.
 | D-14 | The Elixir extractor is plain Elixir source under `priv/extractors/elixir/`, embedded in Gamio at compile time. `collect` writes it to a temporary directory and runs it in the target with `mix run --no-start`, so the target's own Elixir compiles it and it sees the target's Mix project through public APIs. It uses no dependency and supports targets on Elixir 1.18 or newer (D-15). | 2026-12-10 | The tracer and Mix-API questions of features 002 and 004, which assumed Gamio's VM was the target's |
 | D-15 | Supported Elixir is `~> 1.18`, for Gamio and for the targets the Elixir extractor runs in. CI runs one row per minor from 1.18 to the newest stable release (1.18.6, 1.19.7, 1.20.5). No function or option newer than Elixir 1.18 may be used. Gamio itself keeps Jason (D-5). The Elixir extractor encodes the facts file with Elixir's built-in `JSON` module, which every supported target now has; it stays dependency-free (D-14). `JSON.encode!/1` writes the same bytes for the same map, so facts files stay deterministic for one toolchain, and goldens are compared after decoding. | 2026-12-22 | D-4 (`~> 1.17` and the 1.17.3 CI row, removed from CI in commit `07b46ad`) |
 | D-16 | Output is written for agents first. (1) JSON is always the default; text (`md`, `table`) is printed only when the caller passes an explicit `--format`, and errors are always the JSON document. There is no terminal detection. (2) `gamio help`, `gamio --help` and `gamio <command> --help` list every command with its options, defined once in `Gamio.API.commands/0`. (3) Output is bounded: lists that can grow with the project carry a cap plus a `total` (or `*_total`) and a `truncated` flag. (4) Every string from outside Gamio (SQLite values, git output, extractor output) passes `String.replace_invalid/1` before it enters a result, so encoding never fails. (5) Error messages are never truncated: an extractor's captured output is kept whole. | 2026-12-22 | Section 6's "`json` (the default when stdout is not a terminal)", the 2000-character cut in `Gamio.Extract.Runner`, and `graph --format mermaid` (now the flag `--mermaid`) |
+| D-17 | Gamio writes picture files on request. `graph --image FILE` and `report --images DIR` write `svg`, `png` or `dot`. The renderer `Gamio.Render.Dot` stays a pure text encoder; the adapter `Gamio.Image.Graphviz` (port `Gamio.Ports.Image`) runs the Graphviz program `dot` through `Gamio.Exec`. Graphviz is optional: only `svg` and `png` need it, and a missing program is a plain error. Stdout still holds the one JSON document, or the Markdown of `--format md`. | 2026-12-23 | "There is no HTML and no image output" and "No Graphviz binary is ever run" |
+| D-18 | Test code is recorded and left out by default. An extractor marks a unit of test code with the attribute `test: true`; `analyze`, `graph`, `report` and `diff` ignore those units unless the caller passes `--include-tests` or names the unit in a `unit:` or `units:` scope. The Elixir `tests` phase reads source only and records no references from tests. | 2026-12-23 | Nothing; `.exs` files were not read before |
 
 ### 1.1 Monetization
 
@@ -114,7 +116,8 @@ disagree, this file wins.
   apart from the extracted exqlite library in the user cache directory
   (decision D-12).
 - Interface: the command line only. Agents read the JSON document on stdout;
-  people read Markdown and Mermaid text. There is no HTML and no image output.
+  people read Markdown, Mermaid text and, on request, picture files
+  (decision D-17). There is no HTML output.
 - JSON: the `jason` package, installed (decision D-5).
 - Authentication, background work, caching and file storage: none. No
   accounts, no jobs, no hosted storage, no network calls.
@@ -236,8 +239,17 @@ Domain (pure functions over data, no input or output):
   returns its cyclic groups. File: `lib/gamio/domain/dsm.ex` (feature 004).
 - `Gamio.Centrality` — degree centrality over a graph, used to rank hub
   modules. File: `lib/gamio/domain/centrality.ex` (feature 004).
-- `Gamio.Report` — composes a report document from data: a collapsed
-  dependency graph of dependency edge kinds capped at 100 nodes, the
+- `Gamio.Matrix` — the dependency matrix of a graph over `Gamio.DSM`: names
+  with dependencies first, reference counts, cycles and a cap. File:
+  `lib/gamio/domain/matrix.ex`.
+- `Gamio.GroupGraph` — the graph between groups: declared edges joined with
+  the number of references between their units. File:
+  `lib/gamio/domain/group_graph.ex`.
+- `Gamio.Selection` — leaves test units out of a snapshot and resolves a
+  scope (a namespace or `group:NAME`). File: `lib/gamio/domain/selection.ex`.
+- `Gamio.Report` — composes a report document from data: the graph between
+  the project's own groups, a collapsed dependency graph of dependency edge
+  kinds capped at 100 nodes, its matrix capped at 50 names, the
   optional association graph and the sections the `report` command
   computed. `Gamio.Diff` — compares two run snapshots and their cycle
   groups. Neither calls an analysis. Files: `lib/gamio/domain/report.ex`
@@ -259,8 +271,11 @@ extractors is a file format, not a behaviour (decision D-13):
   UTF-8 replaced by U+FFFD. The clean check and every history read ignore
   the `.gamio` directory (pathspec `-- . ":(exclude).gamio"`). File:
   `lib/gamio/ports/git.ex`.
+- `Gamio.Ports.Image` — implemented by `Gamio.Image.Graphviz`, which writes
+  DOT text or runs `dot` with a 60-second timeout in a temporary directory
+  (decision D-17). File: `lib/gamio/ports/image.ex`.
 - `Gamio.Renderer` — implemented by `Gamio.Render.Mermaid`,
-  `Gamio.Render.Markdown` and `Gamio.Render.Table`, each returning text
+  `Gamio.Render.Markdown`, `Gamio.Render.Dot`, `Gamio.Render.MatrixText` and `Gamio.Render.Table`, each returning text
   from data. File: `lib/gamio/ports/renderer.ex` (feature 005). The JSON
   output is not a renderer: the command line encodes with `Jason`
   directly (decision D-9).
@@ -384,16 +399,18 @@ Renderers (`AUDIT.md` section 6.1):
   `Gamio.Render.Table` (`lib/gamio/render/table.ex`) (feature 005) — text
   encoders only: `Mermaid.graph/1` and `render/1`, `Markdown.render/1`
   and `findings/1`, `Table.render/1`.
+- `Gamio.Render.Dot` (`lib/gamio/render/dot.ex`) — `graph/1` and `matrix/1`
+  as Graphviz DOT text; `Gamio.Render.MatrixText`
+  (`lib/gamio/render/matrix_text.ex`) — the matrix as plain text.
 - JSON needs no renderer: the command line encodes with `Jason` directly
   (decision D-9).
 
 Later (no v0.1 feature builds these):
 
-- Treemap SVG renderer (`lib/gamio/render/treemap_svg.ex`) and DOT text
-  (`lib/gamio/render/dot.ex`). No Graphviz binary is ever run.
+- Treemap SVG renderer (`lib/gamio/render/treemap_svg.ex`).
 - Extractors for languages other than Elixir (Go first), as external
   `gamio-extract-<language>` programs (decision D-13).
-- HTML and Livebook reports, PNG and SVG image rendering, and a query DSL
+- HTML and Livebook reports, and a query DSL
   layer above the structured query.
 
 ---
@@ -414,9 +431,10 @@ Later (no v0.1 feature builds these):
 | Query guard and builder | `lib/gamio/query/` | Enforces read-only SQL, holds the static table and find-entity metadata, decodes option JSON and builds SQL with parameters from a structured query. No database access of its own |
 | Git | `lib/gamio/ports/git.ex` (behaviour), `lib/gamio/git/cli.ex` (adapter) | Runs git with argument lists, an explicit working directory, captured output and a timeout; the only place that runs git; reads HEAD, cleanliness, commits, touched files, tracked files and the shallow flag |
 | Temporary directories | `lib/gamio/temp_dir.ex` | `Gamio.TempDir.create/1`: the one way to make a temporary directory, exclusive across programs |
-| External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: how every external program is started (the extractor runner, the built-in Elixir extractor launcher and the git adapter). Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
+| External programs | `lib/gamio/exec.ex` | `Gamio.Exec.run/4`: how every external program is started (the extractor runner, the built-in Elixir extractor launcher, the git adapter and the picture adapter). Argument list, explicit working directory, captured output made valid UTF-8, and a timeout that kills the program's whole process group (`System.cmd/3` has no timeout, and killing its task leaves the program running) |
 | Analyses | `lib/gamio/analysis/` | One module per catalog analysis, implementing `Gamio.Analysis`, plus `Gamio.Analysis.Catalog` listing them. Returns data; never renders, never touches a database or a file |
-| Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no image rendering |
+| Renderers | `lib/gamio/render/` | Text encoders only. No shell command and no file |
+| Pictures | `lib/gamio/ports/image.ex` (behaviour), `lib/gamio/image/graphviz.ex` (adapter) | The only place that runs Graphviz and writes picture files (decision D-17) |
 | Credo check | `credo/checks/layer_rules.ex` | The one custom Credo check, loaded by `.credo.exs`; never compiled into the package; enforces purity and domain references |
 | Command-line interface | `lib/gamio/interface/cli.ex` | The escript's `main/1`: parses arguments, calls `Gamio.API`, prints the JSON document, sets the exit status. No business logic |
 | Native library loader | `lib/gamio/interface/native_libs.ex` | Extracts exqlite from the escript to the user cache directory before the store is first opened (decision D-12) |
@@ -634,8 +652,9 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
   `Jason.encode!/1`; it never concatenates JSON text by hand. Text renderers
   under `lib/gamio/render/` arrive with feature 005 (decision D-9).
 - **Color and theme:** none. The JSON output carries no terminal escape
-  sequences, and Markdown output uses no color and no images. Diagrams are
-  Mermaid code blocks.
+  sequences, and Markdown output uses no color. Diagrams are Mermaid code
+  blocks and the matrix is a text block, unless the caller asks for picture
+  files with `--images` (decision D-17).
 - **State handling:** a failure is always `ok: false` with a plain message
   string in `error` (decisions D-8 and D-9); never a bare atom, a nested
   object or a stack trace. An empty result is `ok: true` with an empty list
@@ -646,14 +665,14 @@ in `domain/` or `ports/` that references an adapter, `Mix`, `Exqlite` or
   directly, and a feature that needs more context puts it in the message.
 - **Accessibility floor:** every human-readable output is plain Markdown
   (headings, tables, fenced code blocks) that reads without color, images or
-  scripts.
+  scripts. Only a report written with `--images` links pictures.
 
 Command surface (target, from `AUDIT.md` section 6.3). The command-line
 command is the only interface:
 
 | Command | Purpose | Key parameters | Returns |
 | --- | --- | --- | --- |
-| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups,xref`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only; `coverage` (repeatable, one file per umbrella child) and `credo-json` (file paths) add the coverage and credo phases, and `phases` also accepts `coverage`, `credo` and `ecto` (feature 005) | A run summary, the result of each phase and the history phase status, message and counts |
+| `collect` | Run the extractors for the project's languages, ingest their facts files and the git history into a new run | `root` (default: the current directory), `language` (default: detected), `db` (default: `<root>/.gamio/facts.db`); `phases` (default `source,beam,groups,xref,tests`), `include-deps` (`true` or `false`, default `false`); both apply to elixir only; `coverage` (repeatable, one file per umbrella child) and `credo-json` (file paths) add the coverage and credo phases, and `phases` also accepts `coverage`, `credo` and `ecto` (feature 005) | A run summary, the result of each phase and the history phase status, message and counts |
 | `ingest` | Store a facts file written by any extractor as a new run; the root must be a clean git repository and no git history is collected (use `collect` for history analyses) | `file`, `root` (overrides the file's `header.root`), `db` (default: `<cwd>/.gamio/facts.db`) | A run summary |
 | `help` | List every command with its usage and options (also `--help` on any command) | none | Commands from `Gamio.API.commands/0` (feature 003) |
 | `runs` | List runs and show whether each is stale against the current `git HEAD` | `limit` (default 20), `db` (default: `<cwd>/.gamio/facts.db`) | Runs with a `stale` flag |
@@ -661,9 +680,9 @@ command is the only interface:
 | `query` | Read-only SQL with `?` parameters | `sql`, `params`, `limit` (default 100, at most 1000), `cursor`, `run` | Rows, columns and a `truncated` flag |
 | `find` | A structured query without SQL | `entity`, `where`, `fields`, `order`, `limit` (default 100, at most 1000), `cursor`, `run` | Rows |
 | `module` | Everything known about one unit (an Elixir module, a Go package) | `name`, `depth` (default 1, at most 3), `language`, `run` | A dossier |
-| `graph` | Part of the dependency graph | `scope`, `direction`, `depth`, `edge-kinds`, `language`, `limit` (default 500, at most 5000), `mermaid` (flag), `run` | Nodes and collapsed edges with `total` and `truncated`; `--mermaid` adds a `mermaid` key |
+| `graph` | Part of the dependency graph, or the graph between groups | `level` (unit or group), `scope` (all, `unit:`, `units:`, `group:` or `namespace:`), `direction`, `depth` (0 to 5), `edge-kinds`, `language`, `limit` (default 500, at most 5000), `include-tests`, `matrix` and `mermaid` (flags), `image` (file), `run` | Nodes and collapsed edges with `total` and `truncated`; `--mermaid`, `--matrix` (at most 100 names) and `--image` (the path written) add a key each |
 | `analyze` | Run one analysis from the catalog | `id`, `params` (JSON object; `limit` among them), `format` (json default; md or table on request), `run` | Findings with evidence (at most 20 per finding, with `metrics.evidence_total`), plus `total` and `truncated`; `md` and `table` print text; `data.ecto_graph` caps its metrics edge list at 100 with `edges_total` and `nodes_total` |
-| `report` | Compose analyses into a document | `profile` (overview, boundaries or risk), `scope`, `format` (json default; md on request) | JSON with the Markdown document in `data.markdown` |
+| `report` | Compose analyses into a document | `profile` (overview, boundaries or risk), `scope` (a namespace or `group:NAME`), `format` (json default; md on request), `images` (directory), `image-format`, `include-tests` (flag) | JSON with the Markdown document in `data.markdown` |
 | `diff` | Compare two runs | `from`, `to`, `db` | Units added and removed and cycles that appeared or disappeared (each list capped at 100 with its `*_total` and a top-level `truncated`), and metric deltas |
 
 ---
@@ -739,8 +758,11 @@ hermetic `PATH` when an extractor must be missing.
 - **Writes outside the store:** only the extracted exqlite library in the
   user cache directory (decision D-12), the `.gamio/` directory Gamio
   creates in the analysed project's root (holding the store and a
-  self-ignoring `.gitignore`), and the temporary directory holding the
-  facts files, removed after ingestion.
+  self-ignoring `.gitignore`), the temporary directory holding the
+  facts files, removed after ingestion, and the picture files a caller names
+  with `--image` or `--images` (decision D-17). Pictures written inside the
+  analysed repository make it dirty, so `collect` refuses it until they are
+  committed or ignored.
 - **No code execution from data:** `lib/gamio/domain/`, `lib/gamio/query/`,
   `lib/gamio/analysis/` and `lib/gamio/render/` contain no `Code.eval_string`,
   `System.cmd` or `Mix.Shell.cmd` call (acceptance criterion AC-5).

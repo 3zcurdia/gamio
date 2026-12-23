@@ -2,12 +2,12 @@ defmodule Gamio.Commands.Graph do
   @moduledoc """
   The `graph` command: part of one run's dependency graph as unit nodes and
   collapsed edges, or the graph between the run's groups, optionally with a
-  dependency matrix or Mermaid text.
+  dependency matrix, Mermaid text or a picture file.
   """
 
-  alias Gamio.Commands.{Options, Read}
+  alias Gamio.Commands.{Images, Options, Read}
   alias Gamio.{GroupGraph, Matrix, Selection}
-  alias Gamio.Render.{MatrixText, Mermaid}
+  alias Gamio.Render.{Dot, MatrixText, Mermaid}
 
   @unit_options ["scope", "direction", "depth", "edge-kinds"]
   @matrix_cap 100
@@ -26,6 +26,7 @@ defmodule Gamio.Commands.Graph do
                "direction",
                "depth",
                "edge-kinds",
+               "image",
                "include-tests",
                "language",
                "level",
@@ -40,16 +41,18 @@ defmodule Gamio.Commands.Graph do
          {:ok, level} <- level(opts),
          {:ok, limit} <- Read.bounded_positive(opts, "limit", 500, 5000),
          {:ok, selection} <- selection(level, opts),
+         {:ok, format} <- image_format(opts),
          ctx = Read.context(opts, adapters),
          {:ok, run} <- Read.resolve_run(opts, adapters, ctx),
-         {:ok, graph, drawing} <- read(level, selection, adapters[:store], ctx, run["id"]) do
-      matrix = if(Map.has_key?(opts, "matrix"), do: Matrix.build(drawing, @matrix_cap))
-      drawing = Map.update!(drawing, "edges", &Enum.take(&1, limit))
-
+         {:ok, graph, drawing} <- read(level, selection, adapters[:store], ctx, run["id"]),
+         matrix = if(Map.has_key?(opts, "matrix"), do: Matrix.build(drawing, @matrix_cap)),
+         drawing = Map.update!(drawing, "edges", &Enum.take(&1, limit)),
+         {:ok, image} <- image(format, opts, adapters, matrix, drawing) do
       data =
         graph
         |> Map.update!("edges", &Enum.take(&1, limit))
         |> Map.merge(%{"truncated" => graph["total"] > limit, "run_id" => run["id"]})
+        |> put("image", image)
         |> put("matrix", matrix && Map.put(matrix, "text", MatrixText.render(matrix)))
         |> put("mermaid", if(Map.has_key?(opts, "mermaid"), do: Mermaid.graph(drawing)))
 
@@ -59,6 +62,16 @@ defmodule Gamio.Commands.Graph do
 
   defp put(data, _key, nil), do: data
   defp put(data, key, value), do: Map.put(data, key, value)
+
+  defp image_format(%{"image" => file}), do: Images.format_of(file)
+  defp image_format(_opts), do: {:ok, nil}
+
+  defp image(nil, _opts, _adapters, _matrix, _drawing), do: {:ok, nil}
+
+  defp image(format, opts, adapters, matrix, drawing) do
+    source = if matrix, do: Dot.matrix(matrix), else: Dot.graph(drawing)
+    Images.write(adapters, opts, opts["image"], format, source)
+  end
 
   defp level(%{"level" => "group"} = opts) do
     case Enum.find(@unit_options, &Map.has_key?(opts, &1)) do
