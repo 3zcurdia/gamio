@@ -12,7 +12,7 @@ defmodule Gamio.Commands.FindTest do
     {dir, db}
   end
 
-  defp call(db, dir, extra \\ %{}) do
+  defp call(db, dir, extra) do
     Gamio.API.run("find", [], Map.merge(%{"cwd" => dir, "db" => db}, extra))
   end
 
