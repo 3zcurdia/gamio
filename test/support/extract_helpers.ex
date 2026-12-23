@@ -33,10 +33,10 @@ defmodule Gamio.Test.ExtractHelpers do
     end)
   end
 
-  @doc "The phase view without the coverage, credo and ecto phases."
+  @doc "The phase view without the tests, coverage, credo and ecto phases."
   @spec core_phase_view([map()]) :: map()
   def core_phase_view(records) do
-    Map.drop(phase_view(records), ["coverage", "credo", "ecto"])
+    Map.drop(phase_view(records), ["tests", "coverage", "credo", "ecto"])
   end
 
   @doc "Generates a project in a temporary directory removed when the test exits."

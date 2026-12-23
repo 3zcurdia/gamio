@@ -1,0 +1,34 @@
+{"record":"header","schema_version":1,"language":"elixir","extractor":"gamio-extract-elixir","extractor_version":"0.1.0","toolchain":{"elixir":"1.20.3","otp":"29"},"root":"/tmp/gamio-apps-root","created_at":"2026-12-23T10:00:00Z"}
+{"record":"phase","name":"groups","status":"ok","message":null,"counts":{}}
+{"record":"phase","name":"source","status":"ok","message":null,"counts":{}}
+{"record":"phase","name":"tests","status":"ok","message":null,"counts":{}}
+{"record":"phase","name":"xref","status":"ok","message":null,"counts":{}}
+{"record":"phase","name":"ecto","status":"ok","message":null,"counts":{}}
+{"record":"edge_kind","name":"alias","compile_time":false,"meaning":"an alias","dependency":false}
+{"record":"edge_kind","name":"remote_call","compile_time":false,"meaning":"a call to another module","dependency":true}
+{"record":"edge_kind","name":"ecto_belongs_to","compile_time":false,"meaning":"an Ecto belongs_to association","dependency":false}
+{"record":"edge_kind","name":"ecto_has_many","compile_time":false,"meaning":"an Ecto has_many association","dependency":false}
+{"record":"group","name":"jason","kind":"otp_app","path":"deps/jason","external":true}
+{"record":"group","name":"shop","kind":"otp_app","path":"apps/shop","external":false}
+{"record":"group","name":"web","kind":"otp_app","path":"apps/web","external":false}
+{"record":"group_edge","from":"shop","to":"jason","kind":"dependency"}
+{"record":"group_edge","from":"web","to":"shop","kind":"dependency"}
+{"record":"unit","name":"Shop.Cart","kind":"module","group":"shop","file":"apps/shop/lib/cart.ex","line":1,"loc":30,"documented":true,"attributes":{}}
+{"record":"unit","name":"Shop.CartTest","kind":"module","group":"shop","file":"apps/shop/test/cart_test.exs","line":1,"loc":90,"documented":true,"attributes":{"test":true}}
+{"record":"unit","name":"Shop.Lonely","kind":"module","group":"shop","file":"apps/shop/lib/lonely.ex","line":1,"loc":5,"documented":true,"attributes":{"ecto_schema":true}}
+{"record":"unit","name":"Shop.Post","kind":"module","group":"shop","file":"apps/shop/lib/post.ex","line":1,"loc":12,"documented":true,"attributes":{"ecto_schema":true}}
+{"record":"unit","name":"Shop.User","kind":"module","group":"shop","file":"apps/shop/lib/user.ex","line":1,"loc":20,"documented":true,"attributes":{"ecto_schema":true}}
+{"record":"unit","name":"Web","kind":"module","group":"web","file":"apps/web/lib/web.ex","line":1,"loc":10,"documented":true,"attributes":{}}
+{"record":"unit","name":"Web.Router","kind":"module","group":"web","file":"apps/web/lib/web/router.ex","line":1,"loc":15,"documented":true,"attributes":{}}
+{"record":"symbol","unit":"Shop.Cart","name":"total","arity":1,"kind":"def","public":true,"file":"apps/shop/lib/cart.ex","line_start":3,"line_end":6,"loc":4,"complexity":3,"documented":false,"specced":false}
+{"record":"symbol","unit":"Shop.CartTest","name":"helper","arity":0,"kind":"def","public":true,"file":"apps/shop/test/cart_test.exs","line_start":3,"line_end":6,"loc":4,"complexity":9,"documented":false,"specced":false}
+{"record":"edge","kind":"alias","from_unit":"Web.Router","from_symbol":null,"to_unit":"Shop.User","to_symbol":null,"file":"apps/web/lib/web/router.ex","line":2}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.Cart","from_symbol":null,"to_unit":"Shop.User","to_symbol":{"name":"name","arity":1},"file":"apps/shop/lib/cart.ex","line":5}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.CartTest","from_symbol":null,"to_unit":"Shop.Cart","to_symbol":{"name":"total","arity":1},"file":"apps/shop/test/cart_test.exs","line":7}
+{"record":"edge","kind":"remote_call","from_unit":"Shop.User","from_symbol":null,"to_unit":"Shop.Cart","to_symbol":{"name":"total","arity":1},"file":"apps/shop/lib/user.ex","line":9}
+{"record":"edge","kind":"remote_call","from_unit":"Web","from_symbol":null,"to_unit":"Shop.Cart","to_symbol":{"name":"add","arity":2},"file":"apps/web/lib/web.ex","line":4}
+{"record":"edge","kind":"remote_call","from_unit":"Web","from_symbol":null,"to_unit":"Shop.Cart","to_symbol":{"name":"total","arity":1},"file":"apps/web/lib/web.ex","line":5}
+{"record":"edge","kind":"remote_call","from_unit":"Web.Router","from_symbol":null,"to_unit":"Web","to_symbol":{"name":"call","arity":1},"file":"apps/web/lib/web/router.ex","line":6}
+{"record":"edge","kind":"ecto_belongs_to","from_unit":"Shop.Post","from_symbol":{"name":"author","arity":null},"to_unit":"Shop.User","to_symbol":null,"file":"apps/shop/lib/post.ex","line":5}
+{"record":"edge","kind":"ecto_belongs_to","from_unit":"Shop.Post","from_symbol":{"name":"editor","arity":null},"to_unit":"Shop.User","to_symbol":null,"file":"apps/shop/lib/post.ex","line":6}
+{"record":"edge","kind":"ecto_has_many","from_unit":"Shop.User","from_symbol":{"name":"posts","arity":null},"to_unit":"Shop.Post","to_symbol":null,"file":"apps/shop/lib/user.ex","line":5}

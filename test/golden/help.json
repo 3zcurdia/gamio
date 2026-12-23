@@ -5,10 +5,11 @@
       {
         "name": "analyze",
         "summary": "Run one analysis from the catalog and return its findings with file and line evidence.",
-        "usage": "gamio analyze ID [--params JSON] [--format json|md|table] [--run ID] [--db PATH]",
+        "usage": "gamio analyze ID [--params JSON] [--format json|md|table] [--include-tests] [--run ID] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "format", "value": "json|md|table", "default": "json", "description": "json prints the JSON document; md and table print Markdown or a text table."},
+          {"name": "include-tests", "value": null, "default": null, "description": "Flag without a value: also use the test modules, which are left out by default."},
           {"name": "params", "value": "JSON", "default": "{}", "description": "Analysis parameters as a JSON object; gamio describe lists each analysis's parameters."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."}
         ]
@@ -23,7 +24,7 @@
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "include-deps", "value": "true|false", "default": "false", "description": "Also record the facts of direct dependencies, with the references inside them (elixir only)."},
           {"name": "language", "value": "LANG", "default": null, "description": "Collect only this language; default: every language detected under the root."},
-          {"name": "phases", "value": "LIST", "default": "source,beam,groups,xref", "description": "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."},
+          {"name": "phases", "value": "LIST", "default": "source,beam,groups,xref,tests", "description": "Comma-separated subset of source, beam, groups, xref, tests, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."},
           {"name": "root", "value": "PATH", "default": "<cwd>", "description": "The project root to collect."}
         ]
       },
@@ -40,10 +41,11 @@
       {
         "name": "diff",
         "summary": "Compare two runs: units added and removed, cycles that appeared or disappeared, and metric deltas.",
-        "usage": "gamio diff --from ID --to ID [--db PATH]",
+        "usage": "gamio diff --from ID --to ID [--include-tests] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "from", "value": "ID", "default": null, "description": "Required: the older run id; gamio runs lists them."},
+          {"name": "include-tests", "value": null, "default": null, "description": "Flag without a value: also use the test modules, which are left out by default."},
           {"name": "to", "value": "ID", "default": null, "description": "Required: the newer run id."}
         ]
       },
@@ -64,18 +66,22 @@
       },
       {
         "name": "graph",
-        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
-        "usage": "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        "summary": "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with a dependency matrix, Mermaid text or a picture file.",
+        "usage": "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--matrix] [--image FILE] [--mermaid] [--run ID] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
-          {"name": "depth", "value": "N", "default": "1", "description": "Hops from a unit or group scope, 1 to 5."},
-          {"name": "direction", "value": "out|in|both", "default": "both", "description": "Which edges to follow from a unit or group scope."},
+          {"name": "depth", "value": "N", "default": "1", "description": "Hops to follow from the scope, 0 to 5; the default is 0 for a namespace or units scope."},
+          {"name": "direction", "value": "out|in|both", "default": "both", "description": "Which edges to follow from the scope."},
           {"name": "edge-kinds", "value": "LIST", "default": null, "description": "Comma-separated edge kinds; default: every kind the run declares."},
+          {"name": "image", "value": "FILE", "default": null, "description": "Write the graph, or the matrix when --matrix is given, to a .svg, .png or .dot file. svg and png need Graphviz."},
+          {"name": "include-tests", "value": null, "default": null, "description": "Flag without a value: also use the test modules, which are left out by default."},
           {"name": "language", "value": "LANG", "default": null, "description": "Only units of this language; also chooses between units that share a name."},
+          {"name": "level", "value": "unit|group", "default": "unit", "description": "group returns every group with its units and loc, and edges with the declared kinds and the number of code references; --scope, --direction, --depth and --edge-kinds do not apply."},
           {"name": "limit", "value": "N", "default": "500", "description": "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."},
+          {"name": "matrix", "value": null, "default": null, "description": "Flag without a value: add the dependency matrix, at most 100 names, dependencies first; a mark above the diagonal closes a cycle. Uses only the kinds that are code dependencies unless --edge-kinds is given."},
           {"name": "mermaid", "value": null, "default": null, "description": "Flag without a value: add the graph as Mermaid text under the mermaid key."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
-          {"name": "scope", "value": "all|unit:NAME|group:NAME", "default": "all", "description": "The part of the graph to return."}
+          {"name": "scope", "value": "SCOPE", "default": "all", "description": "The part of the graph to return: all, unit:NAME, units:NAME,NAME, group:NAME or namespace:NAME."}
         ]
       },
       {
@@ -119,13 +125,16 @@
       {
         "name": "report",
         "summary": "Compose a profile of analyses and dependency diagrams into one Markdown document.",
-        "usage": "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--run ID] [--db PATH]",
+        "usage": "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--images DIR] [--image-format svg|png|dot] [--include-tests] [--run ID] [--db PATH]",
         "options": [
           {"name": "db", "value": "PATH", "default": "<cwd>/.gamio/facts.db", "description": "The store file."},
           {"name": "format", "value": "json|md", "default": "json", "description": "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."},
+          {"name": "image-format", "value": "svg|png|dot", "default": "svg", "description": "Format of the files that --images writes; svg and png need Graphviz."},
+          {"name": "images", "value": "DIR", "default": null, "description": "Write the graphs and the dependency matrix as picture files to DIR and link them in the Markdown instead of the Mermaid text and the text matrix."},
+          {"name": "include-tests", "value": null, "default": null, "description": "Flag without a value: also use the test modules, which are left out by default."},
           {"name": "profile", "value": "overview|boundaries|risk", "default": null, "description": "Required: the set of analyses to include."},
           {"name": "run", "value": "ID", "default": "newest", "description": "The run to read; gamio runs lists them."},
-          {"name": "scope", "value": "NAME", "default": null, "description": "Keep units equal to NAME or under NAME followed by a dot."}
+          {"name": "scope", "value": "NAME", "default": null, "description": "Keep units equal to NAME or under NAME followed by a dot, or the units of one group with group:NAME."}
         ]
       },
       {

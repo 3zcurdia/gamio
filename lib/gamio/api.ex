@@ -22,7 +22,7 @@ defmodule Gamio.API do
 
   alias Gamio.Commands.Module, as: ModuleCommand
 
-  @adapters [store: Gamio.Store.SQLite, git: Gamio.Git.CLI]
+  @adapters [store: Gamio.Store.SQLite, git: Gamio.Git.CLI, image: Gamio.Image.Graphviz]
 
   @commands %{
     "analyze" => Analyze,
@@ -68,7 +68,7 @@ defmodule Gamio.API do
       command(
         "analyze",
         "Run one analysis from the catalog and return its findings with file and line evidence.",
-        "gamio analyze ID [--params JSON] [--format json|md|table] [--run ID] [--db PATH]",
+        "gamio analyze ID [--params JSON] [--format json|md|table] [--include-tests] [--run ID] [--db PATH]",
         [
           db_option(),
           option(
@@ -77,6 +77,7 @@ defmodule Gamio.API do
             "json",
             "json prints the JSON document; md and table print Markdown or a text table."
           ),
+          include_tests_option(),
           option(
             "params",
             "JSON",
@@ -119,8 +120,8 @@ defmodule Gamio.API do
           option(
             "phases",
             "LIST",
-            "source,beam,groups,xref",
-            "Comma-separated subset of source, beam, groups, xref, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."
+            "source,beam,groups,xref,tests",
+            "Comma-separated subset of source, beam, groups, xref, tests, coverage, credo, ecto (elixir only). coverage and credo also need their path option; coverage and ecto also record source and groups."
           ),
           option("root", "PATH", "<cwd>", "The project root to collect.")
         ]
@@ -143,10 +144,11 @@ defmodule Gamio.API do
       command(
         "diff",
         "Compare two runs: units added and removed, cycles that appeared or disappeared, and metric deltas.",
-        "gamio diff --from ID --to ID [--db PATH]",
+        "gamio diff --from ID --to ID [--include-tests] [--db PATH]",
         [
           db_option(),
           option("from", "ID", nil, "Required: the older run id; gamio runs lists them."),
+          include_tests_option(),
           option("to", "ID", nil, "Required: the newer run id.")
         ]
       ),
@@ -187,16 +189,21 @@ defmodule Gamio.API do
       ),
       command(
         "graph",
-        "Part of the run's dependency graph as unit nodes and collapsed edges, optionally with Mermaid text.",
-        "gamio graph [--scope all|unit:NAME|group:NAME] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--mermaid] [--run ID] [--db PATH]",
+        "Part of the run's dependency graph as unit nodes and collapsed edges, or the graph between the run's groups (applications), optionally with a dependency matrix, Mermaid text or a picture file.",
+        "gamio graph [--level unit|group] [--scope SCOPE] [--direction out|in|both] [--depth N] [--edge-kinds LIST] [--language LANG] [--limit N] [--include-tests] [--matrix] [--image FILE] [--mermaid] [--run ID] [--db PATH]",
         [
           db_option(),
-          option("depth", "N", "1", "Hops from a unit or group scope, 1 to 5."),
+          option(
+            "depth",
+            "N",
+            "1",
+            "Hops to follow from the scope, 0 to 5; the default is 0 for a namespace or units scope."
+          ),
           option(
             "direction",
             "out|in|both",
             "both",
-            "Which edges to follow from a unit or group scope."
+            "Which edges to follow from the scope."
           ),
           option(
             "edge-kinds",
@@ -205,10 +212,23 @@ defmodule Gamio.API do
             "Comma-separated edge kinds; default: every kind the run declares."
           ),
           option(
+            "image",
+            "FILE",
+            nil,
+            "Write the graph, or the matrix when --matrix is given, to a .svg, .png or .dot file. svg and png need Graphviz."
+          ),
+          include_tests_option(),
+          option(
             "language",
             "LANG",
             nil,
             "Only units of this language; also chooses between units that share a name."
+          ),
+          option(
+            "level",
+            "unit|group",
+            "unit",
+            "group returns every group with its units and loc, and edges with the declared kinds and the number of code references; --scope, --direction, --depth and --edge-kinds do not apply."
           ),
           option(
             "limit",
@@ -217,13 +237,24 @@ defmodule Gamio.API do
             "Maximum collapsed edges, 1 to 5000; the answer gives total and truncated."
           ),
           option(
+            "matrix",
+            nil,
+            nil,
+            "Flag without a value: add the dependency matrix, at most 100 names, dependencies first; a mark above the diagonal closes a cycle. Uses only the kinds that are code dependencies unless --edge-kinds is given."
+          ),
+          option(
             "mermaid",
             nil,
             nil,
             "Flag without a value: add the graph as Mermaid text under the mermaid key."
           ),
           run_option(),
-          option("scope", "all|unit:NAME|group:NAME", "all", "The part of the graph to return.")
+          option(
+            "scope",
+            "SCOPE",
+            "all",
+            "The part of the graph to return: all, unit:NAME, units:NAME,NAME, group:NAME or namespace:NAME."
+          )
         ]
       ),
       command(
@@ -282,7 +313,7 @@ defmodule Gamio.API do
       command(
         "report",
         "Compose a profile of analyses and dependency diagrams into one Markdown document.",
-        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--run ID] [--db PATH]",
+        "gamio report --profile overview|boundaries|risk [--scope NAME] [--format json|md] [--images DIR] [--image-format svg|png|dot] [--include-tests] [--run ID] [--db PATH]",
         [
           db_option(),
           option(
@@ -291,6 +322,19 @@ defmodule Gamio.API do
             "json",
             "json prints the JSON document with the Markdown under data.markdown; md prints the raw Markdown."
           ),
+          option(
+            "image-format",
+            "svg|png|dot",
+            "svg",
+            "Format of the files that --images writes; svg and png need Graphviz."
+          ),
+          option(
+            "images",
+            "DIR",
+            nil,
+            "Write the graphs and the dependency matrix as picture files to DIR and link them in the Markdown instead of the Mermaid text and the text matrix."
+          ),
+          include_tests_option(),
           option(
             "profile",
             "overview|boundaries|risk",
@@ -302,7 +346,7 @@ defmodule Gamio.API do
             "scope",
             "NAME",
             nil,
-            "Keep units equal to NAME or under NAME followed by a dot."
+            "Keep units equal to NAME or under NAME followed by a dot, or the units of one group with group:NAME."
           )
         ]
       ),
@@ -321,6 +365,15 @@ defmodule Gamio.API do
 
   defp option(name, value, default, description) do
     %{"name" => name, "value" => value, "default" => default, "description" => description}
+  end
+
+  defp include_tests_option do
+    option(
+      "include-tests",
+      nil,
+      nil,
+      "Flag without a value: also use the test modules, which are left out by default."
+    )
   end
 
   defp db_option, do: option("db", "PATH", "<cwd>/.gamio/facts.db", "The store file.")

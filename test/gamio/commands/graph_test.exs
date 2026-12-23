@@ -131,13 +131,14 @@ defmodule Gamio.Commands.GraphTest do
     base = %{"run" => "1"}
 
     assert call(db, dir, Map.put(base, "scope", "nope")) ==
-             {:error, ~s{Invalid scope "nope"; expected all, unit:NAME or group:NAME.}}
+             {:error,
+              ~s{Invalid scope "nope"; expected all, unit:NAME, units:NAME,NAME, group:NAME or namespace:NAME.}}
 
     assert call(db, dir, Map.put(base, "direction", "sideways")) ==
              {:error, "Option --direction expects out, in or both."}
 
     assert call(db, dir, Map.put(base, "depth", "6")) ==
-             {:error, "Option --depth needs a positive integer no larger than 5."}
+             {:error, "Option --depth needs an integer from 0 to 5."}
 
     assert call(db, dir, Map.put(base, "limit", "5001")) ==
              {:error, "Option --limit needs a positive integer no larger than 5000."}
@@ -147,7 +148,7 @@ defmodule Gamio.Commands.GraphTest do
 
     assert call(db, dir, Map.put(base, "format", "mermaid")) ==
              {:error,
-              ~s{Unknown option --format for command "graph". Valid options: db, depth, direction, edge-kinds, language, limit, mermaid, run, scope.}}
+              ~s{Unknown option --format for command "graph". Valid options: db, depth, direction, edge-kinds, image, include-tests, language, level, limit, matrix, mermaid, run, scope.}}
 
     assert call(db, dir, Map.put(base, "scope", "unit:Nope")) ==
              {:error, ~s{Run 1 has no unit named "Nope".}}

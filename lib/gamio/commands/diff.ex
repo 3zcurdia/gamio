@@ -7,14 +7,14 @@ defmodule Gamio.Commands.Diff do
 
   alias Gamio.Analysis.CouplingCycles
   alias Gamio.Commands.{Options, Read}
-  alias Gamio.Diff
+  alias Gamio.{Diff, Selection}
 
   @doc """
   Compares the runs named by `--from` and `--to`.
   """
   @spec run([String.t()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def run(args, opts, adapters) do
-    with {:ok, opts} <- Options.validate(opts, "diff", ["from", "to", "db"]),
+    with {:ok, opts} <- Options.validate(opts, "diff", ["from", "to", "include-tests", "db"]),
          :ok <- Read.no_args(args, "diff"),
          {:ok, from_id} <- required_id(opts, "from"),
          {:ok, to_id} <- required_id(opts, "to") do
@@ -24,6 +24,9 @@ defmodule Gamio.Commands.Diff do
            {:ok, to_run} <- adapters[:store].resolve_run(ctx, to_id),
            {:ok, from_data} <- adapters[:store].analysis_data(ctx, from_run["id"]),
            {:ok, to_data} <- adapters[:store].analysis_data(ctx, to_run["id"]),
+           tests? = Map.has_key?(opts, "include-tests"),
+           from_data = Selection.tests(from_data, tests?),
+           to_data = Selection.tests(to_data, tests?),
            {:ok, from_cycles} <- cycles_for(from_data),
            {:ok, to_cycles} <- cycles_for(to_data) do
         result = Diff.compare(from_data, to_data, from_cycles, to_cycles)

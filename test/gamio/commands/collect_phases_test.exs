@@ -15,6 +15,7 @@ defmodule Gamio.Commands.CollectPhasesTest do
              "groups" => {"ok", "recorded to support the requested phases"},
              "source" => {"ok", nil},
              "xref" => {"skipped", "not requested"},
+             "tests" => {"skipped", "not requested"},
              "beam" => {"skipped", "not requested"},
              "coverage" => {"skipped", "not requested"},
              "credo" => {"skipped", "not requested"},
@@ -52,7 +53,7 @@ defmodule Gamio.Commands.CollectPhasesTest do
     assert {:ok, %{data: data}} = call(root, %{"phases" => "xref"})
 
     assert data["counts"] == %{
-             "phase" => 7,
+             "phase" => 8,
              "edge_kind" => 8,
              "group" => 2,
              "group_edge" => 1,
@@ -70,6 +71,7 @@ defmodule Gamio.Commands.CollectPhasesTest do
              "groups" => {"ok", "recorded to support the requested phases"},
              "source" => {"ok", "recorded to support the requested phases"},
              "xref" => {"ok", "recompiled the project"},
+             "tests" => {"skipped", "not requested"},
              "beam" => {"skipped", "not requested"},
              "coverage" => {"skipped", "not requested"},
              "credo" => {"skipped", "not requested"},
@@ -81,7 +83,7 @@ defmodule Gamio.Commands.CollectPhasesTest do
     root = generated(:ecto_project, false)
 
     assert {:ok, %{data: data}} = call(root, %{"phases" => "ecto"})
-    assert {data["counts"]["edge_kind"], data["counts"]["edge"]} == {1, 5}
+    assert {data["counts"]["edge_kind"], data["counts"]["edge"]} == {4, 5}
     assert data["counts"]["unresolved"] == 0
 
     [source] = data["sources"]
@@ -90,6 +92,7 @@ defmodule Gamio.Commands.CollectPhasesTest do
              "groups" => {"ok", "recorded to support the requested phases"},
              "source" => {"ok", "recorded to support the requested phases"},
              "xref" => {"skipped", "not requested"},
+             "tests" => {"skipped", "not requested"},
              "beam" => {"skipped", "not requested"},
              "coverage" => {"skipped", "not requested"},
              "credo" => {"skipped", "not requested"},

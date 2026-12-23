@@ -111,6 +111,8 @@ defmodule Gamio.ReportTest do
       for i <- 0..100 do
         %{
           "language" => "elixir",
+          "group" => "u",
+          "loc" => 1,
           "name" => "U" <> String.pad_leading(Integer.to_string(i), 3, "0")
         }
       end
@@ -128,6 +130,8 @@ defmodule Gamio.ReportTest do
 
     snapshot = %{
       "edge_kinds" => [%{"language" => "elixir", "name" => "remote_call"}],
+      "groups" => [%{"language" => "elixir", "name" => "u", "external" => false}],
+      "group_edges" => [],
       "units" => units,
       "edges" => [edge]
     }
@@ -154,6 +158,8 @@ defmodule Gamio.ReportTest do
           %{
             "from_unit" => "Shop.Accounts",
             "to_unit" => "Shop.Billing",
+            "kind" => "belongs_to",
+            "name" => "biller",
             "file" => "lib/shop/accounts.ex",
             "line" => 8
           }
@@ -161,7 +167,8 @@ defmodule Gamio.ReportTest do
         "evidence_total" => 1
       },
       "evidence" => [%{"file" => "lib/shop/accounts.ex", "line" => 8}],
-      "rationale" => "2 Ecto schema modules connected by 1 association edges of kind ecto_assoc."
+      "rationale" =>
+        "2 Ecto schema modules with 1 associations between them; 0 schemas have none."
     }
 
     section = %{
@@ -183,7 +190,7 @@ defmodule Gamio.ReportTest do
              "edges" => [
                %{
                  "language" => "elixir",
-                 "kind" => "association",
+                 "kind" => "belongs_to biller",
                  "from_unit" => "Shop.Accounts",
                  "to_unit" => "Shop.Billing",
                  "count" => 1,

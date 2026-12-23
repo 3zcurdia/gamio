@@ -13,7 +13,7 @@ defmodule Gamio.Interface.CLI do
   alias Gamio.Interface.NativeLibs
 
   # Options that never take a value: present means "true".
-  @flags ["help", "mermaid"]
+  @flags ["help", "include-tests", "matrix", "mermaid"]
 
   # Options that keep every value when repeated; any other option keeps the last.
   @repeatable ["coverage"]

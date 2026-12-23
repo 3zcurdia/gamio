@@ -101,7 +101,7 @@ Key: `name`.
 | `line` | integer or null | where the definition starts |
 | `loc` | integer | lines of code, without blank and comment lines |
 | `documented` | boolean | whether it has documentation |
-| `attributes` | object | language-specific facts, e.g. `{"behaviours": ["GenServer"], "struct": true}` |
+| `attributes` | object | language-specific facts, e.g. `{"behaviours": ["GenServer"], "struct": true}`; `"test": true` marks a unit of test code in any language |
 
 ### `symbol`
 
@@ -243,6 +243,10 @@ How `gamio collect` finds and runs an extractor.
 - Records definitions wherever the module body holds them, also below `if` and
   `for`. It skips `quote`, whose code belongs to another module. A definition
   or module whose name is computed (`def unquote(name)(…)`) is `unresolved`.
+- The `tests` phase reads every `.ex` and `.exs` file below the `test_paths` of
+  the project and its umbrella children, and marks their modules with the
+  attribute `test`. It reads source only: the references from tests into the
+  project are not recorded.
 - Marks a callback, which is a function with `@impl` or a public function of a
   `defimpl`, as `documented` and `specced`: its behaviour or protocol documents
   and types it.
@@ -251,7 +255,8 @@ How `gamio collect` finds and runs an extractor.
   wrote. A dependency that does not compile this way is `unresolved`.
 - Its optional importer phases are coverage (one or more Erlang .coverdata
   files read with OTP :cover), credo (JSON exported by mix credo --format json) and ecto (source
-  AST); they declare and write the ecto_assoc edge kind.
+  AST); ecto declares and writes the `ecto_*` edge kinds and marks each schema
+  module with the attribute `ecto_schema`.
 
 ## 6. Language mappings
 
@@ -261,7 +266,7 @@ How `gamio collect` finds and runs an extractor.
 | group_edge | `deps` in `mix.exs`, `in_umbrella` | `require` in `go.mod` |
 | unit | module, protocol, impl | package |
 | symbol | `def`, `defp`, `defmacro`, `defmacrop` with arity | `func`, `method`, `type`; arity `null` |
-| edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour`, `reference`, `ecto_assoc` | `import`, `call`, `implements`, `embeds` |
+| edge kinds | `remote_call`, `import`, `alias`, `require`, `struct`, `macro`, `behaviour`, `reference`, `ecto_belongs_to`, `ecto_has_many`, `ecto_has_one`, `ecto_many_to_many` | `import`, `call`, `implements`, `embeds` |
 | compile-time edges | `require`, `macro`, `struct`, `behaviour`, `import` of macros (`alias` alone is not) | none (only `import`, at build time) |
 | natural sources | source AST, `.beam` chunks, compiler tracer | `golang.org/x/tools/go/packages` with types, `go/callgraph` |
 | attributes example | `behaviours`, `struct`, `exceptions` | `interfaces_implemented` |
@@ -271,8 +276,15 @@ shortens a name. Elixir edge kind `reference`: compile_time false, dependency
 true; a module named as a value, written only when no other dependency kind
 links the two modules. Both are described as of 2026-12-23.
 
-Elixir edge kind `ecto_assoc`: compile_time false, dependency false, meaning
-"an Ecto association between two schema modules".
+Elixir edge kinds `ecto_belongs_to`, `ecto_has_many`, `ecto_has_one` and
+`ecto_many_to_many`: compile_time false, dependency false. `from_symbol` holds
+the name of the association with arity null, so two associations to the same
+schema are two edges. Runs collected before 2026-12-23 hold one kind,
+`ecto_assoc`, without a name; `data.ecto_graph` still reads it.
+
+The attribute `test` is the one attribute the core reads: analyses, `graph`,
+`report` and `diff` leave out the units that carry `"test": true` unless the
+caller passes `--include-tests`.
 
 Facts of the language that are not here go into `unit.attributes`, so the
 store schema never grows one language's columns.

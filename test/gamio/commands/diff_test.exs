@@ -136,7 +136,8 @@ defmodule Gamio.Commands.DiffTest do
              {:error, "Option --to needs a positive integer."}
 
     assert call(db, dir, %{"from" => "1", "to" => "2", "bogus" => "1"}) ==
-             {:error, ~s{Unknown option --bogus for command "diff". Valid options: db, from, to.}}
+             {:error,
+              ~s{Unknown option --bogus for command "diff". Valid options: db, from, include-tests, to.}}
 
     assert Gamio.API.run("diff", ["extra"], %{
              "cwd" => dir,

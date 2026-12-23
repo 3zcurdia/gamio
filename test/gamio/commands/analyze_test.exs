@@ -234,7 +234,7 @@ defmodule Gamio.Commands.AnalyzeTest do
 
     assert call(db, dir, ["size.largest_modules"], %{"bogus" => "1"}) ==
              {:error,
-              ~s{Unknown option --bogus for command "analyze". Valid options: db, format, params, run.}}
+              ~s{Unknown option --bogus for command "analyze". Valid options: db, format, include-tests, params, run.}}
   end
 
   test "a language-specific analysis fails on a run of another language naming its languages" do
@@ -336,6 +336,8 @@ defmodule Gamio.Commands.AnalyzeTest do
                    %{
                      "from_unit" => "Shop.Post",
                      "to_unit" => "Shop.Comment",
+                     "kind" => "association",
+                     "name" => nil,
                      "file" => "lib/shop/post.ex",
                      "line" => 6
                    }
@@ -344,7 +346,7 @@ defmodule Gamio.Commands.AnalyzeTest do
                },
                "evidence" => [%{"file" => "lib/shop/post.ex", "line" => 6}],
                "rationale" =>
-                 "2 Ecto schema modules connected by 1 association edges of kind ecto_assoc."
+                 "2 Ecto schema modules with 1 associations between them; 0 schemas have none."
              }
            ]
   end

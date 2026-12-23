@@ -7,20 +7,45 @@ defmodule Gamio.Render.Markdown do
 
   @behaviour Gamio.Renderer
 
-  alias Gamio.Render.Mermaid
+  alias Gamio.Render.{Dot, MatrixText, Mermaid}
+
+  @drawings [
+    {"group_graph", "Application graph"},
+    {"graph", "Dependency graph"},
+    {"matrix", "Dependency matrix"},
+    {"ecto_graph", "Ecto association graph"}
+  ]
 
   @impl true
   @doc """
-  Renders a report document: header, dependency graph, optional Ecto
-  association graph and one section per analysis, in order.
+  Renders a report document: header, optional application graph,
+  dependency graph, optional dependency matrix, optional Ecto association
+  graph and one section per analysis, in order. A drawing whose picture is
+  in `images` (`pictures/1` names them) is linked instead of written as text.
   """
   @spec render(map()) :: String.t()
   def render(document) do
-    blocks = [header(document), graph_block("Dependency graph", document["graph"])]
+    images = Map.get(document, "images", %{})
 
-    blocks = ecto_block(blocks, document["ecto_graph"])
+    drawings =
+      for {key, title} <- @drawings, data = document[key] do
+        "## #{title}\n\n#{drawing(key, title, data, images[key])}#{truncation(data)}"
+      end
+
     section_blocks = Enum.map(document["sections"], &section_block/1)
-    Enum.join(blocks ++ section_blocks, "\n\n")
+    Enum.join([header(document) | drawings] ++ section_blocks, "\n\n")
+  end
+
+  @doc """
+  Returns the drawings of a report document as `{key, name, dot}`: the key in
+  `images`, a file name without extension and the Graphviz source.
+  """
+  @spec pictures(map()) :: [{String.t(), String.t(), String.t()}]
+  def pictures(document) do
+    for {key, title} <- @drawings, data = document[key] do
+      name = title |> String.downcase() |> String.replace(" ", "-")
+      {key, name, if(key == "matrix", do: Dot.matrix(data), else: Dot.graph(data))}
+    end
   end
 
   @doc """
@@ -57,23 +82,21 @@ defmodule Gamio.Render.Markdown do
     )
   end
 
-  defp ecto_block(blocks, nil), do: blocks
-
-  defp ecto_block(blocks, ecto_graph) do
-    blocks ++ [graph_block("Ecto association graph", ecto_graph)]
+  defp drawing("matrix", _title, matrix, nil) do
+    "A row depends on the column. A number above the diagonal closes a cycle.\n\n" <>
+      "```text\n#{MatrixText.render(matrix)}\n```"
   end
 
-  defp graph_block(title, graph) do
-    block = "## #{title}\n\n```mermaid\n#{Mermaid.graph(graph)}\n```"
-    shown = length(graph["nodes"])
-    total = graph["total_nodes"]
+  defp drawing(_key, _title, graph, nil), do: "```mermaid\n#{Mermaid.graph(graph)}\n```"
+  defp drawing(_key, title, _data, path), do: "![#{title}](<#{path}>)"
 
-    if shown < total do
-      block <> "\n\nGraph truncated: showing #{shown} of #{total} units."
-    else
-      block
-    end
-  end
+  defp truncation(%{"units" => units, "total" => total}) when length(units) < total,
+    do: "\n\nMatrix truncated: showing #{length(units)} of #{total} units."
+
+  defp truncation(%{"nodes" => nodes, "total_nodes" => total}) when length(nodes) < total,
+    do: "\n\nGraph truncated: showing #{length(nodes)} of #{total} units."
+
+  defp truncation(_data), do: ""
 
   defp section_block(section) do
     "## #{section["id"]}\n\nQuestion: #{section["question"]}\n\n#{showing_line(section)}#{section_body(section)}"

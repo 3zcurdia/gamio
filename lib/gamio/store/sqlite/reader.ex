@@ -184,7 +184,8 @@ defmodule Gamio.Store.SQLite.Reader do
   Returns the read-only snapshot of one run that the analyses read: its
   languages, units, symbols, edges, edge kinds, groups and group edges,
   each sorted as its query orders them, with the stored 0/1 flags
-  decoded to booleans (and a nil `specced` kept nil).
+  decoded to booleans (and a nil `specced` kept nil). The `flags` of a unit
+  name its attributes that are true, such as `test`.
   """
   @spec analysis_data(String.t(), pos_integer()) ::
           {:ok, %{String.t() => term()}} | {:error, String.t()}
@@ -265,11 +266,12 @@ defmodule Gamio.Store.SQLite.Reader do
              "SELECT language, phase, file, line, ref, reason FROM unresolved WHERE run_id = ? ORDER BY language, phase, ref, file, line",
              [run_id]
            ),
+         {:ok, flags} <- unit_flags(conn, run_id),
          {:ok, history} <- read_history(conn, run_id) do
       {:ok,
        %{
          "languages" => Enum.map(languages, fn [language] -> language end),
-         "units" => Enum.map(units, &analysis_unit/1),
+         "units" => Enum.map(units, &analysis_unit(&1, flags)),
          "symbols" => Enum.map(symbols, &analysis_symbol/1),
          "edges" => Enum.map(edges, &analysis_edge/1),
          "edge_kinds" => Enum.map(edge_kinds, &analysis_edge_kind/1),
@@ -284,7 +286,7 @@ defmodule Gamio.Store.SQLite.Reader do
     end
   end
 
-  defp analysis_unit([language, name, kind, group_name, file, line, loc, documented]) do
+  defp analysis_unit([language, name, kind, group_name, file, line, loc, documented], flags) do
     %{
       "language" => language,
       "name" => name,
@@ -293,7 +295,8 @@ defmodule Gamio.Store.SQLite.Reader do
       "file" => file,
       "line" => line,
       "loc" => loc,
-      "documented" => documented == 1
+      "documented" => documented == 1,
+      "flags" => Map.get(flags, {language, name}, [])
     }
   end
 
@@ -1021,8 +1024,10 @@ defmodule Gamio.Store.SQLite.Reader do
   collapsed edges (one per language, from, to and kind, with `count` and the
   first reference's `file` and `line`) whose two ends are both nodes.
 
-  At most `limit` edges are returned in (language, from, to, kind) order;
-  `total` counts them all and `truncated` says whether some were left out.
+  `edge_kinds` is a list of names, `nil` for every kind or `:dependency` for
+  the kinds that are code dependencies. At most `limit` edges are returned in
+  (language, from, to, kind) order, or all of them when it is `nil`; `total`
+  counts them all and `truncated` says whether some were left out.
   """
   @spec graph(String.t(), pos_integer(), map()) :: {:ok, map()} | {:error, String.t()}
   def graph(db_path, run_id, opts) do
@@ -1037,22 +1042,53 @@ defmodule Gamio.Store.SQLite.Reader do
     with {:ok, kinds} <- allowed_kinds(conn, run_id, opts.edge_kinds),
          {:ok, units} <- unit_summaries(conn, run_id),
          {:ok, rows} <- kind_edges(conn, run_id, kinds),
-         {:ok, keys} <- node_keys(conn, run_id, opts, units, rows) do
+         {:ok, keys} <- node_keys(conn, run_id, opts, units, rows),
+         {:ok, keys} <- without_tests(conn, run_id, opts, keys) do
       edges = rows |> Enum.filter(&both_in?(&1, keys)) |> collapse_edges()
+      limit = opts.limit || length(edges)
 
       {:ok,
        %{
          "nodes" => keep_units(units, keys),
-         "edges" => Enum.take(edges, opts.limit),
+         "edges" => Enum.take(edges, limit),
          "total" => length(edges),
-         "truncated" => length(edges) > opts.limit
+         "truncated" => length(edges) > limit
        }}
+    end
+  end
+
+  # A unit that the caller named stays, whether it is a test or not.
+  defp without_tests(_conn, _run_id, %{include_tests: true}, keys), do: {:ok, keys}
+
+  defp without_tests(_conn, _run_id, %{scope: {kind, _name}}, keys) when kind in [:unit, :units],
+    do: {:ok, keys}
+
+  defp without_tests(conn, run_id, _opts, keys) do
+    with {:ok, flags} <- unit_flags(conn, run_id) do
+      {:ok, MapSet.reject(keys, &("test" in Map.get(flags, &1, [])))}
+    end
+  end
+
+  # The names of the attributes that are true, by unit.
+  defp unit_flags(conn, run_id) do
+    sql =
+      "SELECT language, unit_name, key FROM unit_attributes WHERE run_id = ? AND value_type = 'boolean' AND value = 'true' ORDER BY language, unit_name, key"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]) do
+      {:ok, Enum.group_by(rows, fn [language, name, _key] -> {language, name} end, &List.last/1)}
     end
   end
 
   defp both_in?(edge, keys) do
     MapSet.member?(keys, {edge["language"], edge["from_unit"]}) and
       MapSet.member?(keys, {edge["language"], edge["to_unit"]})
+  end
+
+  defp allowed_kinds(conn, run_id, :dependency) do
+    sql =
+      "SELECT DISTINCT name FROM edge_kinds WHERE run_id = ? AND dependency = 1 ORDER BY name"
+
+    with {:ok, rows} <- read_rows(conn, sql, [run_id]), do: {:ok, Enum.map(rows, &hd/1)}
   end
 
   defp allowed_kinds(conn, run_id, requested) do
@@ -1103,6 +1139,30 @@ defmodule Gamio.Store.SQLite.Reader do
     with {:ok, language} <- find_unit(conn, run_id, name, opts.language) do
       {:ok, reach([{language, name}], rows, opts.direction, opts.depth)}
     end
+  end
+
+  defp node_keys(conn, run_id, %{scope: {:units, names}} = opts, _units, rows) do
+    seeds =
+      Enum.reduce_while(names, {:ok, []}, fn name, {:ok, seeds} ->
+        case find_unit(conn, run_id, name, opts.language) do
+          {:ok, language} -> {:cont, {:ok, [{language, name} | seeds]}}
+          {:error, _message} = error -> {:halt, error}
+        end
+      end)
+
+    with {:ok, seeds} <- seeds, do: {:ok, reach(seeds, rows, opts.direction, opts.depth)}
+  end
+
+  defp node_keys(_conn, run_id, %{scope: {:namespace, name}} = opts, units, rows) do
+    seeds =
+      for unit <- units,
+          Gamio.Selection.in_scope?(unit["name"], name),
+          opts.language in [nil, unit["language"]],
+          do: {unit["language"], unit["name"]}
+
+    if seeds == [],
+      do: {:error, ~s{Run #{run_id} has no unit under the namespace "#{name}".}},
+      else: {:ok, reach(seeds, rows, opts.direction, opts.depth)}
   end
 
   defp node_keys(conn, run_id, %{scope: {:group, name}} = opts, _units, rows) do

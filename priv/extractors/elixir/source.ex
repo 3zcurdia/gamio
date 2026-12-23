@@ -5,13 +5,40 @@ defmodule FactsExtractor.Source do
   @public_kinds ["def", "defmacro"]
   @module_kinds %{"defmodule" => "module", "defprotocol" => "protocol", "defimpl" => "impl"}
 
-  def collect(cwd, internal) do
-    initial = %{units: [], symbols: [], unresolved: []}
+  def collect(cwd, internal), do: read_groups(cwd, internal["groups"], &group_files/1, "source")
+
+  # The modules of the project's own test files, marked with the attribute
+  # `test`. A test module never merges into a recorded unit of the same name.
+  def collect_tests(cwd, internal, recorded) do
+    own = Enum.reject(internal["groups"], & &1["external"])
+    {units, symbols, unresolved} = read_groups(cwd, own, &test_files/1, "tests")
+    files = Map.new(recorded, &{&1["name"], &1["file"]})
+    {taken, units} = Enum.split_with(units, &is_map_key(files, &1["name"]))
+    names = MapSet.new(units, & &1["name"])
+
+    clashes =
+      for unit <- taken, files[unit["name"]] != unit["file"] do
+        %{
+          "record" => "unresolved",
+          "phase" => "tests",
+          "ref" => unit["name"],
+          "reason" => "a module of the project already has this name",
+          "file" => unit["file"],
+          "line" => unit["line"]
+        }
+      end
+
+    {Enum.map(units, &Map.put(&1, "attributes", %{"test" => true})),
+     Enum.filter(symbols, &MapSet.member?(names, &1["unit"])), unresolved ++ clashes}
+  end
+
+  defp read_groups(cwd, groups, files_fun, phase) do
+    initial = %{units: [], symbols: [], unresolved: [], phase: phase}
 
     acc =
-      internal["groups"]
+      groups
       |> Enum.sort_by(& &1["name"])
-      |> Enum.flat_map(fn group -> Enum.map(group_files(group), &{group["name"], &1}) end)
+      |> Enum.flat_map(fn group -> Enum.map(files_fun.(group), &{group["name"], &1}) end)
       |> Enum.reduce(initial, fn {group, path}, acc -> read_file(cwd, group, path, acc) end)
 
     units = merge(Enum.reverse(acc.units), & &1["name"], &merge_unit/2)
@@ -27,6 +54,13 @@ defmodule FactsExtractor.Source do
     |> Enum.sort()
   end
 
+  defp test_files(group) do
+    group["test_paths"]
+    |> Enum.flat_map(&Path.wildcard(Path.join(Path.expand(&1, group["dir"]), "**/*.{ex,exs}")))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
   defp read_file(cwd, group, path, acc) do
     file = Path.relative_to(path, cwd)
     content = File.read!(path)
@@ -39,17 +73,17 @@ defmodule FactsExtractor.Source do
         ast |> forms() |> Enum.reduce(acc, &module_statement(&1, ctx, &2))
 
       {:error, {meta, message, token}} ->
-        record = parse_error(file, meta, message, token)
+        record = parse_error(acc.phase, file, meta, message, token)
         %{acc | unresolved: [record | acc.unresolved]}
     end
   end
 
-  defp parse_error(file, meta, message, token) do
+  defp parse_error(phase, file, meta, message, token) do
     text = message_text(message) <> to_string(token)
 
     %{
       "record" => "unresolved",
-      "phase" => "source",
+      "phase" => phase,
       "ref" => file,
       "reason" => "cannot parse: " <> hd(String.split(text, "\n")),
       "file" => file,
@@ -135,7 +169,7 @@ defmodule FactsExtractor.Source do
   defp add_unresolved(acc, {_call, meta, _args}, ctx, reason) do
     record = %{
       "record" => "unresolved",
-      "phase" => "source",
+      "phase" => acc.phase,
       "ref" => ctx.lines |> elem(meta[:line] - 1) |> String.trim(),
       "reason" => reason,
       "file" => ctx.file,
