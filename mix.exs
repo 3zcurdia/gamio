@@ -11,7 +11,10 @@ defmodule Gamio.MixProject do
       deps: deps(),
       elixirc_paths: elixirc_paths(Mix.env()),
       escript: [main_module: Gamio.Interface.CLI, include_priv_for: [:exqlite]],
-      package: [licenses: ["MIT"]],
+      package: [
+        licenses: ["MIT"],
+        links: %{"GitHub" => "https://github.com/3zcurdia/gamio"}
+      ],
       docs: [main: "readme", extras: ["README.md"]]
     ]
   end
